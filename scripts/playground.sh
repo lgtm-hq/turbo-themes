@@ -48,7 +48,9 @@ jekyll)
   cd "$root_dir/examples/jekyll"
   # Install gems if needed
   if [ ! -d "vendor/bundle" ]; then
-    bundle install --path vendor/bundle
+    # Bundler 4 removed remembered CLI flags such as `install --path`.
+    bundle config set --local path vendor/bundle
+    bundle install
   fi
   bundle exec jekyll serve --livereload
   ;;

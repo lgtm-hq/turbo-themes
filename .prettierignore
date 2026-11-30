@@ -14,6 +14,11 @@ _site
 **/.build
 **/.astro
 
+# lintro 0.178 routes *.astro to prettier, but the standalone prettier lintro
+# runs has no astro parser (prettier-plugin-astro is not installed), so every
+# .astro file errors. Prettier never formatted them before; keep that scope.
+*.astro
+
 # Generated/minified files
 assets/js/*.min.js
 rspec-coverage
@@ -37,3 +42,7 @@ apps/site/.astro/
 *.mjs
 *.cjs
 .lgtm-ci-tooling
+
+# GitHub workflows/actions: avoid reformat churn on Renovate-managed pins and
+# egress allowlists (actionlint lints them via Lintro; .yamllint skips them)
+.github/

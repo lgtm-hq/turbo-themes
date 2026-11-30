@@ -19,16 +19,16 @@ jobs:
   scorecards:
     # lgtm-ci owns the scorecard scan; this repo stays a thin caller.
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-scorecards.yml@d32388495d571a0ee13383bacc732765bf4e9e7d  # v0.74.6
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-scorecards.yml@d9e2ca3a4a7646bf7b4a810567db65a781267ce6 # v0.116.5
     with:
       job-name: '🏆 OpenSSF Scorecard'
       # Re-enabled at v0.52.4: the reusable job now contains only
       # publish-allowlisted actions (lgtm-ci#518).
       publish-results: true
       egress-policy: block
-      # Since lgtm-ci v0.69.4 (which dropped the egress-preset and
-      # allowed-endpoints-mode compat inputs, lgtm-ci#551) this list is fed
-      # straight to the harden-runner pre hook with no preset resolution.
+      # lgtm-ci v0.77 re-added egress-preset (default scorecard) with
+      # allowed-endpoints-mode replace (default), so this non-empty list is
+      # used alone by the harden-runner pre hook, as before.
       # It covers the reusable's default baseline plus the
       # StepSecurity/sigstore/OSSF hosts this job needs for publish.
       allowed-endpoints: >
@@ -56,5 +56,8 @@ jobs:
       # SARIF to the Security tab (security-events) and sign results via OIDC
       # (id-token). Everything else stays contents: read.
       contents: read
+      # actions: read: lgtm-ci v0.116.5 requests it on SARIF/attestation
+      # jobs (lgtm-ci #1387); a reusable job cannot exceed the caller grant.
+      actions: read
       security-events: write
       id-token: write

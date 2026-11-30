@@ -24,17 +24,22 @@ permissions:
   actions: read
 
 env:
-  NODE_VERSION: '22'
+  NODE_VERSION: '22.23.5' # Astro 7.4+ requires Node >=22.23.4
   PLAYWRIGHT_SNAPSHOT_DIR: snapshots
 
 jobs:
   generate-snapshots:
     name: Generate Linux Snapshots
-    runs-on: ubuntu-24.04
+    # Keep on the same image as the E2E jobs that compare these baselines:
+    # quality-e2e.yml calls the lgtm-ci Playwright reusable without
+    # runner-image; since lgtm-ci v0.87.0 that resolves to the org
+    # LGTM_CI_RUNNER variable, else ubuntu-26.04. Move both together, then
+    # regenerate the baselines (#708).
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@ccd8616d44fd3846e67624a50d5aad6d37bf2d25 # v2.22.1
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           # Match quality-e2e.yml full-suite egress (block + allowlist), not audit.
           egress-policy: block

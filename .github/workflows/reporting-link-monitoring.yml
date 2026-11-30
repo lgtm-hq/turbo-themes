@@ -17,14 +17,17 @@ concurrency:
 jobs:
   validate-external-links:
     name: 🔗 Check External Links
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - name: Harden Runner
         if: ${{ !env.ACT }}
-        uses: step-security/harden-runner@ccd8616d44fd3846e67624a50d5aad6d37bf2d25 # v2.22.1
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
+          # Default-branch cache scope (issue #1473): without sudo, code in
+          # this job cannot read the runner's Actions runtime token.
+          disable-sudo-and-containers: true
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,8 +35,11 @@ jobs:
       - name: Setup environment
         uses: ./.github/actions/setup-env
         with:
-          node-version: '22'
+          node-version: '22.23.5' # Astro 7.4+ requires Node >=22.23.4
           skip-ruby: 'true'
+          # No cache (issue #1473): this job holds issues: write, so it must
+          # not run a Bun binary or packages restored from a shared cache.
+          cache: 'false'
 
       - name: Build Astro site
         run: bun run build:ci:site
