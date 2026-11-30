@@ -51,7 +51,10 @@ name: Maintenance - Renovate Theme Sync
 #   that run after it in the same job (upload-artifact, and the post steps of
 #   checkout, setup-bun, setup-node and harden-runner under the runner's
 #   _actions directory). Those actions receive the runtime token, so a
-#   tampered one could write a cache entry. A local kernel privilege
+#   tampered one could write a cache entry. A pre-merge probe (#884, run
+#   46371668930) confirmed: sudo and docker blocked, no runtime token in
+#   run-step env, ptrace_scope 1, and those _actions dist directories
+#   writable by the runner user. A local kernel privilege
 #   escalation would also bypass the sudo block. Hardening the cache keys that
 #   main restores (setup-env) is tracked separately.
 
@@ -91,15 +94,14 @@ jobs:
           # Head-controlled code runs in this job. Without sudo it cannot read
           # the runner worker's memory for the Actions runtime token.
           disable-sudo-and-containers: true
+          # Exactly the hosts a pre-merge run of this job contacted (#884,
+          # run 46371668930): checkout and the Bun download (github.com,
+          # release-assets), and bun install (registry.npmjs.org). Artifact
+          # upload goes to GitHub's own Actions endpoints, which harden-runner
+          # allows itself. Node 22 came from the runner's tool cache; a cache
+          # miss would be blocked here, which is the intended failure.
           allowed-endpoints: >
-            api.github.com:443
-            bun.sh:443
-            codeload.github.com:443
             github.com:443
-            npmjs.org:443
-            objects.githubusercontent.com:443
-            pkg-containers.githubusercontent.com:443
-            raw.githubusercontent.com:443
             registry.npmjs.org:443
             release-assets.githubusercontent.com:443
 

@@ -279,12 +279,9 @@ allowed-endpoints: >
 #884). Each has its own block-mode allowlist.
 
 ```yaml
-# generate (untrusted: runs PR-head code, no secrets)
+# generate (untrusted: runs PR-head code, no secrets, sudo and containers off)
 allowed-endpoints: >
-  api.github.com:443 bun.sh:443 codeload.github.com:443 github.com:443
-  npmjs.org:443 objects.githubusercontent.com:443
-  pkg-containers.githubusercontent.com:443 raw.githubusercontent.com:443
-  registry.npmjs.org:443 release-assets.githubusercontent.com:443
+  github.com:443 registry.npmjs.org:443 release-assets.githubusercontent.com:443
 
 # publish (trusted: base-branch scripts only, mints the App token)
 allowed-endpoints: >
@@ -293,8 +290,14 @@ allowed-endpoints: >
 
 **Rationale:**
 
-- generate: unchanged from the former single job. Checkout, Bun and Node.js setup
-  (release downloads and version manifests) and `bun install` from npm.
+- generate: narrowed to the hosts a pre-merge run actually contacted (run
+  46371668930): checkout and the Bun release download (`github.com`,
+  `release-assets.githubusercontent.com`) and `bun install`
+  (`registry.npmjs.org`). Artifact upload uses GitHub's Actions endpoints, which
+  harden-runner allows itself. Node.js 22 comes from the runner tool cache. Removed
+  as never contacted: `api.github.com`, `bun.sh`, `codeload.github.com`,
+  `npmjs.org`, `objects.githubusercontent.com`,
+  `pkg-containers.githubusercontent.com`, `raw.githubusercontent.com`.
 - publish: base-branch checkout (`github.com`), artifact download, read-only
   branch/contents lookups, App token minting and the `createCommitOnBranch`
   mutation (`api.github.com`). No package registries: nothing is installed or run
