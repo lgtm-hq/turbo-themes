@@ -16,6 +16,9 @@ const platformName =
 
 const isCI = !!process.env.CI;
 const skipServer = process.env.PLAYWRIGHT_SKIP_SERVER === '1';
+// Same PORT that `bun run e2e:start` listens on, so another checkout's
+// server on the default port can be avoided (#1512).
+const port = Number(process.env.PORT ?? 4173);
 
 export default defineConfig({
   testDir: '.',
@@ -60,7 +63,7 @@ export default defineConfig({
   // Shared test configuration
   use: {
     // Base URL for navigation - examples are served from the site dist
-    baseURL: 'http://localhost:4173',
+    baseURL: `http://localhost:${port}`,
 
     // Take screenshots on failure
     screenshot: 'only-on-failure',
@@ -78,7 +81,7 @@ export default defineConfig({
     ? undefined
     : {
         command: 'bun run e2e:start',
-        port: 4173,
+        port,
         cwd: '..',
         reuseExistingServer: !process.env.CI,
         timeout: 120 * 1000, // 2 minutes for build + serve
