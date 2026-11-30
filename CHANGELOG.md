@@ -10,6 +10,16 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 - TBD
 
+## [0.44.112] - 2026-11-30
+
+### 🐛 Fixed
+
+- Split PyPI build from the publishing identity (#1508)
+
+### 🤖 Internal
+
+- Give the PyPI publish job a GitHub manifest URL for setup-uv (#1514)
+
 ## [0.44.111] - 2026-11-30
 
 ### 🤖 Internal
