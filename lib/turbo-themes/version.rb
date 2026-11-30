@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module TurboThemes
-  VERSION = "0.44.115"
+  VERSION = "0.44.116"
 end
 
 
