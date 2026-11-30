@@ -20,6 +20,8 @@ Following py-lintro standards:
 - `quality-theme-sync.yml` - Theme synchronization determinism check
 - `quality-semantic-pr-title.yml` - PR title validation (Conventional Commits)
 - `quality-validate-action-pinning.yml` - SHA pinning compliance check
+- `quality-all-checks-gate.yml` - `gate / ✅ All Checks Passed`: passes only when every
+  other check on the head passed (lgtm-ci reusable; see TRIGGERS.md)
 
 ### Security
 
