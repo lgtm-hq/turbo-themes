@@ -65,6 +65,9 @@ jobs:
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: block
+          # Default-branch cache scope (issue #1473): without sudo, code in
+          # this job cannot read the runner's Actions runtime token.
+          disable-sudo-and-containers: true
           allowed-endpoints: >
             github.com:443
             api.github.com:443
@@ -94,17 +97,23 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
+          no-cache: true
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '26'
+          package-manager-cache: false
 
       - name: Setup Ruby
         uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
         with:
           ruby-version: '4.0.10'
-          bundler-cache: true
+          # This job builds the published gem, so no gems are restored from
+          # the Actions cache (issue #1473). Nothing here runs bundle install:
+          # build:gem (scripts/build-gem.sh) calls plain `gem build`, which
+          # needs no bundled gems.
+          bundler-cache: false
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -159,6 +168,9 @@ jobs:
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: block
+          # Default-branch cache scope (issue #1473): without sudo, code in
+          # this job cannot read the runner's Actions runtime token.
+          disable-sudo-and-containers: true
           allowed-endpoints: >
             github.com:443
             api.github.com:443

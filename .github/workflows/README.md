@@ -213,7 +213,8 @@ jobs:
 
 Reusable actions in `.github/actions/`:
 
-- **setup-env** - Node + Ruby setup with caching
+- **setup-env** - Bun, Node, Ruby and uv setup; caches nothing unless a job opts in
+  (issue #1473)
 - **post-pr-comment** - PR comment management
 
 See [Actions README](../actions/README.md) for details.

@@ -27,6 +27,9 @@ jobs:
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: block
+          # Default-branch cache scope (issue #1473): without sudo, code in
+          # this job cannot read the runner's Actions runtime token.
+          disable-sudo-and-containers: true
           allowed-endpoints: >
             android.clients.google.com:443
             api.github.com:443
@@ -63,6 +66,8 @@ jobs:
         with:
           node-version: '22.23.5' # Astro 7.4+ requires Node >=22.23.4
           skip-ruby: 'true'
+          # Pages report producer (issue #1473): its output is deployed, so no cache.
+          cache: 'false'
 
       - name: Build site for Lighthouse analysis
         run: ./scripts/ci/run-lighthouse-ci.sh

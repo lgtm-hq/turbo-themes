@@ -1,6 +1,6 @@
 ---
 name: Setup Environment
-description: Set up Bun, Node.js, and Ruby with caching and install dependencies
+description: Set up Bun, Node.js, Ruby and uv, optionally restore download caches, and install dependencies
 
 inputs:
   bun-version:
@@ -21,15 +21,36 @@ inputs:
     description: 'Skip Ruby setup (for Node.js-only workflows)'
     required: false
     default: 'false'
+  cache:
+    description: >-
+      Which Actions caches to restore and save (issue #1473). 'false'
+      (default): none. A cache entry is trusted by key alone and anything that
+      can write the default branch's cache scope can plant one, so a job that
+      forgets this input gets no executable cache. 'true': the Bun binary, the
+      Bun package download cache, uv and Bundler; opt in only in jobs that
+      hold no registry, Pages or App credential and whose output is not
+      published, with a one-line reason next to the input. 'bun-packages':
+      only the Bun package download cache, by exact lock file key; an
+      exception that must be justified next to the step that uses it.
+      node_modules is never cached.
+    required: false
+    default: 'false'
 
 runs:
   using: composite
   steps:
+    - name: Validate cache mode
+      shell: bash
+      run: ./scripts/ci/validate-setup-env-cache.sh "${{ inputs.cache }}"
+
     - name: Setup Bun
       uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       with:
         bun-version: ${{ inputs.bun-version }}
         bun-version-file: ${{ inputs.bun-version == '' && 'package.json' || '' }}
+        # setup-bun restores the Bun executable from the Actions cache and runs
+        # it to read its version, so a planted binary would execute.
+        no-cache: ${{ inputs.cache != 'true' }}
 
     - name: Verify Bun installation
       shell: bash
@@ -40,7 +61,8 @@ runs:
       uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version: ${{ inputs.node-version }}
-        # Note: Bun handles caching, but Node.js is needed for npm publish compatibility
+        # Bun installs the dependencies; Node.js is only the runtime.
+        package-manager-cache: false
 
     - name: Verify Node.js version
       shell: bash
@@ -51,7 +73,9 @@ runs:
       uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
       with:
         ruby-version: ${{ inputs.ruby-version }}
-        bundler-cache: true
+        # bundler-cache restores installed gems with a prefix restore key, so
+        # it is off unless every cache is allowed.
+        bundler-cache: ${{ inputs.cache == 'true' }}
 
     - name: Verify Ruby and Bundler setup
       if: inputs.skip-ruby != 'true'
@@ -66,7 +90,7 @@ runs:
     - name: Install uv
       uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       with:
-        enable-cache: true
+        enable-cache: ${{ inputs.cache == 'true' }}
 
     - name: Install Python via uv
       shell: bash
@@ -76,15 +100,16 @@ runs:
       shell: bash
       run: ./scripts/ci/install-ci-deps.sh
 
-    - name: Cache Bun dependencies
+    # Only Bun's package download cache, never node_modules, and only for the
+    # exact bun.lock: no restore-keys, so an entry written for another lock
+    # file is never restored. Bun does not re-verify cached packages against
+    # bun.lock's integrity hashes, so jobs holding credentials use cache: false.
+    - name: Cache Bun package downloads
+      if: inputs.cache == 'true' || inputs.cache == 'bun-packages'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: |
-          ~/.bun/install/cache
-          node_modules
-        key: bun-${{ runner.os }}-${{ hashFiles('**/bun.lock') }}
-        restore-keys: |
-          bun-${{ runner.os }}-
+        path: ~/.bun/install/cache
+        key: bun-download-${{ runner.os }}-${{ hashFiles('**/bun.lock') }}
 
     - name: Install Node.js dependencies with Bun
       shell: bash

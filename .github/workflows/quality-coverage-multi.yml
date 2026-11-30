@@ -55,6 +55,9 @@ jobs:
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
+          # Default-branch cache scope (issue #1473): without sudo, code in
+          # this job cannot read the runner's Actions runtime token.
+          disable-sudo-and-containers: true
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,6 +66,8 @@ jobs:
         uses: ./.github/actions/setup-env
         with:
           skip-ruby: ${{ matrix.language.id == 'python' && 'true' || 'false' }}
+          # Pages report producer (issue #1473): its output is deployed, so no cache.
+          cache: 'false'
 
       - name: Install dependencies
         working-directory: ${{ matrix.language.working_directory }}

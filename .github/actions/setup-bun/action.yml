@@ -1,6 +1,6 @@
 ---
 name: Setup Bun
-description: Install and configure Bun JavaScript runtime with caching
+description: Install and configure Bun JavaScript runtime (no Actions cache)
 
 inputs:
   bun-version:
@@ -22,6 +22,9 @@ runs:
       with:
         bun-version: ${{ inputs.bun-version }}
         bun-version-file: ${{ inputs.bun-version == '' && 'package.json' || '' }}
+        # Never restore the Bun executable from the Actions cache: setup-bun
+        # runs a restored binary before checking it (issue #1473).
+        no-cache: true
 
     - name: Verify Bun installation
       shell: bash
