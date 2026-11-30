@@ -273,6 +273,33 @@ allowed-endpoints: >
 - npm: Installing Lighthouse CI
 - Playwright: Downloading browser binaries for E2E tests
 
+### Renovate Theme Sync Workflow
+
+`maintenance-renovate-theme-sync.yml` runs two jobs on separate runners (issue
+#884). Each has its own block-mode allowlist.
+
+```yaml
+# generate (untrusted: runs PR-head code, no secrets)
+allowed-endpoints: >
+  api.github.com:443 bun.sh:443 codeload.github.com:443 github.com:443
+  npmjs.org:443 objects.githubusercontent.com:443
+  pkg-containers.githubusercontent.com:443 raw.githubusercontent.com:443
+  registry.npmjs.org:443 release-assets.githubusercontent.com:443
+
+# publish (trusted: base-branch scripts only, mints the App token)
+allowed-endpoints: >
+  api.github.com:443 github.com:443
+```
+
+**Rationale:**
+
+- generate: unchanged from the former single job. Checkout, Bun and Node.js setup
+  (release downloads and version manifests) and `bun install` from npm.
+- publish: base-branch checkout (`github.com`), artifact download, read-only
+  branch/contents lookups, App token minting and the `createCommitOnBranch`
+  mutation (`api.github.com`). No package registries: nothing is installed or run
+  from the PR.
+
 ### Deploy Pages Workflows
 
 `deploy-pages.yml` is a thin caller of lgtm-ci

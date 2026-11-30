@@ -1,43 +1,70 @@
----
 name: Maintenance - Renovate Theme Sync
 
 # Renovate (Mend Cloud) doesn't run postUpgradeTasks, so when it bumps one of
-# the npm packages backing our *.synced.ts theme files we need to regenerate
-# those files ourselves. This workflow listens for Renovate PRs touching the
-# three source packages, runs `bun run theme:sync`, and pushes the regenerated
-# *.synced.ts back onto the PR branch using a GitHub App token (so CI
-# re-triggers).
+# the npm packages backing our *.synced.ts theme files we regenerate those
+# files ourselves and commit them back onto the Renovate PR branch.
 #
-# Recursion: the push fires another `pull_request: synchronize`. The follow-up
-# run re-syncs, finds no diff, and exits. One wasted cycle, no infinite loop.
+# Trust model (issue #884)
+# ------------------------
+# The trigger is pull_request_target, so this file and every `if:` gate are
+# always main's copy; a pull request cannot change how it is processed.
+# The work is split across two jobs on separate runners:
+#
+# generate (untrusted): checks out the PR head and runs `bun run theme:sync`,
+#   which executes head-controlled code (package.json scripts, scripts/,
+#   bunfig.toml, the bumped npm packages). It therefore gets no secrets, a
+#   read-only GITHUB_TOKEN that is never persisted to disk, no caches, and
+#   block-mode egress. Tool setup (bun/node versions, the install script)
+#   comes from a base-branch checkout, not from the head. Dependencies are
+#   installed with --ignore-scripts. Its only output is an artifact holding
+#   src/themes/packs/*.synced.ts, which publish treats as untrusted data.
+#
+# publish (trusted): runs only base-branch scripts and SHA-pinned actions.
+#   It never checks out, imports or executes anything from the PR head or the
+#   artifact. It re-checks the author gate on base code, downloads the
+#   artifact as a raw zip and validates every entry (no symlinks, absolute
+#   paths, `..`, non-regular files or oversized entries; only
+#   src/themes/packs/<name>.synced.ts; .github/** refused outright). The head
+#   SHA comes from the event payload, never the artifact. If the head moved,
+#   or nothing differs from the head, it stops before any secret is touched.
+#
+# Token: the GitHub App token is minted late, as the second-last step of
+#   publish, only when there is something to commit. It is scoped to this one
+#   repository with contents: write only, and used solely by lgtm-ci's
+#   create-signed-commit (mode: append, expected-head = event head SHA), so
+#   the commit is GitHub-signed and refused server-side if the branch moved.
+#   An App token (not GITHUB_TOKEN) is used so the commit re-triggers CI.
+#
+# Recursion: our commit fires another `synchronize`. The follow-up run
+# regenerates, finds no diff against the new head, and stops without minting
+# a token. One extra cycle, no loop.
 
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, synchronize, reopened]
     paths:
       - 'package.json'
       - 'bun.lock'
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
-  group: renovate-theme-sync-${{ github.ref }}
+  group: renovate-theme-sync-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
-  sync:
-    name: 🔄 Regenerate Synced Themes
+  generate:
+    name: 🔄 Regenerate Synced Themes (untrusted)
     if: >-
       github.event.pull_request.user.login == 'renovate[bot]' &&
-      (contains(github.head_ref, 'primer-primitives') ||
-       contains(github.head_ref, 'catppuccin-palette') ||
-       contains(github.head_ref, 'rose-pine-palette'))
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (contains(github.event.pull_request.head.ref, 'primer-primitives') ||
+       contains(github.event.pull_request.head.ref, 'catppuccin-palette') ||
+       contains(github.event.pull_request.head.ref, 'rose-pine-palette'))
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     steps:
       - name: Harden Runner
         if: ${{ !env.ACT }}
@@ -56,32 +83,139 @@ jobs:
             registry.npmjs.org:443
             release-assets.githubusercontent.com:443
 
-      - name: Generate app token
+      - name: Checkout base (tooling only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: base
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      - name: Checkout PR head (untrusted)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: base/package.json
+          no-cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Install dependencies (lifecycle scripts disabled)
+        working-directory: head
+        run: ../base/scripts/ci/bun-install-with-retry.sh --ignore-scripts
+
+      - name: Run theme sync
+        working-directory: head
+        run: bun run theme:sync
+
+      - name: Stage synced theme files
+        run: >-
+          base/scripts/ci/renovate-theme-sync-stage.sh head
+          "${RUNNER_TEMP}/renovate-theme-sync"
+
+      - name: Upload synced theme files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: renovate-theme-sync
+          path: ${{ runner.temp }}/renovate-theme-sync/
+          if-no-files-found: error
+          include-hidden-files: false
+          retention-days: 1
+
+  publish:
+    name: 📝 Commit Synced Themes (trusted)
+    needs: [generate]
+    if: >-
+      github.event.pull_request.user.login == 'renovate[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (contains(github.event.pull_request.head.ref, 'primer-primitives') ||
+       contains(github.event.pull_request.head.ref, 'catppuccin-palette') ||
+       contains(github.event.pull_request.head.ref, 'rose-pine-palette'))
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        if: ${{ !env.ACT }}
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+
+      - name: Checkout base (trusted scripts only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: base
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      - name: Check author gate
+        env:
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: base/scripts/ci/renovate-theme-sync-gate.sh
+
+      - name: Download artifact as raw zip (data only)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: renovate-theme-sync
+          path: ${{ runner.temp }}/renovate-theme-sync-zip
+          skip-decompress: true
+
+      - name: Validate and extract artifact
+        run: >-
+          python3 -I base/scripts/ci/renovate_theme_sync_extract.py
+          --zip-dir "${RUNNER_TEMP}/renovate-theme-sync-zip"
+          --dest "${GITHUB_WORKSPACE}"
+          --list-out "${RUNNER_TEMP}/renovate-theme-sync-files.txt"
+
+      - name: Compare with PR head
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: >-
+          base/scripts/ci/renovate-theme-sync-plan.sh
+          "${RUNNER_TEMP}/renovate-theme-sync-files.txt"
+
+      - name: Generate app token (this repository, contents only)
+        if: steps.plan.outputs.commit == 'true'
         id: app-token
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
           app-id: ${{ secrets.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
 
-      - name: Checkout PR branch
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Create signed commit on PR branch
+        if: steps.plan.outputs.commit == 'true'
+        uses: lgtm-hq/lgtm-ci/.github/actions/create-signed-commit@b830ca6972f0c9cbaeb1363283de594f68d66acf # v0.87.0
         with:
-          ref: ${{ github.head_ref }}
           token: ${{ steps.app-token.outputs.token }}
-          persist-credentials: true
-
-      - name: Setup environment
-        uses: ./.github/actions/setup-env
-        with:
-          node-version: '22'
-          skip-ruby: 'true'
-
-      - name: Run theme sync
-        run: bun run theme:sync
-
-      - name: Commit and push regen if needed
-        env:
-          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
-          COMMIT_REF: ${{ github.head_ref }}
-        run: ./scripts/ci/renovate-theme-sync-commit.sh
+          branch: ${{ github.event.pull_request.head.ref }}
+          mode: append
+          expected-head: ${{ github.event.pull_request.head.sha }}
+          message: 'chore(deps): regenerate synced themes'
+          body: >-
+            Regenerated by bun run theme:sync for
+            ${{ github.event.pull_request.head.ref }}.
+          files: ${{ steps.plan.outputs.files }}
