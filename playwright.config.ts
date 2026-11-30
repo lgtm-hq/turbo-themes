@@ -51,6 +51,9 @@ const isCI = !!process.env.CI;
 
 const skipE2E = process.env.SKIP_E2E === '1';
 const skipServer = process.env.PLAYWRIGHT_SKIP_SERVER === '1';
+// Same PORT that `bun run e2e:start` listens on, so another checkout's
+// server on the default port can be avoided (#1512).
+const port = Number(process.env.PORT ?? 4173);
 
 /**
  * Test filtering configuration.
@@ -160,7 +163,7 @@ const config = defineConfig({
   // Shared test configuration
   use: {
     // Base URL for navigation
-    baseURL: 'http://localhost:4173',
+    baseURL: `http://localhost:${port}`,
 
     // Take screenshots on failure
     screenshot: 'only-on-failure',
@@ -180,7 +183,7 @@ const config = defineConfig({
     ? undefined
     : {
         command: 'bun run e2e:start',
-        port: 4173,
+        port,
         reuseExistingServer: !process.env.CI,
         timeout: 120 * 1000, // 2 minutes for build + serve
         // Surface which directory is served and whether the prep build was
