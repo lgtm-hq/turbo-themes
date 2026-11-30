@@ -8,9 +8,19 @@
  * the `.*` object filter, and the functions `contains`, `startsWith` and
  * `toJSON`. Anything else throws, so an unsupported condition fails the test
  * rather than being evaluated wrongly.
+ *
+ * By default a missing property evaluates to `null`. GitHub documents that
+ * dereferencing a property that does not exist yields an empty string, which
+ * is what a step output that was never set looks like; pass
+ * `{ missing: '' }` to evaluate with that rule (for `steps.<id>.outputs.*`).
  */
 
 type Value = unknown;
+
+export interface EvaluateOptions {
+  /** Value of a property that does not exist. Default: `undefined` (null). */
+  missing?: string;
+}
 
 type Token =
   | { kind: 'op'; value: string }
@@ -120,7 +130,11 @@ const FUNCTIONS: Record<string, (...args: Value[]) => Value> = {
 };
 
 /** Evaluates `expression` against `context` (e.g. `{ github: { event } }`). */
-export function evaluate(expression: string, context: Record<string, Value>): Value {
+export function evaluate(
+  expression: string,
+  context: Record<string, Value>,
+  options: EvaluateOptions = {},
+): Value {
   const trimmed = expression.trim();
   const inner = /^\$\{\{([\s\S]*)\}\}$/.exec(trimmed);
   const tokens = tokenize(inner ? inner[1] : trimmed);
@@ -210,10 +224,11 @@ export function evaluate(expression: string, context: Record<string, Value>): Va
       expectOp(')');
       return fn(...args);
     }
-    let value: Value = context[t.value];
+    const orMissing = (v: Value): Value => (v === undefined && options.missing !== undefined ? options.missing : v);
+    let value: Value = orMissing(context[t.value]);
     let projected = false;
     const step = (v: Value, key: string | number): Value =>
-      v !== null && typeof v === 'object' ? (v as Record<string, Value>)[key] : undefined;
+      orMissing(v !== null && typeof v === 'object' ? (v as Record<string, Value>)[key] : undefined);
     for (;;) {
       if (isOp('.')) {
         pos += 1;
@@ -248,8 +263,20 @@ export function evaluate(expression: string, context: Record<string, Value>): Va
   return result;
 }
 
-/** Whether a job `if:` condition passes; an absent condition always runs. */
-export function jobRuns(condition: string | undefined, context: Record<string, Value>): boolean {
+/** Whether a job or step `if:` condition passes; an absent condition always runs. */
+export function jobRuns(
+  condition: string | undefined,
+  context: Record<string, Value>,
+  options: EvaluateOptions = {},
+): boolean {
   if (condition === undefined) return true;
-  return truthy(evaluate(condition, context));
+  return truthy(evaluate(condition, context, options));
+}
+
+/** Renders a string with embedded `${{ }}` expressions, as Actions does for `env` and `with` values. */
+export function render(template: string, context: Record<string, Value>, options: EvaluateOptions = {}): string {
+  return template.replace(/\$\{\{([\s\S]*?)\}\}/g, (_, expression: string) => {
+    const value = evaluate(expression, context, options);
+    return value === null || value === undefined ? '' : String(value);
+  });
 }

@@ -15,11 +15,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { load } from 'js-yaml';
 import { describe, expect, test } from 'vitest';
-import { analyze, loadRepo } from './helpers/ci-cache-safety';
+import { analyze } from './helpers/ci-cache-safety/analyze';
+import { loadRepo } from './helpers/ci-cache-safety/repo';
 
-// Issue #1473: the cache rules in test/helpers/ci-cache-safety.ts, applied to
+// Issue #1473: the cache rules in test/helpers/ci-cache-safety/, applied to
 // this repository's workflows, composite actions and Pages bundle manifest.
-// Detector gaps are covered by test/ci-cache-safety-fixtures.test.ts.
+// Detector gaps are covered by the ci-cache-safety-*.test.ts fixture files.
 
 const ROOT = join(__dirname, '..');
 const VALIDATE_CACHE = join(ROOT, 'scripts/ci/validate-setup-env-cache.sh');
@@ -28,7 +29,7 @@ const repo = loadRepo(ROOT);
 const findings = analyze(repo);
 
 type Step = { uses?: string; if?: string; with?: Record<string, unknown> };
-const setupEnv = load(repo.actions['setup-env']) as {
+const setupEnv = load(repo.actions['.github/actions/setup-env']) as {
   inputs: Record<string, { default?: string }>;
   runs: { steps: Step[] };
 };
@@ -121,6 +122,13 @@ describe('job classification (issue #1473)', () => {
     expect(findings.publishingJobs).not.toContain('quality-examples.yml#build-examples');
     expect(findings.credentialJobs).toContain('reporting-link-monitoring.yml#validate-external-links');
   });
+
+  // Issue #1499: every job's dependencies and local actions are ones the
+  // detector can read. (Jobs with no permissions block are still treated as
+  // publishing; requiring every job to declare permissions is left to lintro.)
+  test('no job has dependencies or local actions the detector cannot read', () => {
+    expect(findings.unanalysable).toEqual([]);
+  });
 });
 
 // Issue #1347: the PyPI release is built by a job with no publishing identity
@@ -176,6 +184,14 @@ describe('PyPI build/publish split (issue #1347)', () => {
   test('the publish job holds the identity and needs the build job', () => {
     expect(publish.permissions).toEqual({ contents: 'read', 'id-token': 'write' });
     expect(publish.needs).toEqual(['build']);
+  });
+
+  test('only the job holding the PyPI identity runs in the protected pypi environment', () => {
+    for (const [id, job] of Object.entries(wf.jobs)) {
+      const holdsIdentity = job.permissions?.['id-token'] === 'write';
+      expect(holdsIdentity, id).toBe(id === 'publish');
+      expect(job.environment, id).toBe(holdsIdentity ? 'pypi' : undefined);
+    }
   });
 
   test('the publish job installs, builds and runs no package code', () => {
