@@ -1,39 +1,24 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { analyze, loadRepo, type Findings, type Repo } from './helpers/ci-cache-safety';
+import { analyze } from './helpers/ci-cache-safety/analyze';
+import {
+  analyzeOnDisk,
+  EXACT_CACHE,
+  job,
+  offenders,
+  PERMS_OIDC,
+  PERMS_READ,
+  PREFIX_CACHE,
+  SETUP_ENV,
+  step,
+  wf,
+} from './helpers/ci-cache-safety/fixtures';
+import type { Repo } from './helpers/ci-cache-safety/types';
 
 // Fixture repositories for the issue #1473 detector. Each `unsafe` fixture is
 // a gap a reviewer found in the first version of the detector: it must be
 // reported. The `safe` fixtures guard against a detector that flags everything.
-
-const SETUP_ENV = readFileSync(join(__dirname, '../.github/actions/setup-env/action.yml'), 'utf8');
-const SHA = 'a'.repeat(40);
-
-/** All offender lists flattened, for "reported somewhere" assertions. */
-const offenders = (f: Findings): string[] => [...f.nodeModules, ...f.prefixRestore, ...f.publishingCache];
-
-function wf(body: string, head = ''): string {
-  return `name: Fixture\non: push\n${head}jobs:\n${body}`;
-}
-
-const job = (perms: string, steps: string): string =>
-  `  j:\n    runs-on: ubuntu-latest\n${perms}    steps:\n${steps}`;
-
-const PERMS_READ = '    permissions:\n      contents: read\n';
-const PERMS_OIDC = '    permissions:\n      contents: read\n      id-token: write\n';
-
-const step = (uses: string, withBlock: Record<string, string> = {}): string => {
-  const w = Object.entries(withBlock);
-  return (
-    `      - name: ${uses}\n        uses: ${uses}@${SHA} # v1.0.0\n` +
-    (w.length ? `        with:\n${w.map(([k, v]) => `          ${k}: ${v}\n`).join('')}` : '')
-  );
-};
-
-const PREFIX_CACHE = step('actions/cache', { path: '~/.bun/install/cache', key: 'k-1', 'restore-keys': 'k-' });
-const EXACT_CACHE = step('actions/cache', { path: '~/.bun/install/cache', key: 'k-1' });
+// Issue #1499 cases live in ci-cache-safety-needs.test.ts and
+// ci-cache-safety-local-actions.test.ts.
 
 const unsafe: Array<[string, Repo]> = [
   [
@@ -49,7 +34,7 @@ const unsafe: Array<[string, Repo]> = [
     'a credential job calling a local composite that restores a cache',
     {
       workflows: { 'w.yml': wf(job(PERMS_OIDC, '      - uses: ./.github/actions/scratch\n')) },
-      actions: { scratch: `name: s\nruns:\n  using: composite\n  steps:\n${step('oven-sh/setup-bun').replace(/^ {6}/gm, '    ')}` },
+      actions: { '.github/actions/scratch': `name: s\nruns:\n  using: composite\n  steps:\n${step('oven-sh/setup-bun').replace(/^ {6}/gm, '    ')}` },
     },
   ],
   ['actions/setup-python with cache', { workflows: { 'w.yml': wf(job(PERMS_OIDC, step('actions/setup-python', { cache: 'pip' }))) }, actions: {} }],
@@ -71,7 +56,7 @@ const unsafe: Array<[string, Repo]> = [
     'node_modules cached by an action.yaml composite',
     {
       workflows: {},
-      actions: { 'yaml-ext': `name: s\nruns:\n  using: composite\n  steps:\n${step('actions/cache', { path: 'node_modules', key: 'k' }).replace(/^ {6}/gm, '    ')}` },
+      actions: { '.github/actions/yaml-ext': `name: s\nruns:\n  using: composite\n  steps:\n${step('actions/cache', { path: 'node_modules', key: 'k' }).replace(/^ {6}/gm, '    ')}` },
     },
   ],
   [
@@ -103,7 +88,7 @@ const unsafe: Array<[string, Repo]> = [
     'a publishing job using setup-env with its default cache input',
     {
       workflows: { 'w.yml': wf(job(PERMS_OIDC, '      - uses: ./.github/actions/setup-env\n        with:\n          cache: \'true\'\n')) },
-      actions: { 'setup-env': SETUP_ENV },
+      actions: { '.github/actions/setup-env': SETUP_ENV },
     },
   ],
 ];
@@ -114,29 +99,21 @@ const safe: Array<[string, Repo]> = [
     'a publishing job using setup-env with cache false',
     {
       workflows: { 'w.yml': wf(job(PERMS_OIDC, "      - uses: ./.github/actions/setup-env\n        with:\n          cache: 'false'\n")) },
-      actions: { 'setup-env': SETUP_ENV },
+      actions: { '.github/actions/setup-env': SETUP_ENV },
     },
   ],
   [
     'a publishing job using setup-env with no cache input (safe default)',
-    { workflows: { 'w.yml': wf(job(PERMS_OIDC, '      - uses: ./.github/actions/setup-env\n')) }, actions: { 'setup-env': SETUP_ENV } },
+    { workflows: { 'w.yml': wf(job(PERMS_OIDC, '      - uses: ./.github/actions/setup-env\n')) }, actions: { '.github/actions/setup-env': SETUP_ENV } },
   ],
 ];
 
 describe('issue #1473 detector fixtures', () => {
   test('loads composite actions named action.yaml', () => {
-    const root = mkdtempSync(join(tmpdir(), 'ci-cache-safety-'));
-    try {
-      mkdirSync(join(root, '.github/workflows'), { recursive: true });
-      mkdirSync(join(root, '.github/actions/yaml-ext'), { recursive: true });
-      writeFileSync(
-        join(root, '.github/actions/yaml-ext/action.yaml'),
-        `name: s\nruns:\n  using: composite\n  steps:\n${step('actions/cache', { path: 'node_modules', key: 'k' }).replace(/^ {6}/gm, '    ')}`,
-      );
-      expect(analyze(loadRepo(root)).nodeModules).not.toEqual([]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const f = analyzeOnDisk({
+      '.github/actions/yaml-ext/action.yaml': `name: s\nruns:\n  using: composite\n  steps:\n${step('actions/cache', { path: 'node_modules', key: 'k' }).replace(/^ {6}/gm, '    ')}`,
+    });
+    expect(f.nodeModules).not.toEqual([]);
   });
 
   test.each(unsafe)('reports %s', (_name, repo) => {
