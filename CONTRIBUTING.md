@@ -92,6 +92,20 @@ bun run format:write # Auto-fix formatting
 
 All commands work with both `bun run` and `npm run`.
 
+### Browser tests and third-party hosts
+
+CI blocks third-party hosts, and a blocked host can hang instead of failing. Every
+Playwright suite therefore runs isolated: its test fixture aborts any request that is
+not to the test server and fails the test if a third-party response still arrives.
+
+- Site E2E (`playwright.config.ts`): import `test` from `e2e/fixtures.ts`.
+- Examples (`examples/playwright.config.ts`): import `test` from `examples/test-utils`.
+
+`e2e/third-party-isolation.spec.ts` fails when a Playwright config, test module or
+browser launch is added outside these fixtures. A suite that exists to reach third-party
+hosts must be opt-in and listed in `EXTERNAL_ENTRY_POINTS` in that spec with the reason.
+Today that is only `e2e/stackblitz.spec.ts` (StackBlitz, `RUN_EXTERNAL=1`).
+
 ## Commits and PRs
 
 - Use conventional commits (e.g., `feat:`, `fix:`, `docs:`)
