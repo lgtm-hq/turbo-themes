@@ -24,3 +24,28 @@ jobs:
       egress-preset: github-tooling
     permissions:
       contents: read
+
+  # Major-only comments (`@<sha> # v8`) name a floating tag that upstream moves
+  # on every release, which breaks the validator above (#1332).
+  exact-comments:
+    name: Validate Exact Pin Comments
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        if: ${{ !env.ACT }}
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            codeload.github.com:443
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check pin comments name exact versions
+        run: ./scripts/ci/check-exact-pin-comments.sh
