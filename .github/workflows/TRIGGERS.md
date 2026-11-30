@@ -265,9 +265,28 @@ Publish to npm and create GitHub release
 - Generates and signs SBOM (Software Bill of Materials)
 - Performs fresh build for npm publishing
 - Publishes to npm with provenance attestation
-- Creates GitHub release with signed SBOM artifacts:
-  - CycloneDX JSON/XML (with signatures)
-  - SPDX JSON (with signature)
+- Validates the tag first (`resolve-tag`): a strict `vX.Y.Z` tag that already
+  exists; manual dispatch never creates a tag
+- Creates GitHub release, then attaches signed SBOM files to that exact tag:
+  - CycloneDX JSON/XML (with signature bundles)
+  - SPDX JSON (with signature bundle)
+- Generation and signing run read-only (lgtm-ci `reusable-sbom.yml`) and need no
+  release, so they run first. `sbom-artifact-check` checks the artifact holds
+  exactly those six files and `sbom-signature-precheck` verifies their signatures
+  with cosign. Only then do the two jobs with `contents: write` run:
+  `github-release`, then `sbom-release-upload` (lgtm-ci
+  `reusable-sbom-release-upload.yml`). `sbom-release-verify` reads the release back
+  from the API and `sbom-signature-verify` verifies the published signatures again
+- An SBOM failure holds back the GitHub release too; fix it and re-run the failed
+  jobs
+
+**If a post-upload SBOM check fails:** the uploaded files stay attached; nothing
+deletes release assets automatically. The run is red at `🔎 Verify SBOM Release
+Assets` or `🔏 Verify SBOM Signatures`, and its log names each failing asset. Compare
+`gh release view <tag> --json assets` with the run's checked manifest (the
+`🧾 Check SBOM Artifact` log), delete any wrong asset by hand with
+`gh release delete-asset <tag> <name>`, and track re-attaching the SBOMs in an issue.
+Re-running the whole workflow is not the fix: it rewrites the release body.
 
 **Optimization:** Skips redundant quality gates (trust-and-skip pattern) **Fresh
 Build:** Ensures published package matches exact tagged code
@@ -275,7 +294,7 @@ Build:** Ensures published package matches exact tagged code
 **Requirements:**
 
 - NPM_TOKEN secret must be configured (with "Authorization only" 2FA level)
-- Valid npm credentials for @turbocoder13/turbo-themes
+- Valid npm credentials for @lgtm-hq/turbo-themes
 
 **Example:** Tag `v1.2.3` triggers full publish and release
 
