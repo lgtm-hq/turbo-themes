@@ -175,7 +175,30 @@ function writeGhStub(): void {
  * main from the "other" clone (a release commit for ADVANCE_RELEASE=<ver>).
  */
 function writePrepareStubs(): void {
+  // Walks from its own process up to (not including) STOP_PID, the test
+  // runner, reading each ancestor's original environment block: /proc on
+  // Linux, `ps eww` elsewhere. Reports planted token names, never values.
+  writeExecutable('ancestry-scan', [
+    'log="${LOGS}/ancestry-$1.log"',
+    'pid=$$',
+    'while [[ -n "${pid}" && "${pid}" != 0 && "${pid}" != 1 && "${pid}" != "${STOP_PID:-0}" ]]; do',
+    '  if [[ -r "/proc/${pid}/environ" ]]; then',
+    '    block=$(tr "\\0" "\\n" <"/proc/${pid}/environ")',
+    '  else',
+    '    block=$(ps eww -o command= -p "${pid}" | tr " " "\\n")',
+    '  fi',
+    '  echo "scanned ${pid}" >>"${log}"',
+    '  while read -r name value; do',
+    '    [[ -n "${name}" ]] || continue',
+    '    if grep -qE "^${name}=" <<<"${block}" || grep -qF -- "${value}" <<<"${block}"; then',
+    '      echo "FOUND ${pid} ${name}" >>"${log}"',
+    '    fi',
+    '  done <"${PLANTED_FILE:-/dev/null}"',
+    '  pid=$(ps -o ppid= -p "${pid}" | tr -d " ")',
+    'done',
+  ]);
   writeExecutable('stub-compute', [
+    'ancestry-scan compute',
     'env >>"${LOGS}/env-compute.log"',
     'git rev-parse HEAD >>"${LOGS}/compute.log"',
     'if [[ "${STUB_NO_BUMP:-}" == 1 ]]; then echo "bump_needed=false" >>"${GITHUB_OUTPUT}"; exit 0; fi',
@@ -187,6 +210,7 @@ function writePrepareStubs(): void {
     'printf "bump_needed=true\\nnext_version=%s\\npr_title=chore(release): version %s\\npr_body_file=/dev/null\\n" "${next}" "${next}" >>"${GITHUB_OUTPUT}"',
   ]);
   writeExecutable('stub-regenerate', [
+    'ancestry-scan regenerate',
     'env >>"${LOGS}/env-regenerate.log"',
     // What ignored build output and installed dependencies look like here.
     'echo "$(git rev-parse HEAD) dist=[$(ls dist 2>/dev/null | tr "\\n" " ")] marker=$([[ -f node_modules/marker ]] && echo yes || echo no)" >>"${LOGS}/regenerate.log"',
@@ -213,7 +237,11 @@ function writePrepareStubs(): void {
     '  git rev-parse HEAD >>"${LOGS}/advance.log"',
     'fi',
   ]);
-  writeExecutable('stub-install', ['env >>"${LOGS}/env-install.log"', 'echo installed >>"${LOGS}/install.log"']);
+  writeExecutable('stub-install', [
+    'ancestry-scan install',
+    'env >>"${LOGS}/env-install.log"',
+    'echo installed >>"${LOGS}/install.log"',
+  ]);
 }
 
 function prepare(env: Record<string, string> = {}): RunResult {
@@ -481,27 +509,108 @@ describe('prepare-version-pr.sh', SUITE, () => {
     expect(outputs()).toMatchObject({ publish: 'true', reason: 'ready', base_sha: changeB, next_version: '1.2.5', attempts: '2' });
   });
 
-  test('the token never reaches compute, regenerate or install; gh still gets it', () => {
-    const tokens = {
-      RELEASE_GH_TOKEN: 'tok-release-dedicated',
-      GH_TOKEN: 'tok-gh-ambient',
-      GITHUB_TOKEN: 'tok-github-ambient',
+  /** The env block the workflow gives the prepare step, with planted secrets. */
+  function workflowPrepareEnv(planted: Record<string, string>): Record<string, string> {
+    const workflow = load(readFileSync(WORKFLOW, 'utf8')) as {
+      jobs: { 'version-pr': { steps: { id?: string; env?: Record<string, string> }[] } };
     };
+    const prepareStep = workflow.jobs['version-pr'].steps.find((st) => st.id === 'version');
+    const resolved: Record<string, string> = {};
+    for (const [key, value] of Object.entries(prepareStep?.env ?? {})) {
+      resolved[key] = /steps\.app-token|secrets\.|github\.token/.test(String(value))
+        ? planted.RELEASE_GH_TOKEN
+        : String(value);
+    }
+    return resolved;
+  }
 
-    const result = prepare({ ...tokens, ADVANCE_TIMES: '1', ADVANCE_LOCK: '1' });
+  const PLANTED = {
+    RELEASE_GH_TOKEN: 'planted-release-token-1227',
+    GH_TOKEN: 'planted-gh-token-1227',
+    GITHUB_TOKEN: 'planted-github-token-1227',
+  };
+
+  function plant(): Record<string, string> {
+    write(sandbox, 'planted.txt', Object.entries(PLANTED).map(([k, v]) => `${k} ${v}`).join('\n') + '\n');
+    return { PLANTED_FILE: join(sandbox, 'planted.txt'), STOP_PID: String(process.pid) };
+  }
+
+  function ancestry(name: string): { scanned: number; found: string[] } {
+    const lines = readSandbox(`logs/ancestry-${name}.log`).trim().split('\n').filter(Boolean);
+    return {
+      scanned: lines.filter((line) => line.startsWith('scanned ')).length,
+      found: lines.filter((line) => line.startsWith('FOUND ')),
+    };
+  }
+
+  test('no token anywhere in the ancestry or environment of compute, regenerate or install', () => {
+    const stepEnv = workflowPrepareEnv(PLANTED);
+
+    const result = prepare({ ...stepEnv, ...plant(), ADVANCE_TIMES: '1', ADVANCE_LOCK: '1' });
 
     expect(result.status, result.stderr).toBe(0);
     expect(readSandbox('logs/install.log')).toBe('installed\n');
     for (const name of ['compute', 'regenerate', 'install']) {
+      const scan = ancestry(name);
+      // stub, bash -c, prepare-version-pr.sh: the walk really went up.
+      expect(scan.scanned, name).toBeGreaterThanOrEqual(3);
+      expect(scan.found, name).toEqual([]);
       const env = readSandbox(`logs/env-${name}.log`);
-      expect(env, name).toContain('PATH=');
-      for (const [key, value] of Object.entries(tokens)) {
+      for (const [key, value] of Object.entries(PLANTED)) {
         expect(env, `${name} ${key}`).not.toMatch(new RegExp(`^${key}=`, 'm'));
         expect(env, `${name} ${key}`).not.toContain(value);
       }
     }
-    // Only the dedicated token is used, and only for gh itself.
-    expect(readSandbox('logs/gh-token.log')).toBe('token=tok-release-dedicated\n');
+  });
+
+  test('the ancestry scan does find a token that an ancestor still holds', () => {
+    // Positive control: an ancestor holds the token and strips it only for
+    // its child. Unsetting is not enough; the scan must catch it.
+    const wrapper = join(sandbox, 'leaky-step.sh');
+    writeFileSync(wrapper, `env -u RELEASE_GH_TOKEN bash ${JSON.stringify(PREPARE)}\n`);
+
+    const result = runScript(wrapper, runner, {
+      COMPUTE_CMD: 'stub-compute',
+      REGENERATE_CMD: 'stub-regenerate',
+      INSTALL_CMD: 'stub-install',
+      RELEASE_GH_TOKEN: PLANTED.RELEASE_GH_TOKEN,
+      ...plant(),
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(ancestry('compute').found.join('\n')).toContain('RELEASE_GH_TOKEN');
+  });
+
+  test('refuses to run with a token in its environment', () => {
+    for (const key of Object.keys(PLANTED)) {
+      const result = prepare({ [key]: 'x' });
+      expect(result.status, key).toBe(1);
+      expect(result.stderr, key).toContain(`${key} is set`);
+    }
+    expect(readSandbox('logs/compute.log')).toBe('');
+  });
+
+  test('makes no gh call; its git reads carry no credentials', () => {
+    const result = prepare({ ADVANCE_TIMES: '1' });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(ghLog()).toBe('');
+    expect(outputs()).toMatchObject({ publish: 'true', reason: 'ready' });
+    expect(outputs().candidate_tree).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  test('ambiguous release: untagged R, change A, duplicate release M at the tip: ends red', () => {
+    advanceMain(`chore(release): version ${NEXT}`, { VERSION: `${NEXT}\n` });
+    const changeA = advanceMain('fix: change A', { 'src.txt': 'A\n' });
+    git(runner, 'pull', '--quiet', '--ff-only', 'origin', 'main');
+    expect(git(runner, 'rev-parse', 'HEAD')).toBe(changeA);
+
+    const result = prepare({ ADVANCE_TIMES: '1', ADVANCE_RELEASE: NEXT });
+
+    expect(result.status).toBe(1);
+    expect(outputs()).toMatchObject({ publish: 'false', reason: 'release-ambiguous', benign_noop: 'false' });
+    expect(outputs().detail).toContain(changeA);
+    expect(result.stdout).toContain('::error title=Version PR not published (release-ambiguous)::');
   });
 
   test('moving to a new main removes old build output but keeps dependencies when the lock is unchanged', () => {
@@ -595,6 +704,46 @@ describe('revalidate-version-pr.sh', SUITE, () => {
       benign_noop: 'true',
     });
     expect(ghLog()).not.toContain('pr close');
+  });
+
+  test('PR_LOOKUP=false stops before gh and outputs the candidate tree', () => {
+    generateBump();
+
+    const result = revalidate({ PR_LOOKUP: 'false' });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(outputs()).toMatchObject({ publish: 'true', reason: 'ready' });
+    expect(outputs().candidate_tree).toMatch(/^[0-9a-f]{40}$/);
+    expect(ghLog()).toBe('');
+  });
+
+  test('token step: an equivalent PR is matched by the tree id from the build step', () => {
+    const base = git(runner, 'rev-parse', 'HEAD');
+    generateBump();
+    expect(revalidate({ PR_LOOKUP: 'false' }).status).toBe(0);
+    const tree = outputs().candidate_tree;
+    publish(base, { number: 42 });
+    // Whatever the working tree holds now, the given tree id decides.
+    write(runner, 'artifact.js', 'tampered\n');
+
+    const result = revalidate({ CANDIDATE_TREE: tree, EXPECTED_BASE_SHA: base, FAIL_ON_STALE: 'true' });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(outputs()).toMatchObject({ publish: 'false', reason: 'equivalent-pr-open', equivalent_pr: '42' });
+  });
+
+  test('token step: main moved after the build step fails closed', () => {
+    const base = git(runner, 'rev-parse', 'HEAD');
+    generateBump();
+    expect(revalidate({ PR_LOOKUP: 'false' }).status).toBe(0);
+    const tree = outputs().candidate_tree;
+    advanceMain('fix: landed after prepare', { 'src.txt': 'late\n' });
+
+    const result = revalidate({ CANDIDATE_TREE: tree, EXPECTED_BASE_SHA: base, FAIL_ON_STALE: 'true' });
+
+    expect(result.status).toBe(1);
+    expect(outputs()).toMatchObject({ publish: 'false', reason: 'stale-base', benign_noop: 'false' });
+    expect(ghLog()).toBe('');
   });
 
   test('first run reports ready with the validated base', () => {
@@ -975,10 +1124,46 @@ describe('generate-version-pr-summary.sh revalidation states', SUITE, () => {
   }
 
   test('reports a revalidation no-op with its reason and detail', () => {
-    const text = summary({ PUBLISH: 'false', REVALIDATE_REASON: 'already-tagged', REVALIDATE_DETAIL: 'tagged' });
+    const text = summary({
+      PUBLISH: 'false',
+      REVALIDATE_REASON: 'already-tagged',
+      REVALIDATE_DETAIL: 'tagged',
+      REVALIDATE_BENIGN: 'true',
+    });
     expect(text).toContain('**No-op (already-tagged)**');
     expect(text).toContain('tagged');
     expect(text).not.toContain('created/updated');
+  });
+
+  test('a failed push whose retry revalidation found main stale is a push failure, not a no-op', () => {
+    const text = summary({
+      PUSH_FAILED: 'true',
+      PUBLISH: 'false',
+      REVALIDATE_REASON: 'stale-base',
+      REVALIDATE_DETAIL: 'main moved',
+      REVALIDATE_BENIGN: 'false',
+    });
+    expect(text).toContain('❌ **Push failed**');
+    expect(text).toContain('revalidation reported stale-base');
+    expect(text).not.toContain('No-op');
+  });
+
+  test('a non-benign publish=false is reported as a failure', () => {
+    const text = summary({ PUBLISH: 'false', REVALIDATE_REASON: 'release-ambiguous', REVALIDATE_BENIGN: 'false' });
+    expect(text).toContain('❌ **Not published (release-ambiguous)**');
+    expect(text).not.toContain('No-op');
+  });
+
+  test('a closed duplicate wins over a benign no-op', () => {
+    const text = summary({
+      PUBLISH: 'false',
+      REVALIDATE_REASON: 'equivalent-pr-open',
+      REVALIDATE_BENIGN: 'true',
+      PUBLISHED_CLOSED: 'true',
+      PUBLISHED_DETAIL: 'closed it',
+    });
+    expect(text).toContain('**Closed duplicate**');
+    expect(text).not.toContain('No-op');
   });
 
   test('reports main-unstable as a failure, not a no-op', () => {
@@ -1060,8 +1245,16 @@ describe('release-version-pr.yml wiring', SUITE, () => {
     expect(step('version').run).toBe('./scripts/ci/prepare-version-pr.sh');
     expect(steps.some((s) => s.run?.includes('compute-next-version'))).toBe(false);
     expect(steps.some((s) => s.run?.includes('regenerate-release-artifacts'))).toBe(false);
-    expect(indexOf('create_pr')).toBe(indexOf('version') + 1);
-    expect(step('create_pr').if).toContain("steps.version.outputs.publish == 'true'");
+    expect(indexOf('pr_check')).toBe(indexOf('version') + 1);
+    expect(indexOf('create_pr')).toBe(indexOf('pr_check') + 1);
+    expect(step('pr_check').if).toContain("steps.version.outputs.publish == 'true'");
+    expect(step('create_pr').if).toContain("steps.pr_check.outputs.publish == 'true'");
+    expect(step('pr_check').run).toBe('./scripts/ci/revalidate-version-pr.sh');
+    expect(step('pr_check').env).toMatchObject({
+      CANDIDATE_TREE: '${{ steps.version.outputs.candidate_tree }}',
+      EXPECTED_BASE_SHA: '${{ steps.version.outputs.base_sha }}',
+      FAIL_ON_STALE: 'true',
+    });
   });
 
   test('revalidates the exact local branch before the push retry', () => {
@@ -1097,7 +1290,7 @@ describe('release-version-pr.yml wiring', SUITE, () => {
     ['created by create-pull-request', { 'steps.create_pr.outputs.pull-request-number': '11' }, '11'],
     ['recovered by the push retry', { 'steps.push_retry.outputs.pull-request-number': '12' }, '12'],
     ['equivalent, found by the retry revalidation', { 'steps.revalidate_retry.outputs.equivalent_pr': '13' }, '13'],
-    ['equivalent, found before publishing', { 'steps.version.outputs.equivalent_pr': '14' }, '14'],
+    ['equivalent, found before publishing', { 'steps.pr_check.outputs.equivalent_pr': '14' }, '14'],
   ])('a PR %s is verified, and review and auto-merge get its number', (_label, context, number) => {
     expect(evaluate(step('verify_published').if as string, context)).toBe(true);
     for (const target of [
@@ -1114,23 +1307,45 @@ describe('release-version-pr.yml wiring', SUITE, () => {
   });
 
   test('the token reaches the release scripts only under its dedicated name', () => {
-    for (const id of ['version', 'revalidate_retry', 'verify_published']) {
+    for (const id of ['pr_check', 'revalidate_retry', 'verify_published']) {
       expect(step(id).env?.RELEASE_GH_TOKEN, id).toBe('${{ steps.app-token.outputs.token }}');
       expect(step(id).env?.GH_TOKEN, id).toBeUndefined();
     }
   });
 
+  const TOKEN_REF = /steps\.app-token|secrets\.|github\.token/;
+  const BUILD_CODE = /\bbun\b|\bnpm\b|\bnode\b|compute-next-version|regenerate-release-artifacts|prepare-version-pr/;
+
+  test('the step that runs build code references no token at all', () => {
+    const prepareStep = step('version') as Step & { with?: Record<string, string> };
+    expect(prepareStep.run).toBe('./scripts/ci/prepare-version-pr.sh');
+    for (const [key, value] of Object.entries({ ...prepareStep.env, ...prepareStep.with })) {
+      expect(String(value), key).not.toMatch(TOKEN_REF);
+    }
+    expect(JSON.stringify(prepareStep)).not.toMatch(TOKEN_REF);
+  });
+
+  test('no token-bearing step runs build code', () => {
+    const bearing = steps.filter((st) => TOKEN_REF.test(JSON.stringify({ env: st.env, with: (st as { with?: unknown }).with })));
+    expect(bearing.map((st) => st.id ?? st.name)).toEqual(
+      expect.arrayContaining(['pr_check', 'revalidate_retry', 'verify_published', 'create_pr']),
+    );
+    for (const st of bearing) {
+      expect(st.run ?? '', st.id ?? st.name).not.toMatch(BUILD_CODE);
+    }
+  });
+
   test('every PR, including an equivalent open one, is verified before review and auto-merge', () => {
     const verify = step('verify_published');
-    expect(verify.if).toContain("steps.version.outputs.equivalent_pr != ''");
-    expect(verify.env?.PR_NUMBER).toContain('steps.version.outputs.equivalent_pr');
+    expect(verify.if).toContain("steps.pr_check.outputs.equivalent_pr != ''");
+    expect(verify.env?.PR_NUMBER).toContain('steps.pr_check.outputs.equivalent_pr');
     const review = named('Request CODEOWNER review');
     const autoMerge = named('Enable auto-merge');
     expect(indexOf('verify_published')).toBeLessThan(steps.indexOf(review));
     expect(review.if).toContain("steps.verify_published.outputs.own == 'true'");
     expect(review.if).toContain("steps.verify_published.outputs.closed != 'true'");
     expect(autoMerge.if).toBe("steps.verify_published.outputs.ready == 'true'");
-    expect(autoMerge.env?.PR_NUMBER).toContain('steps.version.outputs.equivalent_pr');
+    expect(autoMerge.env?.PR_NUMBER).toContain('steps.pr_check.outputs.equivalent_pr');
   });
 
   test('keeps runs serialised without relying on cancellation', () => {

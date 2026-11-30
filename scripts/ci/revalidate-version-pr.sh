@@ -40,11 +40,20 @@
 #                      unset, the candidate is the working tree (tracked and
 #                      untracked, non-ignored files), as create-pull-request
 #                      will commit it.
+#   CANDIDATE_TREE     Optional tree id to compare instead (the candidate_tree
+#                      output of an earlier run on the same checkout).
+#   PR_LOOKUP          'false' to stop after the git checks, before any gh
+#                      call: the token-free step that runs build code uses it
+#                      and outputs candidate_tree for the open-PR check that
+#                      follows in a token-bearing step. Default: true.
+#   FAIL_ON_STALE      'true' to exit 1 (after writing outputs) on stale-base
+#                      or stale-candidate, for steps that must not rebuild.
 #   GITHUB_REPOSITORY  owner/repo for gh
 #   RELEASE_GH_TOKEN   Token for gh and git reads (see release-state-lib.sh)
 #
 # Outputs (GITHUB_OUTPUT): publish, reason, detail, benign_noop, base_sha,
-# main_sha and, when they apply, existing_pr and equivalent_pr.
+# main_sha, candidate_tree and, when they apply, existing_pr and
+# equivalent_pr.
 
 set -euo pipefail
 
@@ -79,11 +88,20 @@ finish() {
   release_output reason "${reason}"
   release_output detail "${detail}"
   release_output benign_noop "${benign}"
+  if [[ "${FAIL_ON_STALE:-}" == "true" && "${reason}" == stale-* ]]; then
+    echo "::error title=Version PR not published (${reason})::${detail}"
+    exit 1
+  fi
   exit 0
 }
 
 # Tree that would be published, as a tree object id.
 candidate_tree() {
+  if [[ -n "${CANDIDATE_TREE:-}" ]]; then
+    [[ "$(git cat-file -t "${CANDIDATE_TREE}")" == "tree" ]] || return 1
+    echo "${CANDIDATE_TREE}"
+    return
+  fi
   if [[ -n "${CANDIDATE_REF:-}" ]]; then
     git rev-parse --verify "${CANDIDATE_REF}^{tree}"
     return
@@ -135,6 +153,11 @@ if [[ -n "${CANDIDATE_REF:-}" ]]; then
 fi
 
 TREE=$(candidate_tree)
+release_output candidate_tree "${TREE}"
+
+if [[ "${PR_LOOKUP:-true}" == "false" ]]; then
+  finish true ready "main is still ${BASE_SHA} and v${NEXT_VERSION} is not tagged or on main. The open-PR check follows."
+fi
 
 EXISTING=$(release_open_version_pr "${RELEASE_BRANCH}") || exit 1
 

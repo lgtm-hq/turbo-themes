@@ -6,6 +6,8 @@
 #   PUBLISH            'false' when revalidation decided not to publish
 #   REVALIDATE_REASON  Its reason code (already-tagged, stale-base, main-unstable, ...)
 #   REVALIDATE_DETAIL  Its explanation
+#   REVALIDATE_BENIGN  'true' when that decision positively found nothing to
+#                      publish; any other no-op is reported as a failure
 #   ATTEMPTS           Compute/revalidate units run (more than 1: main moved)
 #   PUBLISHED_OWN      'false' when the PR is not this workflow's own version PR
 #   PUBLISHED_CLOSED   'true' when the PR was closed as a duplicate
@@ -26,31 +28,35 @@ published_notes() {
 {
   echo "## Release Version PR Status"
   if [ "${BUMP_NEEDED:-}" = "true" ]; then
-    if [ "${REVALIDATE_REASON:-}" = "main-unstable" ]; then
-      echo "❌ **Not published (main-unstable)** — main kept moving while v${NEXT_VERSION} was computed."
-      echo ""
-      echo "${REVALIDATE_DETAIL:-}"
-    elif [ "${PUBLISHED_CLOSED:-}" = "true" ]; then
-      # Checked before the no-op branch: an equivalent PR found by a no-op
-      # can still be closed as a duplicate by the post-publication check.
+    # Order matters: a closure or a failed push is what happened, even when
+    # a revalidation reported publish=false along the way.
+    if [ "${PUBLISHED_CLOSED:-}" = "true" ]; then
       echo "⏭️ **Closed duplicate** — v${NEXT_VERSION} has shipped, so its version PR was closed."
       echo ""
       echo "${PUBLISHED_DETAIL:-}"
-    elif [ "${PUBLISH:-}" = "false" ]; then
+    elif [ "${PUSH_FAILED:-}" = "true" ]; then
+      echo "❌ **Push failed** — release branch for v${NEXT_VERSION} could not be pushed."
+      echo ""
+      if [ "${PUBLISH:-}" = "false" ]; then
+        echo "The retry was not attempted: revalidation reported ${REVALIDATE_REASON:-unknown}. ${REVALIDATE_DETAIL:-}"
+      else
+        echo "Both the primary push attempt and the transient-error retry failed."
+      fi
+      echo "Check the workflow logs and re-run the workflow once the underlying issue is resolved."
+    elif [ "${PUBLISH:-}" = "false" ] && [ "${REVALIDATE_BENIGN:-}" = "true" ]; then
       echo "⏭️ **No-op (${REVALIDATE_REASON:-unknown})** — v${NEXT_VERSION} was not published."
       echo ""
       echo "${REVALIDATE_DETAIL:-}"
       published_notes
+    elif [ "${PUBLISH:-}" = "false" ]; then
+      echo "❌ **Not published (${REVALIDATE_REASON:-unknown})** — v${NEXT_VERSION} was not published."
+      echo ""
+      echo "${REVALIDATE_DETAIL:-}"
     elif [ "${SKIPPED_MERGE_QUEUE:-}" = "true" ]; then
       echo "⏭️ **Skipped** — release branch for v${NEXT_VERSION} is already in the merge queue."
       echo ""
       echo "The queued PR already carries this version bump, so the push was not needed."
       echo "Merging it triggers a fresh run that recomputes the next version."
-    elif [ "${PUSH_FAILED:-}" = "true" ]; then
-      echo "❌ **Push failed** — release branch for v${NEXT_VERSION} could not be pushed."
-      echo ""
-      echo "Both the primary push attempt and the transient-error retry failed."
-      echo "Check the workflow logs and re-run the workflow once the underlying issue is resolved."
     elif [ "${PUBLISHED_STALE:-}" = "true" ] || [ "${PUBLISHED_OWN:-}" = "false" ]; then
       echo "⚠️ Version PR for v${NEXT_VERSION} was published but needs attention."
       published_notes

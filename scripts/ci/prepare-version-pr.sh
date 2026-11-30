@@ -33,16 +33,25 @@
 #   REGENERATE_CMD  Default: ./scripts/ci/regenerate-release-artifacts.sh
 #   INSTALL_CMD     Run after moving to a main with a different bun.lock or
 #                   package.json (default: bun install --frozen-lockfile)
-#   RELEASE_GH_TOKEN  Token for remote reads and gh. release-state-lib.sh
-#                   removes it from the environment on source, so the
-#                   compute, regenerate and install commands never see it;
-#                   only revalidate-version-pr.sh is handed it explicitly.
 #   plus everything revalidate-version-pr.sh and release-state-lib.sh read.
+#
+# This step runs build code (compute, regenerate, install and dependency
+# lifecycle scripts), so it runs with no token anywhere in its environment:
+# it refuses to start if one is set. Its remote reads are anonymous git
+# (public repository). The open-PR check, which needs the API, runs in a
+# separate token-bearing step that runs no build code.
 #
 # Outputs (GITHUB_OUTPUT): compute-next-version.mjs outputs for the final
 # attempt, revalidate-version-pr.sh outputs, attempts.
 
 set -euo pipefail
+
+for token_var in RELEASE_GH_TOKEN GH_TOKEN GITHUB_TOKEN; do
+  if [[ -n "${!token_var:-}" ]]; then
+    echo "❌ ${token_var} is set. This step runs build code and must run without any token." >&2
+    exit 1
+  fi
+done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/ci/release-state-lib.sh
@@ -96,7 +105,8 @@ while :; do
       NEXT_VERSION="$(read_output "${compute_out}" next_version)" \
       RELEASE_BRANCH="release/version-$(read_output "${compute_out}" next_version)" \
       CANDIDATE_REF="" \
-      release_with_token "${SCRIPT_DIR}/revalidate-version-pr.sh"
+      PR_LOOKUP=false \
+      "${SCRIPT_DIR}/revalidate-version-pr.sh"
     reason=$(read_output "${revalidate_out}" reason)
     MAIN_SHA=$(read_output "${revalidate_out}" main_sha)
   else
@@ -141,6 +151,22 @@ while :; do
   if [[ "$(git log -1 --format=%s "${MAIN_SHA}")" =~ ^chore\(release\): ]]; then
     released=$(release_main_version) || exit 1
     tag_commit=$(release_remote_tag_commit "${released}") || exit 1
+    if [[ -z "${tag_commit}" ]]; then
+      # "Not tagged yet" only means "this commit will be tagged" if the tip
+      # is the commit that introduced v<released>. If its parent already
+      # carries that VERSION, an earlier untagged release commit exists and
+      # auto-tag may tag that one instead, leaving changes in between
+      # outside the release. Do not end green on that assumption.
+      parent_version=$({ git cat-file blob "${MAIN_SHA}^1:VERSION" 2>/dev/null || true; } | tr -d '[:space:]')
+      if [[ "${parent_version}" == "${released}" ]]; then
+        earlier=$(git log -1 --format=%H "${MAIN_SHA}^1" -- VERSION)
+        detail="main is now the release commit ${MAIN_SHA} for v${released}, but ${earlier} already set VERSION ${released} and v${released} is not tagged, so it is ambiguous which commit will be tagged and whether ${BASE_SHA} ships in it. Nothing was published. Re-run the workflow once v${released} is tagged."
+        echo "::error title=Version PR not published (release-ambiguous)::${detail}"
+        printf 'publish=false\nreason=release-ambiguous\nbenign_noop=false\ndetail=%s\n' "${detail}" >"${revalidate_out}"
+        emit "${compute_out}" "${revalidate_out}"
+        exit 1
+      fi
+    fi
     if [[ -z "${tag_commit}" || "${tag_commit}" == "${MAIN_SHA}" ]]; then
       if [[ -z "${tag_commit}" ]]; then
         detail="main is now the release commit ${MAIN_SHA} for v${released}, which is not tagged yet; auto-tag tags this commit, so every change before it, including ${BASE_SHA}, ships in v${released}. Nothing to publish."

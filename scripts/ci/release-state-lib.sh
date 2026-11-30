@@ -16,17 +16,20 @@
 #   RELEASE_BOT_LOGIN  Author login of version PRs as gh reports it
 #                      (default: app/lgtm-release-bot)
 #   GITHUB_REPOSITORY  owner/repo for gh
-#   RELEASE_GH_TOKEN   Optional token for remote git reads and gh calls.
+#   RELEASE_GH_TOKEN   Optional token for remote git reads and gh calls, set
+#                      only on the token-bearing steps that run no build code.
 #
-# Token handling: sourcing this file moves RELEASE_GH_TOKEN into an
-# unexported shell variable and removes RELEASE_GH_TOKEN, GH_TOKEN and
-# GITHUB_TOKEN from the environment. From then on no child process sees a
-# token unless it is handed one explicitly: release_git and release_gh pass
-# it to their single git/gh invocation, and release_token_env hands it to a
-# sibling script that sources this file again. Build, compute and install
-# commands therefore run without it by construction, not by remembering to
-# strip it. For git, the token goes in an environment config header, never
-# in argv or a remote URL.
+# Token handling. The step that runs build code (prepare-version-pr.sh) gets
+# no token at all: unsetting a variable does not remove it from a process's
+# original environment block, which descendants can still read from their
+# ancestors, so the token must never be in that step's environment. Its git
+# reads are anonymous (the repository is public). On the token-bearing steps
+# (revalidation on the retry path, the open-PR check, the post-publication
+# check), sourcing this file moves RELEASE_GH_TOKEN into an unexported shell
+# variable and unsets RELEASE_GH_TOKEN, GH_TOKEN and GITHUB_TOKEN, so only
+# release_git and release_gh pass it on, for one git/gh call each. For git,
+# the token goes in an environment config header, never in argv or a remote
+# URL.
 
 _release_token="${RELEASE_GH_TOKEN:-}"
 declare +x _release_token
@@ -36,7 +39,10 @@ RELEASE_REMOTE="${RELEASE_REMOTE:-origin}"
 RELEASE_BOT_LOGIN="${RELEASE_BOT_LOGIN:-app/lgtm-release-bot}"
 RELEASE_VERSION_PATTERN='^[0-9]+\.[0-9]+\.[0-9]+$'
 
-# Run git, with a GitHub auth header for this one call when a token is set.
+# Run git for a remote read. With a token: one auth header for this call.
+# Without: strictly anonymous. No credential helper, no extra header and no
+# environment-supplied config can add credentials, and a credential prompt
+# fails instead of hanging.
 release_git() {
   if [[ -n "${_release_token}" ]]; then
     local basic
@@ -46,7 +52,8 @@ release_git() {
       GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${basic}" \
       git "$@"
   else
-    git "$@"
+    GIT_CONFIG_COUNT=0 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false SSH_ASKPASS=/bin/false \
+      git -c credential.helper= -c http.extraheader= -c http.https://github.com/.extraheader= "$@"
   fi
 }
 
@@ -57,11 +64,6 @@ release_gh() {
   else
     gh "$@"
   fi
-}
-
-# Run a sibling release script (one that sources this file) with the token.
-release_with_token() {
-  RELEASE_GH_TOKEN="${_release_token}" "$@"
 }
 
 # Fail unless <version> is a plain X.Y.Z release version.

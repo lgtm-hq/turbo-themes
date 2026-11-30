@@ -246,17 +246,21 @@ moved `main` is checked before anything else. If `main` moved, the script resets
 checkout to the current `main`, removes the old base's ignored build output (keeping
 `node_modules` only when `bun.lock` and the `package.json` files are unchanged,
 otherwise reinstalling), and runs the unit again, up to three times; if `main` is still
-moving after that, the job fails (`main-unstable`). The app token reaches these scripts
-as `RELEASE_GH_TOKEN` and is removed from the environment before any compute, build or
-install command runs; only the remote reads and `gh` calls receive it. Publication is
-skipped, with the reason in the job summary, when:
+moving after that, the job fails (`main-unstable`). That step runs build code, so it has
+no token at all and refuses to start if one is set; its git reads are anonymous. The
+open-PR check runs next in its own token-bearing step that runs no build code: it
+re-reads `main`, fails if `main` moved after the build step, and compares the open PR
+with the build step's tree id. Publication is skipped, with the reason in the job
+summary, when:
 
 - `v<next>` is already tagged, or `main`'s `VERSION` already carries it
   (`already-tagged`, `already-released`);
 - `main` now ends in a release commit whose tag is not created yet or already points at
   it (`released-at-tip`): every change before it ships in that release. If the tag
   already exists on another commit (a late duplicate release commit, #1226), nothing
-  will tag this one, so the version is recomputed from it instead;
+  will tag this one, so the version is recomputed from it instead. If an earlier
+  untagged commit already set the same `VERSION`, it is unclear which commit will be
+  tagged, and the job fails (`release-ambiguous`);
 - the open PR from `release/version-<next>` into `main` already holds the same tree on
   the same base (`equivalent-pr-open`). Review and auto-merge are still ensured on it.
 
@@ -267,10 +271,10 @@ not on the validated base, auto-merge is turned off and the run for the current 
 refreshes it. PRs not opened by the release bot from the expected branch into `main` are
 reported, never changed.
 
-**Recovery:** a no-op run needs no action. After `main-unstable`, or if a change on
-`main` has no version PR, run the workflow with `workflow_dispatch`; it computes from
-the current `main`. If a duplicate version PR is still open for a version that has a
-tag, close it; never delete or move the tag.
+**Recovery:** a no-op run needs no action. After `main-unstable` or `release-ambiguous`
+(once the tag exists), or if a change on `main` has no version PR, run the workflow with
+`workflow_dispatch`; it computes from the current `main`. If a duplicate version PR is
+still open for a version that has a tag, close it; never delete or move the tag.
 
 ### `.github/workflows/release-auto-tag.yml`
 
