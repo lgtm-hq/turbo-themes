@@ -409,10 +409,12 @@ test.describe('Accessibility Tests @a11y', () => {
    * near-white ink whatever the theme, so light themes put dark theme ink on a
    * black page and near-white docs headings on light article surfaces. The
    * page surface and ink must come from the active theme's tokens on every
-   * page type, and body text and headings must clear WCAG 2.2 AA.
+   * page type and width, and body text, headings and outline buttons must
+   * clear WCAG 2.2 AA. Dracula, not the default mocha, stands in for dark
+   * themes so a missed theme swap cannot pass by accident.
    */
   test.describe('Body and headings follow the theme', () => {
-    const bodyThemes = ['catppuccin-latte', 'github-light', 'catppuccin-mocha'] as const;
+    const bodyThemes = ['catppuccin-latte', 'github-light', 'ayu-light', 'dracula'] as const;
     const bodyPages = [
       { name: 'home', path: '/' },
       { name: 'components', path: '/components/' },
@@ -420,75 +422,170 @@ test.describe('Accessibility Tests @a11y', () => {
       { name: 'docs-quick-start', path: '/docs/getting-started/quick-start/' },
       { name: 'examples', path: '/examples/' },
       { name: 'themes', path: '/themes/' },
+      { name: 'demo', path: '/demo/' },
     ] as const;
+    const bodyViewports = [
+      { name: 'desktop', width: 1280, height: 800 },
+      { name: 'mobile', width: 390, height: 844 },
+    ] as const;
+
+    /**
+     * Headings that site.css deliberately recolours with another theme token
+     * (display titles in text-primary, eyebrow labels in text-secondary or
+     * tertiary, docs article headings). Every other heading must use its
+     * `--turbo-heading-hN` token; these are checked for contrast only.
+     */
+    const DISPLAY_HEADING_OVERRIDES = [
+      '.showcase-headline',
+      '.showcase-feature h3',
+      '.site-headline',
+      '.main .page-title',
+      '.component-panel > h2',
+      '.component-preview > h3',
+      '.docs-landing-category h2',
+      '.docs-title',
+      '.docs-body :is(h2, h3, h4)',
+      '.docs-toc-title',
+      '.examples-category',
+      '.example-title',
+      '.examples-cta h2',
+      '.sidebar-title',
+      '.theme-name',
+      '.color-palette h3',
+      '.theme-preview-section h3',
+      '.css-variables-section h3',
+      '.card-title',
+    ].join(', ');
 
     /** WCAG 2.x AA minimum contrast ratio for large text (24px, or 18.66px bold). */
     const MIN_CONTRAST_LARGE_TEXT = 3;
 
-    for (const theme of bodyThemes) {
-      for (const pageInfo of bodyPages) {
-        test(`should paint ${pageInfo.name} body and headings from ${theme} tokens`, async ({
-          basePage,
-        }) => {
-          const page = basePage.page;
-          await page.emulateMedia({ reducedMotion: 'reduce' });
-          await page.addInitScript((id) => {
-            localStorage.setItem('turbo-theme', id);
-          }, theme);
-          await page.goto(pageInfo.path);
-          await page.waitForLoadState('domcontentloaded');
-          expect(await waitForThemeApplied(page, theme)).toBe(true);
+    for (const viewport of bodyViewports) {
+      for (const theme of bodyThemes) {
+        for (const pageInfo of bodyPages) {
+          test(`should paint ${pageInfo.name} body and headings from ${theme} tokens at ${viewport.name} width`, async ({
+            basePage,
+          }) => {
+            const page = basePage.page;
+            await page.setViewportSize({ width: viewport.width, height: viewport.height });
+            await page.emulateMedia({ reducedMotion: 'reduce' });
+            await page.addInitScript((id) => {
+              localStorage.setItem('turbo-theme', id);
+            }, theme);
+            await page.goto(pageInfo.path);
+            await page.waitForLoadState('domcontentloaded');
+            expect(await waitForThemeApplied(page, theme)).toBe(true);
 
-          await test.step('Body background and ink equal the theme tokens', async () => {
-            // Resolve the tokens through the cascade so hex and rgb() compare equal.
-            const tokens = await page.evaluate(() => {
-              const probe = document.createElement('span');
-              probe.style.color = 'var(--turbo-text-primary)';
-              probe.style.backgroundColor = 'var(--turbo-bg-base)';
-              document.documentElement.appendChild(probe);
-              const style = getComputedStyle(probe);
-              const resolved = { bg: style.backgroundColor, text: style.color };
-              probe.remove();
-              return resolved;
-            });
-            const body = page.locator('body');
-            await expect(body).toHaveCSS('background-color', tokens.bg);
-            await expect(body).toHaveCSS('color', tokens.text);
-          });
-
-          await test.step('Body text meets AA contrast', async () => {
-            const ratio = await getContrastRatio(page.locator('body'));
-            expect(
-              ratio,
-              `body text on ${pageInfo.path} under ${theme} (got ${ratio.toFixed(2)})`
-            ).toBeGreaterThanOrEqual(MIN_CONTRAST_NORMAL_TEXT);
-          });
-
-          await test.step('Visible headings meet AA contrast', async () => {
-            const headings = page.locator('main :is(h1, h2, h3, h4, h5, h6):visible');
-            const count = await headings.count();
-            expect(count, `headings on ${pageInfo.path}`).toBeGreaterThan(0);
-
-            const failures: string[] = [];
-            for (const heading of await headings.all()) {
-              const { isLarge, label } = await heading.evaluate((el) => {
-                const style = getComputedStyle(el);
-                const px = Number.parseFloat(style.fontSize);
-                const bold = Number(style.fontWeight) >= 700;
-                return {
-                  isLarge: px >= 24 || (bold && px >= 18.66),
-                  label: `${el.tagName.toLowerCase()} "${(el.textContent ?? '').trim().slice(0, 40)}"`,
-                };
+            await test.step('Body background and ink equal the theme tokens', async () => {
+              // Resolve the tokens through the cascade so hex and rgb() compare equal.
+              const tokens = await page.evaluate(() => {
+                const probe = document.createElement('span');
+                probe.style.color = 'var(--turbo-text-primary)';
+                probe.style.backgroundColor = 'var(--turbo-bg-base)';
+                document.documentElement.appendChild(probe);
+                const style = getComputedStyle(probe);
+                const resolved = { bg: style.backgroundColor, text: style.color };
+                probe.remove();
+                return resolved;
               });
-              const minimum = isLarge ? MIN_CONTRAST_LARGE_TEXT : MIN_CONTRAST_NORMAL_TEXT;
-              const ratio = await getContrastRatio(heading);
-              if (ratio < minimum) {
-                failures.push(`${label} ${ratio.toFixed(2)} < ${minimum}`);
+              const body = page.locator('body');
+              await expect(body).toHaveCSS('background-color', tokens.bg);
+              await expect(body).toHaveCSS('color', tokens.text);
+            });
+
+            await test.step('Body text meets AA contrast', async () => {
+              const ratio = await getContrastRatio(page.locator('body'));
+              expect(
+                ratio,
+                `body text on ${pageInfo.path} under ${theme} (got ${ratio.toFixed(2)})`
+              ).toBeGreaterThanOrEqual(MIN_CONTRAST_NORMAL_TEXT);
+            });
+
+            const headings = page.locator('main :is(h1, h2, h3, h4, h5, h6):visible');
+
+            await test.step('Headings without a display override use their heading token', async () => {
+              const mismatches = await headings.evaluateAll((els, overrides) => {
+                const out: string[] = [];
+                for (const el of els) {
+                  if (el.matches(overrides)) continue;
+                  // Resolve the token beside the heading so scoped previews resolve
+                  // their own theme, then read it in a fresh element (no stale style).
+                  const probe = document.createElement('span');
+                  probe.setAttribute(
+                    'style',
+                    `color: var(--turbo-heading-${el.tagName.toLowerCase()}) !important`
+                  );
+                  el.parentElement?.appendChild(probe);
+                  const expected = getComputedStyle(probe).color;
+                  probe.remove();
+                  const actual = getComputedStyle(el).color;
+                  if (actual !== expected) {
+                    const text = (el.textContent ?? '').trim().slice(0, 40);
+                    out.push(`${el.tagName.toLowerCase()} "${text}" is ${actual}, token ${expected}`);
+                  }
+                }
+                return out;
+              }, DISPLAY_HEADING_OVERRIDES);
+              expect(mismatches, `headings off their token on ${pageInfo.path} under ${theme}`).toEqual(
+                []
+              );
+            });
+
+            await test.step('Visible headings meet AA contrast', async () => {
+              const count = await headings.count();
+              expect(count, `headings on ${pageInfo.path}`).toBeGreaterThan(0);
+
+              const failures: string[] = [];
+              for (const heading of await headings.all()) {
+                const { isLarge, label } = await heading.evaluate((el) => {
+                  const style = getComputedStyle(el);
+                  const px = Number.parseFloat(style.fontSize);
+                  const bold = Number(style.fontWeight) >= 700;
+                  return {
+                    isLarge: px >= 24 || (bold && px >= 18.66),
+                    label: `${el.tagName.toLowerCase()} "${(el.textContent ?? '').trim().slice(0, 40)}"`,
+                  };
+                });
+                const minimum = isLarge ? MIN_CONTRAST_LARGE_TEXT : MIN_CONTRAST_NORMAL_TEXT;
+                const ratio = await getContrastRatio(heading);
+                if (ratio < minimum) {
+                  failures.push(`${label} ${ratio.toFixed(2)} < ${minimum}`);
+                }
               }
-            }
-            expect(failures, `headings below AA on ${pageInfo.path} under ${theme}`).toEqual([]);
+              expect(failures, `headings below AA on ${pageInfo.path} under ${theme}`).toEqual([]);
+            });
+
+            await test.step('Outline buttons keep AA ink, border and focus ring', async () => {
+              // `.btn-outline` is transparent, so its ink, border and focus ring
+              // all sit on the page surface this issue changed.
+              const outlines = page.locator('main .btn-outline:visible');
+              const failures: string[] = [];
+              for (const button of await outlines.all()) {
+                const label = ((await button.textContent()) ?? '').trim().slice(0, 30);
+                const ratio = await getContrastRatio(button);
+                if (ratio < MIN_CONTRAST_NORMAL_TEXT) {
+                  failures.push(`"${label}" ink ${ratio.toFixed(2)} < ${MIN_CONTRAST_NORMAL_TEXT}`);
+                }
+                // Border and focus ring share the audited ink, so they clear 3:1.
+                const { color, border } = await button.evaluate((el) => {
+                  const style = getComputedStyle(el);
+                  return { color: style.color, border: style.borderTopColor };
+                });
+                if (border !== color) failures.push(`"${label}" border ${border} != ink ${color}`);
+              }
+              if (failures.length === 0 && (await outlines.count()) > 0) {
+                const first = outlines.first();
+                await first.focus();
+                const { color, outline } = await first.evaluate((el) => ({
+                  color: getComputedStyle(el).color,
+                  outline: el.matches(':focus-visible') ? getComputedStyle(el).outlineColor : 'none',
+                }));
+                if (outline !== color) failures.push(`focus ring ${outline} != ink ${color}`);
+              }
+              expect(failures, `outline buttons on ${pageInfo.path} under ${theme}`).toEqual([]);
+            });
           });
-        });
+        }
       }
     }
   });
