@@ -140,3 +140,34 @@ describe.each([
     expect(await tryFetch(url), 'port still served after SIGTERM').toBeUndefined();
   }, 60_000);
 });
+
+describe('bun run e2e:start on a busy port', () => {
+  test('refuses to start instead of serving on another port', async () => {
+    const port = await freePort();
+    const holder = createServer();
+    await new Promise<void>((resolve, reject) => {
+      holder.once('error', reject);
+      holder.listen(port, HOST, resolve);
+    });
+    try {
+      server = spawn('bun', ['run', 'e2e:start'], {
+        cwd: repoRoot,
+        detached: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, HOST, PORT: String(port), E2E_DIST_DIR: fixtureDir },
+      });
+      server.stdout?.on('data', (chunk: Buffer) => (output += chunk.toString()));
+      server.stderr?.on('data', (chunk: Buffer) => (output += chunk.toString()));
+
+      const { code } = await exited(server);
+
+      expect(code, output).toBe(1);
+      expect(output).toContain(`${HOST}:${port} is already in use`);
+      // astro preview would have fallen forward to the next port.
+      expect(await tryFetch(`http://${HOST}:${port + 1}/`)).toBeUndefined();
+    } finally {
+      await new Promise<void>((resolve) => holder.close(() => resolve()));
+    }
+  }, 30_000);
+});
+

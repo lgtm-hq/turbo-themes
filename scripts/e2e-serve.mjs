@@ -14,6 +14,7 @@
 
 import { execSync, spawn } from 'child_process';
 import { existsSync } from 'fs';
+import { createServer } from 'net';
 import { constants } from 'os';
 import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
@@ -30,6 +31,29 @@ const distDir = customDistDir ?? join(siteDir, 'dist');
  */
 function isSiteBuilt() {
   return existsSync(join(distDir, 'index.html'));
+}
+
+/**
+ * Fail when something already listens on the address.
+ *
+ * @param {string} host - Host to bind.
+ * @param {number} port - Port to bind.
+ * @returns {Promise<void>} Resolves when the port is free.
+ */
+function assertPortFree(host, port) {
+  return new Promise((resolvePromise, reject) => {
+    const probe = createServer();
+    probe.once('error', (error) => {
+      reject(
+        new Error(
+          error.code === 'EADDRINUSE'
+            ? `${host}:${port} is already in use. Stop that server or set PORT to a free port.`
+            : `cannot bind ${host}:${port}: ${error.message}`
+        )
+      );
+    });
+    probe.listen(port, host, () => probe.close(() => resolvePromise()));
+  });
 }
 
 try {
@@ -68,19 +92,27 @@ try {
     String(port),
     '--host',
     host,
-    // Astro 7 detaches `astro preview` into a background daemon and returns
-    // when it detects an AI agent (am-i-vibing, e.g. CLAUDECODE=1) on
-    // non-Windows platforms. Playwright then reports "webServer exited early"
-    // and the daemon is orphaned on the port (#1512). `--ignore-lock` keeps
-    // the server in the foreground and untracked by `.astro/preview.json`.
-    '--ignore-lock',
   ];
   if (customDistDir) {
-    serverArgs.push('--outDir', customDistDir);
+    // A fixture directory is served by tests on their own port, next to
+    // whatever the developer already runs from this checkout, so it must not
+    // be refused by, or recorded in, the checkout's preview lock.
+    serverArgs.push('--outDir', customDistDir, '--ignore-lock');
   }
+  // astro preview falls forward to the next port when the requested one is
+  // taken, which would leave this script logging one address and serving
+  // another. Refuse a busy port instead.
+  await assertPortFree(host, port);
   const serverProcess = spawn(bunxCmd, serverArgs, {
     cwd: siteDir,
     stdio: 'inherit',
+    // Astro 7.4 detaches `astro preview` into a background daemon and returns
+    // when it detects an AI agent (am-i-vibing, e.g. CLAUDECODE=1) on
+    // non-Windows platforms. Playwright then reports "webServer exited early"
+    // and the daemon is orphaned on the port (#1512). This is Astro's
+    // documented opt-out; it keeps the server in the foreground and keeps the
+    // preview lock, so a second server from the same checkout is refused.
+    env: { ...process.env, ASTRO_PREVIEW_BACKGROUND: '0' },
   });
   // Handle spawn errors
   serverProcess.on('error', (error) => {

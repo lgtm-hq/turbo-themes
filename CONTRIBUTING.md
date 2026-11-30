@@ -110,7 +110,8 @@ when `apps/site/dist/index.html` is missing.
 
 Astro 7 moves `astro preview` into the background when it detects an AI agent
 (`CLAUDECODE=1` and similar), which made the command exit at once (#1512).
-`scripts/e2e-serve.mjs` passes `--ignore-lock` to keep it in the foreground.
+`scripts/e2e-serve.mjs` sets `ASTRO_PREVIEW_BACKGROUND=0`, Astro's documented opt-out,
+to keep it in the foreground. It also refuses to start when the port is already in use.
 
 ### Browser tests and third-party hosts
 

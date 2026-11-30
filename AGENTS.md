@@ -40,7 +40,8 @@ the source of truth. Notes below are non-obvious caveats for this environment.
   listens on the port, so check `lsof -i :4173` first: another checkout may have left a
   server there.
 - Astro 7 backgrounds `astro preview` when it detects an AI agent; `e2e:start` passes
-  `--ignore-lock` so the server stays in the foreground (#1512). Do not drop that flag.
+  `ASTRO_PREVIEW_BACKGROUND=0` (Astro's documented opt-out) so the server stays in the
+  foreground (#1512). Do not drop it.
 
 ### Gotchas
 
