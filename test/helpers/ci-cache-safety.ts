@@ -12,8 +12,15 @@ import { load } from 'js-yaml';
 // - Publishing jobs restore and save no tool cache at all. A job is
 //   publishing if it holds a registry, Pages or App credential, a publishing
 //   write scope, or any secret other than GITHUB_TOKEN; if it produces an
-//   artifact the Pages bundle manifest deploys; or if a publishing job
+//   artifact the Pages bundle manifest deploys; if its token permissions do
+//   not resolve to an explicit job- or workflow-level declaration (issue
+//   #1499: the repository default may grant writes); or if a publishing job
 //   consumes its artifacts or outputs.
+// - Consumption is traced through local composite actions and through
+//   `needs.<job>`, `needs['<job>']` and `needs["<job>"]` in any expression.
+//   A publishing job whose dependencies cannot be read that way (`toJSON(needs)`,
+//   `needs[<expression>]`, a local action that cannot be expanded) is taken to
+//   consume every job it needs, and is listed in `unanalysable` (issue #1499).
 //
 // Jobs that call a reusable workflow are configured in that workflow (lgtm-ci)
 // and are out of scope here.
@@ -38,6 +45,10 @@ export type Findings = {
   /** `<manifest artifact>` -> producing `<workflow file>#<job>` keys. */
   producers: Record<string, string[]>;
   unresolvedBundles: string[];
+  /** Jobs, including reusable-workflow callers, with no permissions at job or workflow level. */
+  defaultPermissions: string[];
+  /** Publishing-chain jobs whose use of `needs` could not be traced, with the reason. */
+  unanalysable: string[];
 };
 
 type With = Record<string, unknown>;
@@ -125,6 +136,48 @@ function expandSteps(steps: Step[], actions: Map<string, Action>, origin: string
   return out;
 }
 
+/** Every expression in a job: `${{ ... }}` bodies, and `if:` values, which may omit the braces. */
+function expressionsOf(value: unknown, key = ''): string[] {
+  if (typeof value === 'string') {
+    const wrapped = [...value.matchAll(/\$\{\{([\s\S]*?)\}\}/g)].map((m) => m[1]);
+    return wrapped.length === 0 && key === 'if' ? [value] : wrapped;
+  }
+  if (Array.isArray(value)) return value.flatMap((v) => expressionsOf(v));
+  if (value && typeof value === 'object') return Object.entries(value).flatMap(([k, v]) => expressionsOf(v, k));
+  return [];
+}
+
+// Context names are case-insensitive. `needs.<id>.result` reads only the
+// job's conclusion; every other named form may carry its outputs.
+const NEEDS_DOT = /^needs\s*\.\s*([A-Za-z_][\w-]*)(\s*\.\s*result\b)?/i;
+const NEEDS_BRACKET = /^needs\s*\[\s*(['"])([^'"]*)\1\s*\]/i;
+const STRING_LITERAL = /'(?:[^']|'')*'/g;
+
+/**
+ * The jobs whose outputs a job may read, by lower-cased id, and the forms
+ * that name no job (`toJSON(needs)`, `needs.*`, `needs[matrix.job]`).
+ */
+export function needsReferences(job: unknown): { ids: Set<string>; dynamic: string[] } {
+  const ids = new Set<string>();
+  const dynamic: string[] = [];
+  for (const expr of expressionsOf(job)) {
+    // Blank out string literals, keeping offsets, so `'needs'` is not a reference.
+    const code = expr.replace(STRING_LITERAL, (s) => `'${' '.repeat(s.length - 2)}'`);
+    for (const m of code.matchAll(/(?<![\w.-])needs\b/gi)) {
+      const dot = code.slice(m.index).match(NEEDS_DOT);
+      const bracket = expr.slice(m.index).match(NEEDS_BRACKET);
+      if (dot) {
+        if (!dot[2]) ids.add(dot[1].toLowerCase());
+      } else if (bracket) {
+        ids.add(bracket[2].toLowerCase());
+      } else {
+        dynamic.push(expr.trim());
+      }
+    }
+  }
+  return { ids, dynamic };
+}
+
 /** Read the workflows, local composite actions and Pages manifest of a checkout. */
 export function loadRepo(root: string): Repo {
   const wfDir = join(root, '.github/workflows');
@@ -162,15 +215,36 @@ export function analyze(repo: Repo): Findings {
     credentialJobs: [],
     producers: {},
     unresolvedBundles: [],
+    defaultPermissions: [],
+    unanalysable: [],
   };
 
   const secretsOf = (job: Job, wf: Workflow): string[] =>
     [...JSON.stringify([job, wf.env ?? null, wf.defaults ?? null]).matchAll(/secrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1]);
+  const ALL_WRITE = [...PUBLISHING_SCOPES, 'issues', 'pull-requests'];
+  /**
+   * Write scopes of a permissions value. Anything that is not `read-all`, `{}`
+   * or a map of read/none levels is read as write: an absent block (the
+   * repository default), `write-all`, an expression, or an unknown level.
+   */
   const writeScopes = (perms: unknown): string[] => {
-    if (perms === 'write-all') return [...PUBLISHING_SCOPES, 'issues', 'pull-requests'];
-    if (!perms || typeof perms !== 'object') return [];
-    return Object.entries(perms as Record<string, string>).filter(([, v]) => v === 'write').map(([k]) => k);
+    if (perms === 'read-all') return [];
+    if (!perms || typeof perms !== 'object' || Array.isArray(perms)) return ALL_WRITE;
+    return Object.entries(perms as Record<string, unknown>)
+      .filter(([, v]) => v !== 'read' && v !== 'none')
+      .map(([k]) => k);
   };
+  /** Local action references a job's steps make that cannot be expanded. */
+  const unexpandable = (steps: FlatStep[]): string[] =>
+    steps
+      .map((s) => s.uses ?? '')
+      .filter((u) => u.startsWith('./') && !actions.has(u.match(LOCAL_ACTION)?.[1] ?? ''));
+
+  for (const { file, wf } of wfs) {
+    for (const [id, job] of Object.entries(wf.jobs ?? {})) {
+      if (job.permissions === undefined && wf.permissions === undefined) findings.defaultPermissions.push(`${file}#${id}`);
+    }
+  }
 
   // Pages report producers, from the manifest.
   const producerKeys = new Set<string>();
@@ -202,14 +276,22 @@ export function analyze(repo: Repo): Findings {
       if (!job || job.uses || publishing.has(key)) return;
       publishing.add(key);
       const needs = Array.isArray(job.needs) ? job.needs : job.needs ? [job.needs] : [];
-      const downloads = (job.steps ?? []).some((s) => usesOf(s) === 'actions/download-artifact');
-      const text = JSON.stringify(job);
-      needs.filter((n) => downloads || text.includes(`needs.${n}.outputs`)).forEach(visit);
+      const steps = expandSteps(job.steps ?? [], actions);
+      // actions/download-artifact, or a third-party action of the same name.
+      const downloads = steps.some((s) => /(^|[/-])download-artifact$/.test(usesOf(s)));
+      const refs = needsReferences(job);
+      const unread = [
+        ...refs.dynamic.map((e) => `\${{ ${e} }}`),
+        ...unexpandable(steps).map((u) => `uses ${u}, which cannot be expanded`),
+      ];
+      if (needs.length > 0) unread.forEach((why) => findings.unanalysable.push(`${key}: ${why}`));
+      needs.filter((n) => downloads || unread.length > 0 || refs.ids.has(String(n).toLowerCase())).forEach(visit);
     };
     for (const [id, job] of Object.entries(jobs)) {
       if (job.uses) continue;
       const key = `${file}#${id}`;
       const perms = job.permissions ?? wf.permissions;
+      // Unresolvable permissions (none at either level) count as every write scope.
       const isPublishing =
         producerKeys.has(key) ||
         writeScopes(perms).some((s) => PUBLISHING_SCOPES.includes(s)) ||
@@ -227,7 +309,7 @@ export function analyze(repo: Repo): Findings {
       const isPublishing = publishing.has(key);
       // No permissions block anywhere: the default token, which may be write.
       const isCredential =
-        isPublishing || perms === undefined || writeScopes(perms).length > 0 || secretsOf(job, wf).some((s) => s !== 'GITHUB_TOKEN');
+        isPublishing || writeScopes(perms).length > 0 || secretsOf(job, wf).some((s) => s !== 'GITHUB_TOKEN');
       if (isPublishing) findings.publishingJobs.push(key);
       if (isCredential) findings.credentialJobs.push(key);
 

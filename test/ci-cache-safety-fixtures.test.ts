@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { analyze, loadRepo, type Findings, type Repo } from './helpers/ci-cache-safety';
+import { analyze, loadRepo, needsReferences, type Findings, type Repo } from './helpers/ci-cache-safety';
 
 // Fixture repositories for the issue #1473 detector. Each `unsafe` fixture is
 // a gap a reviewer found in the first version of the detector: it must be
@@ -108,7 +108,65 @@ const unsafe: Array<[string, Repo]> = [
   ],
 ];
 
+// Issue #1499: a cached build job feeding a publishing job, written in forms
+// the first tracer did not follow, and a job left on the repository default
+// token. `build` restores an exact-key cache and holds no credential; `pub`
+// holds id-token: write and needs `build`.
+const composite = (steps: string): string => `name: s\nruns:\n  using: composite\n  steps:\n${steps.replace(/^ {6}/gm, '    ')}`;
+const chain = (pubSteps: string, pubExtra = ''): string =>
+  wf(
+    `  build:\n    runs-on: ubuntu-latest\n${PERMS_READ}    steps:\n${EXACT_CACHE}` +
+      `  pub:\n    runs-on: ubuntu-latest\n    needs: build\n${pubExtra}${PERMS_OIDC}    steps:\n${pubSteps}`,
+  );
+const RUN = (cmd: string): string => `      - run: echo "${cmd}"\n`;
+
+const bypasses1499: Array<[string, Repo]> = [
+  [
+    'a publishing job downloading the build artifact inside a local composite',
+    {
+      workflows: { 'w.yml': chain('      - uses: ./.github/actions/fetch\n') },
+      actions: { fetch: composite(step('actions/download-artifact', { name: 'dist' })) },
+    },
+  ],
+  [
+    "a publishing job reading needs['build'].outputs.file",
+    { workflows: { 'w.yml': chain(RUN("${{ needs['build'].outputs.file }}")) }, actions: {} },
+  ],
+  ['a publishing job reading toJSON(needs)', { workflows: { 'w.yml': chain(RUN('${{ toJSON(needs) }}')) }, actions: {} }],
+  [
+    'a job with no permissions at any level and an exact-key cache',
+    { workflows: { 'w.yml': wf(job('', EXACT_CACHE)) }, actions: {} },
+  ],
+];
+
+// Further forms #1499 asks to treat conservatively.
+const conservative1499: Array<[string, Repo]> = [
+  ['a publishing job reading needs[matrix.dep]', { workflows: { 'w.yml': chain(RUN('${{ needs[matrix.dep].outputs.file }}')) }, actions: {} }],
+  ['a publishing job reading needs.*', { workflows: { 'w.yml': chain(RUN('${{ join(needs.*.outputs.file) }}')) }, actions: {} }],
+  [
+    'a publishing job reading NEEDS.BUILD.outputs in a bare if:',
+    { workflows: { 'w.yml': chain("      - if: NEEDS.BUILD.outputs.ok == 'true'\n        run: echo x\n") }, actions: {} },
+  ],
+  ['a publishing job calling a local action that cannot be expanded', { workflows: { 'w.yml': chain('      - uses: ./tools/fetch\n') }, actions: {} }],
+  [
+    'a job whose permissions are an expression',
+    { workflows: { 'w.yml': wf(job('    permissions: ${{ fromJSON(vars.PERMS) }}\n', EXACT_CACHE)) }, actions: {} },
+  ],
+];
+
 const safe: Array<[string, Repo]> = [
+  [
+    'a publishing job that needs a cached job only for ordering',
+    { workflows: { 'w.yml': chain(RUN("${{ needs.build.result }} ${{ format('needs.build.outputs.{0}', 'x') }}"), "    if: needs.build.result == 'success'\n") }, actions: {} },
+  ],
+  [
+    'a publishing job calling a local composite that downloads nothing',
+    {
+      workflows: { 'w.yml': chain('      - uses: ./.github/actions/noop\n') },
+      actions: { noop: composite(RUN('hi')) },
+    },
+  ],
+  ['a job with workflow-level read permissions and an exact-key cache', { workflows: { 'w.yml': wf(job('', EXACT_CACHE), 'permissions:\n  contents: read\n') }, actions: {} }],
   ['a read-only job with an exact-key cache', { workflows: { 'w.yml': wf(job(PERMS_READ, EXACT_CACHE)) }, actions: {} }],
   [
     'a publishing job using setup-env with cache false',
@@ -145,5 +203,45 @@ describe('issue #1473 detector fixtures', () => {
 
   test.each(safe)('accepts %s', (_name, repo) => {
     expect(offenders(analyze(repo))).toEqual([]);
+  });
+});
+
+describe('issue #1499 bypass fixtures', () => {
+  test.each(bypasses1499)('reports %s', (_name, repo) => {
+    expect(offenders(analyze(repo))).not.toEqual([]);
+  });
+
+  test.each(conservative1499)('reports %s', (_name, repo) => {
+    expect(offenders(analyze(repo))).not.toEqual([]);
+  });
+
+  test('the cached build job is the one reported, not only the publishing job', () => {
+    for (const [name, repo] of [...bypasses1499.slice(0, 3), ...conservative1499.slice(0, 4)]) {
+      const f = analyze(repo);
+      expect(f.publishingJobs, name).toContain('w.yml#build');
+      expect(f.publishingCache.some((s) => s.startsWith('w.yml#build:')), name).toBe(true);
+    }
+  });
+
+  test('forms that name no job are listed as unanalysable', () => {
+    expect(analyze(bypasses1499[2][1]).unanalysable).toEqual(['w.yml#pub: ${{ toJSON(needs) }}']);
+    expect(analyze(conservative1499[3][1]).unanalysable).toEqual(['w.yml#pub: uses ./tools/fetch, which cannot be expanded']);
+    expect(analyze(bypasses1499[1][1]).unanalysable).toEqual([]);
+  });
+
+  test('a job with no permissions at any level is listed and treated as publishing', () => {
+    const f = analyze(bypasses1499[3][1]);
+    expect(f.defaultPermissions).toEqual(['w.yml#j']);
+    expect(f.publishingJobs).toEqual(['w.yml#j']);
+  });
+
+  test('needsReferences reads named, bracket and dynamic forms', () => {
+    const refs = (expr: string) => needsReferences({ steps: [{ run: expr }] });
+    expect([...refs("${{ needs.a.outputs.x }} ${{ needs['B-1'].outputs.y }} ${{ needs.c }}").ids].sort()).toEqual(['a', 'b-1', 'c']);
+    expect([...refs('${{ needs.a.result }}').ids]).toEqual([]);
+    expect(refs("${{ format('{0}', 'needs.a.outputs') }}")).toEqual({ ids: new Set(), dynamic: [] });
+    expect(refs('${{ toJSON(needs) }}').dynamic).toEqual(['toJSON(needs)']);
+    expect(refs('needs.a.outputs.x outside an expression').ids.size).toBe(0);
+    expect([...needsReferences({ if: 'needs.a.outputs.ok' }).ids]).toEqual(['a']);
   });
 });

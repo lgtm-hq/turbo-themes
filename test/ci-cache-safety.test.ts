@@ -121,6 +121,17 @@ describe('job classification (issue #1473)', () => {
     expect(findings.publishingJobs).not.toContain('quality-examples.yml#build-examples');
     expect(findings.credentialJobs).toContain('reporting-link-monitoring.yml#validate-external-links');
   });
+
+  // Issue #1499: the repository default token may grant writes, so every job
+  // declares its permissions, and every publishing job's use of `needs` is
+  // one the detector can follow.
+  test('no job relies on the repository default token permissions', () => {
+    expect(findings.defaultPermissions).toEqual([]);
+  });
+
+  test("every publishing job's dependencies can be traced", () => {
+    expect(findings.unanalysable).toEqual([]);
+  });
 });
 
 // Issue #1347: the PyPI release is built by a job with no publishing identity
