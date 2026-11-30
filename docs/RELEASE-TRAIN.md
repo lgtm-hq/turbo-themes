@@ -239,6 +239,47 @@ Main CI pipeline with commit validation and release trigger verification
 
 Creates the version bump PR after `main` changes pass the quality and build gates.
 
+Publication is revalidated against the remote, not against the run's own checkout
+(#1227). `scripts/ci/prepare-version-pr.sh` computes the version, regenerates the
+artifacts and revalidates them (`scripts/ci/revalidate-version-pr.sh`) as one unit. A
+moved `main` is checked before anything else. If `main` moved, the script resets the
+checkout to the current `main`, removes the old base's ignored build output (keeping
+`node_modules` only when `bun.lock` and the `package.json` files are unchanged,
+otherwise reinstalling), and runs the unit again, up to three times; if `main` is still
+moving after that, the job fails (`main-unstable`). That step runs build code, so it has
+no token at all and refuses to start if one is set; its git reads are anonymous. The
+open-PR check runs next in its own token-bearing step that runs no build code: it
+re-reads `main`, fails if `main` moved after the build step, and compares the open PR
+with the build step's tree id. Publication is skipped, with the reason in the job
+summary, when:
+
+- `v<next>` is already tagged, or `main`'s `VERSION` already carries it
+  (`already-tagged`, `already-released`);
+- `main` now ends in a release commit whose tag is not created yet or already points at
+  it (`released-at-tip`): every change before it ships in that release. If the tag
+  already exists on another commit (a late duplicate release commit, #1226), nothing
+  will tag this one, so the version is recomputed from it instead. If an earlier
+  untagged commit already set the same `VERSION`, it is unclear which commit will be
+  tagged, and the job fails (`release-ambiguous`);
+- the open PR from `release/version-<next>` into `main` already holds the same tree on
+  the same base (`equivalent-pr-open`). Review and auto-merge are still ensured on it.
+
+The push retry revalidates the exact local branch first. Before review and auto-merge,
+`scripts/ci/verify-published-version-pr.sh` re-reads `main` and the tags: if the version
+shipped, the workflow's own PR is closed as a duplicate; if `main` moved or the PR is
+not on the validated base, auto-merge is turned off and the run for the current `main`
+refreshes it. PRs not opened by the release bot from the expected branch into `main` are
+reported, never changed.
+
+**Recovery:** a no-op run needs no action. After `main-unstable` or `release-ambiguous`
+(once the tag exists), re-run the failed run ("Re-run failed jobs"). It starts from its
+original, non-release commit, moves to the current `main` and recomputes with the tags
+that now exist. Do not start a new `workflow_dispatch` run for this while `main` ends at
+a release commit: the release-commit guard skips that run and it ends green without
+opening a version PR. `workflow_dispatch` is the right tool only when the tip of `main`
+is an ordinary commit that has no version PR. If a duplicate version PR is still open
+for a version that has a tag, close it; never delete or move the tag.
+
 ### `.github/workflows/release-auto-tag.yml`
 
 Creates a git tag (for example, `v0.4.0`) from the approved version PR when

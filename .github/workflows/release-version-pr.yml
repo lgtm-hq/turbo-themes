@@ -147,19 +147,42 @@ jobs:
         if: steps.guard.outputs.is_release != 'true'
         run: bun install --frozen-lockfile
 
-      - name: Compute next version and update files
+      # Issue #1227: generation takes tens of seconds, and another version PR
+      # can merge in that window (#1211, #1226). Compute, regenerate and
+      # revalidate against the remote main and tags as one unit, recomputing
+      # on the current main when it moved (bounded; red if main never settles).
+      # The concurrency group serialises runs; it is not the idempotency guard.
+      # This step runs build code (compute, regenerate, bun install), so it
+      # gets no token: its git reads are anonymous (public repository).
+      - name: Compute, regenerate and revalidate the version bump
         if: steps.guard.outputs.is_release != 'true'
         id: version
-        run: node scripts/ci/compute-next-version.mjs
+        run: ./scripts/ci/prepare-version-pr.sh
 
-      - name: Regenerate version-stamped artifacts
-        if: steps.guard.outputs.is_release != 'true' && steps.version.outputs.bump_needed == 'true'
-        run: ./scripts/ci/regenerate-release-artifacts.sh
+      # Token-bearing, runs no build code: re-reads main (fails if it moved
+      # after the step above) and checks for an equivalent open version PR.
+      - name: Check for an equivalent open version PR
+        id: pr_check
+        if: >-
+          steps.guard.outputs.is_release != 'true' &&
+          steps.version.outputs.bump_needed == 'true' &&
+          steps.version.outputs.publish == 'true'
+        env:
+          RELEASE_GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          NEXT_VERSION: ${{ steps.version.outputs.next_version }}
+          RELEASE_BRANCH: release/version-${{ steps.version.outputs.next_version }}
+          EXPECTED_BASE_SHA: ${{ steps.version.outputs.base_sha }}
+          CANDIDATE_TREE: ${{ steps.version.outputs.candidate_tree }}
+          FAIL_ON_STALE: 'true'
+        run: ./scripts/ci/revalidate-version-pr.sh
 
       - name: Create or update version PR
         id: create_pr
         continue-on-error: true
-        if: steps.guard.outputs.is_release != 'true' && steps.version.outputs.bump_needed == 'true'
+        if: >-
+          steps.guard.outputs.is_release != 'true' &&
+          steps.version.outputs.bump_needed == 'true' &&
+          steps.pr_check.outputs.publish == 'true'
         uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         env:
           HUSKY: '0'
@@ -175,12 +198,27 @@ jobs:
             release-bump
           delete-branch: true
 
+      - name: Revalidate before retrying the push
+        id: revalidate_retry
+        if: >-
+          steps.guard.outputs.is_release != 'true' &&
+          steps.version.outputs.bump_needed == 'true' &&
+          steps.create_pr.outcome == 'failure'
+        env:
+          RELEASE_GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          NEXT_VERSION: ${{ steps.version.outputs.next_version }}
+          RELEASE_BRANCH: release/version-${{ steps.version.outputs.next_version }}
+          EXPECTED_BASE_SHA: ${{ steps.version.outputs.base_sha }}
+          CANDIDATE_REF: refs/heads/release/version-${{ steps.version.outputs.next_version }}
+        run: ./scripts/ci/revalidate-version-pr.sh
+
       - name: Retry release branch push on transient rejection
         id: push_retry
         if: >-
           steps.guard.outputs.is_release != 'true' &&
           steps.version.outputs.bump_needed == 'true' &&
-          steps.create_pr.outcome == 'failure'
+          steps.create_pr.outcome == 'failure' &&
+          steps.revalidate_retry.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           RELEASE_BRANCH: release/version-${{ steps.version.outputs.next_version }}
@@ -189,32 +227,49 @@ jobs:
           PR_BODY_FILE: ${{ steps.version.outputs.pr_body_file }}
         run: ./scripts/ci/retry-release-branch-push.sh
 
+      # Changed failure condition (#1227, needs maintainer approval): a failed
+      # push stays green only when the retry revalidation positively found
+      # nothing to publish (benign_noop: already tagged, already released or
+      # an equivalent PR open). A failed, skipped or stale revalidation fails.
       - name: Fail if push could not be completed
         if: >-
           steps.create_pr.outcome == 'failure' &&
+          steps.revalidate_retry.outputs.benign_noop != 'true' &&
           steps.push_retry.outcome != 'success'
         env:
           SKIPPED_MERGE_QUEUE: ${{ steps.push_retry.outputs.skipped-merge-queue }}
         run: ./scripts/ci/fail-release-push.sh
 
-      - name: Request CODEOWNER review
+      - name: Verify the version PR against current main and tags
+        id: verify_published
         if: >-
           steps.create_pr.outputs.pull-request-number != '' ||
-          steps.push_retry.outputs.pull-request-number != ''
+          steps.push_retry.outputs.pull-request-number != '' ||
+          steps.revalidate_retry.outputs.equivalent_pr != '' ||
+          steps.pr_check.outputs.equivalent_pr != ''
+        env:
+          RELEASE_GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR_NUMBER: ${{ steps.create_pr.outputs.pull-request-number || steps.push_retry.outputs.pull-request-number || steps.revalidate_retry.outputs.equivalent_pr || steps.pr_check.outputs.equivalent_pr }}
+          NEXT_VERSION: ${{ steps.version.outputs.next_version }}
+          RELEASE_BRANCH: release/version-${{ steps.version.outputs.next_version }}
+          EXPECTED_BASE_SHA: ${{ steps.version.outputs.base_sha }}
+        run: ./scripts/ci/verify-published-version-pr.sh
+
+      - name: Request CODEOWNER review
+        if: >-
+          steps.verify_published.outputs.own == 'true' &&
+          steps.verify_published.outputs.closed != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          PR_NUMBER: ${{ steps.create_pr.outputs.pull-request-number || steps.push_retry.outputs.pull-request-number }}
+          PR_NUMBER: ${{ steps.create_pr.outputs.pull-request-number || steps.push_retry.outputs.pull-request-number || steps.revalidate_retry.outputs.equivalent_pr || steps.pr_check.outputs.equivalent_pr }}
         run: ./scripts/ci/request-codeowner-review.sh
 
       - name: Enable auto-merge
-        if: >-
-          steps.create_pr.outputs.pull-request-number ||
-          steps.push_retry.outputs.pull-request-number
+        if: steps.verify_published.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: |
-          PR="${{ steps.create_pr.outputs.pull-request-number || steps.push_retry.outputs.pull-request-number }}"
-          gh pr merge "${PR}" --auto --squash
+          PR_NUMBER: ${{ steps.create_pr.outputs.pull-request-number || steps.push_retry.outputs.pull-request-number || steps.revalidate_retry.outputs.equivalent_pr || steps.pr_check.outputs.equivalent_pr }}
+        run: gh pr merge "${PR_NUMBER}" --auto --squash
 
       - name: Generate Version PR Summary
         if: always()
@@ -222,6 +277,16 @@ jobs:
           BUMP_NEEDED: ${{ steps.version.outputs.bump_needed }}
           NEXT_VERSION: ${{ steps.version.outputs.next_version }}
           PUSH_RETRY_TRIGGERED: ${{ steps.create_pr.outcome == 'failure' && steps.push_retry.outcome == 'success' }}
-          PUSH_FAILED: ${{ steps.create_pr.outcome == 'failure' && steps.push_retry.outcome != 'success' }}
+          PUSH_FAILED: ${{ steps.create_pr.outcome == 'failure' && steps.revalidate_retry.outputs.benign_noop != 'true' && steps.push_retry.outcome != 'success' }}
           SKIPPED_MERGE_QUEUE: ${{ steps.push_retry.outputs.skipped-merge-queue }}
+          PUBLISH: ${{ steps.revalidate_retry.outputs.publish || steps.pr_check.outputs.publish || steps.version.outputs.publish }}
+          REVALIDATE_REASON: ${{ steps.revalidate_retry.outputs.reason || steps.pr_check.outputs.reason || steps.version.outputs.reason }}
+          REVALIDATE_DETAIL: ${{ steps.revalidate_retry.outputs.detail || steps.pr_check.outputs.detail || steps.version.outputs.detail }}
+          REVALIDATE_BENIGN: ${{ steps.revalidate_retry.outputs.benign_noop || steps.pr_check.outputs.benign_noop || steps.version.outputs.benign_noop }}
+          ATTEMPTS: ${{ steps.version.outputs.attempts }}
+          CHECK_FAILED: ${{ steps.pr_check.outcome == 'failure' || steps.verify_published.outcome == 'failure' }}
+          PUBLISHED_OWN: ${{ steps.verify_published.outputs.own }}
+          PUBLISHED_CLOSED: ${{ steps.verify_published.outputs.closed }}
+          PUBLISHED_STALE: ${{ steps.verify_published.outputs.stale }}
+          PUBLISHED_DETAIL: ${{ steps.verify_published.outputs.detail }}
         run: ./scripts/ci/generate-version-pr-summary.sh
