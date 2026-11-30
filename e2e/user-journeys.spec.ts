@@ -174,9 +174,12 @@ test.describe('User Journeys @journeys', () => {
       await page.goto('/');
       await page.waitForLoadState('networkidle');
 
-      // Open second tab
-      const page2 = await context.newPage();
-      await page2.goto('/');
+      // Open second tab in the same context, the way a user does
+      const [page2] = await Promise.all([
+        context.waitForEvent('page'),
+        page.evaluate(() => void window.open('/', '_blank')),
+      ]);
+      await page2.waitForLoadState('domcontentloaded');
       await page2.waitForLoadState('networkidle');
 
       // Change theme in first tab

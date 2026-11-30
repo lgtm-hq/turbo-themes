@@ -1,5 +1,18 @@
-import { defineConfig, devices } from '@playwright/test';
+import { createRequire } from 'node:module';
+import * as playwright from '@playwright/test';
 import * as os from 'os';
+import { isolatedLaunchOptions } from '../e2e/helpers/isolated-browser';
+import { enforceIsolatedLaunch } from '../e2e/helpers/launch-guard';
+
+// Every browser, context and Node-side request in this config's runner
+// and workers stays on the test server, however a spec opens it (#1516).
+// See `e2e/helpers/launch-guard.ts`.
+enforceIsolatedLaunch(
+  playwright,
+  String(createRequire(import.meta.url)('@playwright/test/package.json').version)
+);
+
+const { defineConfig, devices } = playwright;
 
 /**
  * Playwright configuration for examples E2E tests.
@@ -73,6 +86,10 @@ export default defineConfig({
 
     // Maximum time for actions like click/typing (ms)
     actionTimeout: 10000,
+
+    // Chromium resolves no host but the test server, so every context and
+    // page fails third-party requests at once, whoever opened it (#1516).
+    launchOptions: isolatedLaunchOptions(),
   },
 
   // Web server configuration - serves the site with examples
