@@ -40,8 +40,10 @@ test.describe('Homepage Visual Regression @visual', () => {
       await page.goto('/');
       await page.waitForLoadState('networkidle');
 
-      // Baselines were captured after a data-theme flip only. Loading the
-      // real sheet here changes the pixels and needs its own snapshot PR.
+      // These baselines were captured after a data-theme flip only: the
+      // theme's stylesheet is never loaded, so non-mocha shots show the
+      // turbo-core defaults, and a painted-theme wait would always throw.
+      // Applying the real theme changes the pixels and needs new baselines.
       await page.evaluate((t) => {
         document.documentElement.dataset.theme = t;
         localStorage.setItem('turbo-theme', t);
@@ -63,6 +65,7 @@ test.describe('Demo Page Visual Regression @visual', () => {
 
   for (const theme of themes) {
     test(`demo page renders correctly with ${theme.id}`, async ({ page }) => {
+      // data-theme flip only, like the homepage shots above.
       await page.evaluate((t) => {
         document.documentElement.dataset.theme = t;
         localStorage.setItem('turbo-theme', t);
@@ -154,7 +157,8 @@ test.describe('Theme Transition Visual Regression @visual', () => {
     await page.evaluate(() => {
       document.documentElement.dataset.theme = 'catppuccin-mocha';
     });
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'catppuccin-mocha');
+    // The page boots on catppuccin-mocha, so its stylesheet is really loaded.
+    await waitForThemeApplied(page, 'catppuccin-mocha');
     await waitForFontsReady(page);
 
     // Capture before state
@@ -162,6 +166,8 @@ test.describe('Theme Transition Visual Regression @visual', () => {
       fullPage: false,
     });
 
+    // data-theme flip only (the latte sheet is never loaded), matching the
+    // baseline; see the homepage shots above.
     await page.evaluate(() => {
       document.documentElement.dataset.theme = 'catppuccin-latte';
     });
@@ -183,7 +189,8 @@ test.describe('Dark/Light Mode Contrast @visual', () => {
     await page.evaluate(() => {
       document.documentElement.dataset.theme = 'catppuccin-mocha';
     });
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'catppuccin-mocha');
+    // The page boots on catppuccin-mocha, so its stylesheet is really loaded.
+    await waitForThemeApplied(page, 'catppuccin-mocha');
 
     // Get background color
     const bgColor = await page.evaluate(() => {

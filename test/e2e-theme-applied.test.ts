@@ -1,186 +1,179 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  cssColorsEqual,
-  inspectThemeApplication,
-  parseCssColor,
-} from '../e2e/helpers/theme-applied';
+import { inspectThemeApplication } from '../e2e/helpers/theme-paint';
 
-interface ThemeDomOptions {
-  themeId: string;
-  hrefThemeId?: string;
-  sheetTokens?: Record<string, string>;
-  rootTokens?: Record<string, string>;
-  marqueeColor?: string | null;
-  swatchBackground?: string | null;
-  sheetLoaded?: boolean;
+const LIGHT = {
+  '--turbo-bg-base': '#ffffff',
+  '--turbo-text-primary': '#363636',
+  '--turbo-brand-primary': '#00d1b2',
+};
+// turbo-core.css puts catppuccin-mocha values on :root.
+const CORE_DEFAULTS = {
+  '--turbo-bg-base': '#1e1e2e',
+  '--turbo-text-primary': '#cdd6f4',
+  '--turbo-brand-primary': '#89b4fa',
+};
+
+interface FakeSheet {
+  href: string;
+  disabled?: boolean;
+  tokens?: Record<string, string>;
+  selector?: string;
+}
+
+interface PageState {
+  dataTheme: string | null;
+  sheets: FakeSheet[];
+  rootTokens: Record<string, string>;
+  painted: { backgroundColor: string; color: string };
 }
 
 /**
- * Installs a theme link, tokens, and computed-style spies on the happy-dom document.
+ * Installs a fake document state: data-theme, loaded stylesheets, the
+ * tokens `:root` resolves, and what an element styled with them computes.
  *
- * @param options - Theme id, tokens, computed colors, and optional marquee
+ * @param state - Page state to fake
  */
-function installThemeDom(options: ThemeDomOptions): void {
-  const hrefThemeId = options.hrefThemeId ?? options.themeId;
-  const sheetTokens = options.sheetTokens ?? {
-    '--turbo-bg-base': '#f5f5f5',
-    '--turbo-text-primary': '#363636',
-    '--turbo-brand-primary': '#00d1b2',
-  };
-  const rootTokens = options.rootTokens ?? sheetTokens;
-  const includeMarquee = options.marqueeColor !== null;
-  const includeSwatch = options.swatchBackground !== null;
-  const marqueeColor = options.marqueeColor ?? 'rgb(54, 54, 54)';
-  const swatchBackground = options.swatchBackground ?? 'rgb(245, 245, 245)';
-
-  document.documentElement.setAttribute('data-theme', options.themeId);
-  document.body.replaceChildren();
-
-  const existing = document.getElementById('turbo-theme-css');
-  existing?.remove();
-
-  const link = document.createElement('link');
-  link.id = 'turbo-theme-css';
-  link.rel = 'stylesheet';
-  link.setAttribute('href', `https://example.test/assets/css/themes/turbo/${hrefThemeId}.css`);
-  const styleRule = {
-    style: {
-      getPropertyValue: (prop: string): string => sheetTokens[prop] ?? '',
-    },
-  };
-  Object.defineProperty(link, 'href', {
-    configurable: true,
-    get: () => `https://example.test/assets/css/themes/turbo/${hrefThemeId}.css`,
-  });
-  Object.defineProperty(link, 'sheet', {
-    configurable: true,
-    get: () => (options.sheetLoaded === false ? null : { cssRules: [styleRule] }),
-  });
-  document.head.appendChild(link);
-
-  let marquee: HTMLElement | null = null;
-  let swatch: HTMLElement | null = null;
-  if (includeSwatch) {
-    swatch = document.createElement('div');
-    swatch.className = 'showcase-marquee-swatch';
-    document.body.appendChild(swatch);
+function installPage(state: PageState): void {
+  if (state.dataTheme === null) {
+    document.documentElement.removeAttribute('data-theme');
+  } else {
+    document.documentElement.setAttribute('data-theme', state.dataTheme);
   }
-  if (includeMarquee) {
-    marquee = document.createElement('span');
-    marquee.className = 'showcase-marquee-name';
-    document.body.appendChild(marquee);
-  }
-
+  const sheets = state.sheets.map((sheet) => ({
+    href: sheet.href,
+    disabled: sheet.disabled ?? false,
+    cssRules: [
+      {
+        selectorText: sheet.selector ?? `[data-theme="${themeFromHref(sheet.href)}"]`,
+        style: { getPropertyValue: (prop: string): string => sheet.tokens?.[prop] ?? '' },
+      },
+    ],
+  }));
+  vi.spyOn(document, 'styleSheets', 'get').mockReturnValue(sheets as unknown as StyleSheetList);
   vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element) => {
-    const isRoot = el === document.documentElement;
-    const isMarquee = marquee !== null && el === marquee;
-    const isSwatch = swatch !== null && el === swatch;
-    return {
-      getPropertyValue: (prop: string): string => (isRoot ? (rootTokens[prop] ?? '') : ''),
-      backgroundColor: isSwatch ? swatchBackground : '',
-      color: isMarquee ? marqueeColor : '',
-    } as CSSStyleDeclaration;
+    if (el === document.documentElement) {
+      return {
+        getPropertyValue: (prop: string): string => state.rootTokens[prop] ?? '',
+      } as CSSStyleDeclaration;
+    }
+    return state.painted as CSSStyleDeclaration;
   });
 }
 
+/**
+ * Extracts the theme id from a theme stylesheet URL.
+ *
+ * @param href - Stylesheet URL
+ * @returns Theme id
+ */
+function themeFromHref(href: string): string {
+  return href.split('/').pop()?.replace(/\.css$/, '') ?? '';
+}
+
+const sheetUrl = (id: string): string => `http://127.0.0.1:4173/assets/css/themes/turbo/${id}.css`;
+const lightPainted = { backgroundColor: 'rgb(255, 255, 255)', color: 'rgb(54, 54, 54)' };
+const mochaPainted = { backgroundColor: 'rgb(30, 30, 46)', color: 'rgb(205, 214, 244)' };
+
 afterEach(() => {
   vi.restoreAllMocks();
-  document.getElementById('turbo-theme-css')?.remove();
-  document.body.replaceChildren();
   document.documentElement.removeAttribute('data-theme');
 });
 
-describe('parseCssColor', () => {
-  it('parses hex, rgb, and color(srgb) into matching channels', () => {
-    expect(parseCssColor('#cdd6f4')).toEqual({ r: 205, g: 214, b: 244 });
-    expect(parseCssColor('#f55')).toEqual({ r: 255, g: 85, b: 85 });
-    expect(parseCssColor('rgb(245, 245, 245)')).toEqual({ r: 245, g: 245, b: 245 });
-    expect(parseCssColor('color(srgb 1 0 0)')).toEqual({ r: 255, g: 0, b: 0 });
-    expect(parseCssColor('oklch(0.5 0.1 20)')).toBeNull();
-  });
-});
-
-describe('cssColorsEqual', () => {
-  it('treats hex tokens and computed rgb as the same color', () => {
-    expect(cssColorsEqual('#f5f5f5', 'rgb(245, 245, 245)')).toBe(true);
-    expect(cssColorsEqual('#cdd6f4', 'rgb(245, 245, 245)')).toBe(false);
-  });
-});
-
 describe('inspectThemeApplication', () => {
-  it('returns ok when tokens and painted colors match the target theme', () => {
-    installThemeDom({ themeId: 'bulma-light' });
-    const status = inspectThemeApplication('bulma-light');
-    expect(status.ok).toBe(true);
-    expect(status.missing).toEqual([]);
+  it('passes when the theme sheet is loaded and its colors painted', () => {
+    installPage({
+      dataTheme: 'bulma-light',
+      sheets: [{ href: sheetUrl('bulma-light'), tokens: LIGHT }],
+      rootTokens: LIGHT,
+      painted: lightPainted,
+    });
+    expect(inspectThemeApplication('bulma-light')).toEqual({ ok: true, missing: [] });
   });
 
-  it('rejects when the stylesheet has not finished loading', () => {
-    installThemeDom({ themeId: 'bulma-light', sheetLoaded: false });
-    const status = inspectThemeApplication('bulma-light');
-    expect(status.ok).toBe(false);
-    expect(status.missing.some((reason) => reason.includes('sheet is not loaded'))).toBe(true);
-  });
-
-  it('rejects a mid-swap where the swatch still has the previous background', () => {
-    installThemeDom({
-      themeId: 'bulma-light',
-      swatchBackground: 'rgb(30, 30, 46)',
+  it('fails while the link still serves the previous sheet', () => {
+    // data-theme and link href already say bulma-light; the only loaded
+    // theme sheet is still mocha and :root shows turbo-core defaults.
+    installPage({
+      dataTheme: 'bulma-light',
+      sheets: [{ href: sheetUrl('catppuccin-mocha'), tokens: CORE_DEFAULTS }],
+      rootTokens: CORE_DEFAULTS,
+      painted: mochaPainted,
     });
     const status = inspectThemeApplication('bulma-light');
     expect(status.ok).toBe(false);
-    expect(status.missing.some((reason) => reason.includes('.showcase-marquee-swatch'))).toBe(
-      true,
-    );
+    expect(status.missing.join('\n')).toContain('no loaded stylesheet for bulma-light.css');
+    expect(status.missing.join('\n')).toContain('catppuccin-mocha.css');
   });
 
-  it('rejects a mid-swap where marquee text is still the previous theme', () => {
-    installThemeDom({
-      themeId: 'bulma-light',
-      marqueeColor: 'rgb(205, 214, 244)',
+  it('fails when data-theme is set but no theme stylesheet remains (#1410)', () => {
+    installPage({
+      dataTheme: 'dracula',
+      sheets: [],
+      rootTokens: CORE_DEFAULTS,
+      painted: mochaPainted,
     });
-    const status = inspectThemeApplication('bulma-light');
+    const status = inspectThemeApplication('dracula');
     expect(status.ok).toBe(false);
-    expect(status.missing.some((reason) => reason.includes('.showcase-marquee-name'))).toBe(
-      true,
-    );
+    expect(status.missing).toEqual(['no loaded stylesheet for dracula.css (loaded theme sheets: none)']);
   });
 
-  it('rejects when data-theme and stylesheet disagree', () => {
-    installThemeDom({
-      themeId: 'bulma-light',
-      hrefThemeId: 'catppuccin-mocha',
+  it('fails when the sheet is loaded but data-theme names another theme', () => {
+    installPage({
+      dataTheme: 'catppuccin-mocha',
+      sheets: [{ href: sheetUrl('bulma-light'), tokens: LIGHT }],
+      rootTokens: CORE_DEFAULTS,
+      painted: mochaPainted,
     });
-    const status = inspectThemeApplication('bulma-light');
-    expect(status.ok).toBe(false);
-    expect(status.missing.some((reason) => reason.includes('#turbo-theme-css href'))).toBe(true);
+    const missing = inspectThemeApplication('bulma-light').missing.join('\n');
+    expect(missing).toContain('data-theme is "catppuccin-mocha"');
+    expect(missing).toContain(':root --turbo-bg-base is "#1e1e2e", sheet has "#ffffff"');
   });
 
-  it('skips the marquee check on pages that have no marquee', () => {
-    installThemeDom({
-      themeId: 'catppuccin-mocha',
-      sheetTokens: {
-        '--turbo-bg-base': '#1e1e2e',
-        '--turbo-text-primary': '#cdd6f4',
-        '--turbo-brand-primary': '#cba6f7',
-      },
-        marqueeColor: null,
-        swatchBackground: null,
+  it('fails when the tokens resolve but the painted colors do not match', () => {
+    installPage({
+      dataTheme: 'bulma-light',
+      sheets: [{ href: sheetUrl('bulma-light'), tokens: LIGHT }],
+      rootTokens: LIGHT,
+      painted: mochaPainted,
     });
-    const status = inspectThemeApplication('catppuccin-mocha');
-    expect(status.ok).toBe(true);
+    const missing = inspectThemeApplication('bulma-light').missing;
+    expect(missing).toEqual([
+      'painted background is "rgb(30, 30, 46)", expected #ffffff',
+      'painted text is "rgb(205, 214, 244)", expected #363636',
+    ]);
   });
 
-  it('only requires --turbo-bg-base when no theme id is given', () => {
-    installThemeDom({
-      themeId: 'bulma-light',
-      rootTokens: { '--turbo-bg-base': '' },
+  it('ignores a disabled sheet for the theme', () => {
+    installPage({
+      dataTheme: 'bulma-light',
+      sheets: [{ href: sheetUrl('bulma-light'), tokens: LIGHT, disabled: true }],
+      rootTokens: LIGHT,
+      painted: lightPainted,
     });
-    expect(inspectThemeApplication().ok).toBe(false);
+    expect(inspectThemeApplication('bulma-light').ok).toBe(false);
+  });
+
+  it('fails when the sheet has no rule for the theme selector', () => {
+    installPage({
+      dataTheme: 'bulma-light',
+      sheets: [{ href: sheetUrl('bulma-light'), tokens: LIGHT, selector: '.unrelated' }],
+      rootTokens: LIGHT,
+      painted: lightPainted,
+    });
+    const missing = inspectThemeApplication('bulma-light').missing;
+    expect(missing).toContain('--turbo-bg-base is not defined for [data-theme="bulma-light"] in bulma-light.css');
+  });
+
+  it('without a theme id only requires --turbo-bg-base on :root', () => {
+    installPage({ dataTheme: null, sheets: [], rootTokens: {}, painted: lightPainted });
+    expect(inspectThemeApplication()).toEqual({
+      ok: false,
+      missing: ['--turbo-bg-base does not resolve on :root'],
+    });
 
     vi.restoreAllMocks();
-    installThemeDom({ themeId: 'bulma-light' });
+    installPage({ dataTheme: null, sheets: [], rootTokens: CORE_DEFAULTS, painted: mochaPainted });
     expect(inspectThemeApplication().ok).toBe(true);
   });
 });
