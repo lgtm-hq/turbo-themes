@@ -26,7 +26,14 @@ name: Quality Check - All Checks Gate
 # runs of this file are excluded so the gate never waits on itself, and any
 # other job in this file would go ungated (the gate fails if one exists).
 # A re-run of another check does not re-run the gate; re-run the gate after
-# the retried check has passed.
+# the retried check has passed. Known limits are listed in TRIGGERS.md.
+#
+# No push trigger: on main the gate would wait on release, deploy and
+# Lighthouse runs and could mark a main commit red that nothing blocks on.
+#
+# Merge queue: no merge-queue rule exists today, and 22 workflows (8 of them
+# PR workflows) have no merge_group trigger. Enabling the queue would make the
+# gate judge only part of the checks until those workflows gain one.
 
 'on':
   pull_request:
@@ -34,15 +41,12 @@ name: Quality Check - All Checks Gate
     types: [opened, edited, synchronize, reopened, ready_for_review]
   merge_group:
     types: [checks_requested]
-  push:
-    # Evidence on main only; nothing is blocked on push.
-    branches: [main]
 
 permissions: {}
 
 concurrency:
   # A newer event for the same PR replaces the gate run; the newest run's
-  # check is the one the ruleset reads.
+  # check is the one the ruleset reads. Other workflows are not in this group.
   group: all-checks-gate-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 

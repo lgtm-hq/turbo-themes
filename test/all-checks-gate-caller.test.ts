@@ -12,6 +12,9 @@ const ROOT = join(__dirname, '..');
 const WORKFLOWS = join(ROOT, '.github/workflows');
 const GATE_FILE = 'quality-all-checks-gate.yml';
 const REUSABLE = 'lgtm-hq/lgtm-ci/.github/workflows/reusable-all-checks-gate.yml';
+const REUSABLE_JOB_NAME = '✅ All Checks Passed';
+const REUSABLE_NAME_READ_AT = 'd9e2ca3a4a7646bf7b4a810567db65a781267ce6'; // v0.116.5
+const REQUIRED_CONTEXT = 'gate / ✅ All Checks Passed';
 
 type Job = {
   uses?: string;
@@ -22,6 +25,7 @@ type Job = {
 type Workflow = {
   on: Record<string, { types?: string[]; branches?: string[] } | null>;
   permissions?: unknown;
+  concurrency?: unknown;
   jobs: Record<string, Job>;
 };
 
@@ -39,8 +43,26 @@ describe(`${GATE_FILE} (issue #1269)`, () => {
     expect(Object.keys(gate.jobs)).toEqual(['gate']);
   });
 
-  test('reports the context the ruleset will require', () => {
-    expect(`${jobId} / ✅ All Checks Passed`).toBe('gate / ✅ All Checks Passed');
+  test('reports the context the docs tell the maintainer to require', () => {
+    // The reusable's job display name, read from reusable-all-checks-gate.yml
+    // (`jobs.gate.name`) at REUSABLE_NAME_READ_AT. It cannot be read offline,
+    // so bumping the pin fails this test until someone re-reads the reusable
+    // and confirms (or updates) the name.
+    expect(job.uses?.split('@')[1]).toBe(REUSABLE_NAME_READ_AT);
+    const context = `${jobId} / ${REUSABLE_JOB_NAME}`;
+    expect(context).toBe(REQUIRED_CONTEXT);
+    expect(raw[GATE_FILE]).toContain(`Required context once the maintainer adds it: \`${REQUIRED_CONTEXT}\``);
+    expect(readFileSync(join(WORKFLOWS, 'TRIGGERS.md'), 'utf8')).toContain(`\`${REQUIRED_CONTEXT}\``);
+  });
+
+  test('replaces only its own earlier run for the same PR', () => {
+    expect(gate.concurrency).toEqual({
+      group: 'all-checks-gate-${{ github.event.pull_request.number || github.ref }}',
+      'cancel-in-progress': true,
+    });
+    // No other workflow may share the group and cancel (or be cancelled by) the gate.
+    const others = files.filter((f) => f !== GATE_FILE && raw[f].includes('all-checks-gate-'));
+    expect(others).toEqual([]);
   });
 
   test('uses the same lgtm-ci pin as every other lgtm-ci caller, with an exact version comment', () => {
@@ -56,12 +78,13 @@ describe(`${GATE_FILE} (issue #1269)`, () => {
     expect(raw[GATE_FILE]).toContain(`${REUSABLE}@${pin.replace(' ', ' # ')}`);
   });
 
-  test('runs on every PR event that can change a check, the merge queue and main', () => {
+  test('runs on every PR event that can change a check and the merge queue, not on push', () => {
     expect(gate.on.pull_request?.types).toEqual(
       expect.arrayContaining(['opened', 'edited', 'synchronize', 'reopened', 'ready_for_review']),
     );
     expect(gate.on).toHaveProperty('merge_group');
-    expect(gate.on.push?.branches).toEqual(['main']);
+    // On main it would wait on release/deploy runs and could mark main red.
+    expect(Object.keys(gate.on).sort()).toEqual(['merge_group', 'pull_request']);
     // pull_request_target would gate the base commit, not the PR head.
     expect(gate.on).not.toHaveProperty('pull_request_target');
   });

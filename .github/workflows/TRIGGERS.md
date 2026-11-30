@@ -17,7 +17,7 @@ turbo-themes, their triggers, and purposes.
 | quality-theme-sync              | ✅          |             | ✅           |           |        |              |
 | quality-semantic-pr-title       |             |             | ✅           |           |        |              |
 | quality-validate-action-pinning | ✅          |             | ✅           |           |        |              |
-| quality-all-checks-gate         | ✅          |             | ✅           |           |        |              |
+| quality-all-checks-gate         |             |             | ✅           |           |        |              |
 | ai-review                       |             |             | ✅           |           |        |              |
 | deploy-pages                    |             |             |              |           | ✅     | ✅           |
 | release-version-pr              | ✅          |             |              |           | ✅     |              |
@@ -70,26 +70,46 @@ turbo-themes, their triggers, and purposes.
 #### quality-all-checks-gate.yml
 
 **Triggers:** Pull requests (opened, edited, synchronize, reopened,
-ready_for_review), Merge queue, Push to main
-**Purpose:** One check, `gate / ✅ All Checks Passed`, that passes only when
-every other workflow run, check run (any app) and commit status on the head
-finished success, skipped or neutral (#1269). Calls lgtm-ci
+ready_for_review), Merge queue
+**Purpose:** One check, `gate / ✅ All Checks Passed`, that fails while any
+other workflow run, check run (any app) or commit status on the PR head is
+pending, failed or cancelled (#1269). Calls lgtm-ci
 `reusable-all-checks-gate.yml`; the verdict logic and its tests live there.
 
-- Pending keeps the gate waiting; still pending after the 120-minute budget
-  fails it. Failed, cancelled, timed out, action required, stale and missing
-  conclusions fail it. A cancelled run passes only when a newer run of the
-  same workflow file ran every job it left unfinished.
-- An empty commit (no other check) fails; drafts fail at once and
-  `ready_for_review` re-runs the gate; five failed API polls in a row fail it.
-- After nothing is pending it waits a 60-second settle period, so a workflow
-  that starts late is still counted. A check that never starts at all cannot
-  be seen; the ruleset's named required checks still cover those.
-- Runs of this file are excluded, so the gate never waits on itself. Keep it
-  the only caller and the only job in its file.
-- Re-running another check does not re-run the gate: re-run the gate once the
-  retried check has passed.
-- On main the run is evidence only; nothing is blocked on push.
+What it does:
+
+- Success, skipped and neutral pass; failure, cancelled, timed out, action
+  required, startup failure, stale and a missing conclusion fail.
+- Pending keeps it waiting, and still pending after the 120-minute budget
+  fails it.
+- A commit with no other check fails, a draft fails at once, and five failed
+  API polls in a row fail it.
+- Runs of this file are excluded, so it never waits on itself; keep it the
+  only caller and the only job in its file.
+- It does not run on push to main: there it would wait on release, deploy
+  and Lighthouse runs and could mark a main commit red that nothing blocks on.
+
+Limits (fixes are being raised in lgtm-ci; #1269 stays open):
+
+- A cancelled run is accepted once a newer run of the same workflow ran every
+  job it left unfinished, and jobs the cancelled run never started are not
+  compared.
+- A check that first appears, or is re-run red, after the 60-second quiet
+  period is not seen by a gate run that already passed.
+- Checks reported against another commit, such as `workflow_run` publishers
+  that report on main, are not included.
+- A check that never starts is invisible to it, so the ruleset's named
+  required checks stay.
+- After a flaky check is retried green the gate stays red until the gate is
+  re-run (a PR edit or a manual re-run), because lgtm-ci's re-run companion is
+  not wired here.
+- There is no merge-queue rule today, and 22 workflows have no `merge_group`
+  trigger (eight of them run on pull requests: ai-review,
+  maintenance-renovate-theme-sync-generate, pr-auto-assign, pr-labeler,
+  quality-coverage-multi, quality-examples, quality-theme-sync and
+  reporting-lighthouse-ci). Turning the queue on
+  later would make the gate judge only part of the checks unless those gain
+  a `merge_group` trigger first.
 
 #### ai-review.yml
 
