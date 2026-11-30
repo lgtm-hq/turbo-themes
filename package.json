@@ -207,7 +207,7 @@
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
     "@catppuccin/palette": "1.8.0",
-    "@fullhuman/postcss-purgecss": "8.0.0",
+    "@fullhuman/postcss-purgecss": "9.1.0",
     "@lhci/cli": "0.16.1",
     "@playwright/test": "1.65.1",
     "@primer/primitives": "11.10.0",
