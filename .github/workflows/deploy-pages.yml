@@ -54,7 +54,6 @@ jobs:
       # endpoints (setup-env legacy). Passed as a complete list because a non-empty
       # allowed-endpoints-build replaces the reusable's first harden-runner allowlist.
       allowed-endpoints-build: >
-        actions.githubusercontent.com:443
         api.github.com:443
         api.rubygems.org:443
         bun.sh:443
@@ -78,7 +77,6 @@ jobs:
         rubygems.global.ssl.fastly.net:443
         rubygems.org:443
       allowed-endpoints-deploy: >
-        actions.githubusercontent.com:443
         api.github.com:443
         github.com:443
         objects.githubusercontent.com:443

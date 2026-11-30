@@ -317,7 +317,6 @@ allowlist, so it must be complete).
 ```yaml
 # deploy-pages.yml → allowed-endpoints-build (complete list)
 allowed-endpoints-build: >
-  actions.githubusercontent.com:443
   api.github.com:443
   api.rubygems.org:443
   bun.sh:443
@@ -343,7 +342,6 @@ allowed-endpoints-build: >
 
 # deploy-pages.yml → allowed-endpoints-deploy
 allowed-endpoints-deploy: >
-  actions.githubusercontent.com:443
   api.github.com:443
   github.com:443
   objects.githubusercontent.com:443
