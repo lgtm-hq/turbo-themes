@@ -9,6 +9,8 @@
 #   REVALIDATE_BENIGN  'true' when that decision positively found nothing to
 #                      publish; any other no-op is reported as a failure
 #   ATTEMPTS           Compute/revalidate units run (more than 1: main moved)
+#   CHECK_FAILED       'true' when the pre-publish PR check or the
+#                      post-publish verification step itself failed
 #   PUBLISHED_OWN      'false' when the PR is not this workflow's own version PR
 #   PUBLISHED_CLOSED   'true' when the PR was closed as a duplicate
 #   PUBLISHED_STALE    'true' when the PR no longer matches main
@@ -52,6 +54,15 @@ published_notes() {
       echo "❌ **Not published (${REVALIDATE_REASON:-unknown})** — v${NEXT_VERSION} was not published."
       echo ""
       echo "${REVALIDATE_DETAIL:-}"
+    elif [ "${CHECK_FAILED:-}" = "true" ]; then
+      # A check that failed before writing its outputs (for example the
+      # GitHub API was unavailable) leaves PUBLISH at the earlier decision,
+      # so without this branch the summary would claim success.
+      echo "❌ **Check failed** — the version PR for v${NEXT_VERSION} was not confirmed."
+      echo ""
+      echo "The check before publishing or the verification after it failed, so the PR may not exist, or may exist without review and auto-merge."
+      echo "Check the workflow logs and re-run the failed run."
+      published_notes
     elif [ "${SKIPPED_MERGE_QUEUE:-}" = "true" ]; then
       echo "⏭️ **Skipped** — release branch for v${NEXT_VERSION} is already in the merge queue."
       echo ""

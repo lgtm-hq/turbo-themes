@@ -284,6 +284,7 @@ jobs:
           REVALIDATE_DETAIL: ${{ steps.revalidate_retry.outputs.detail || steps.pr_check.outputs.detail || steps.version.outputs.detail }}
           REVALIDATE_BENIGN: ${{ steps.revalidate_retry.outputs.benign_noop || steps.pr_check.outputs.benign_noop || steps.version.outputs.benign_noop }}
           ATTEMPTS: ${{ steps.version.outputs.attempts }}
+          CHECK_FAILED: ${{ steps.pr_check.outcome == 'failure' || steps.verify_published.outcome == 'failure' }}
           PUBLISHED_OWN: ${{ steps.verify_published.outputs.own }}
           PUBLISHED_CLOSED: ${{ steps.verify_published.outputs.closed }}
           PUBLISHED_STALE: ${{ steps.verify_published.outputs.stale }}

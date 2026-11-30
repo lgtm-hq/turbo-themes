@@ -1196,6 +1196,23 @@ describe('generate-version-pr-summary.sh revalidation states', SUITE, () => {
     );
   });
 
+  test('reports a failed check instead of a created PR', () => {
+    const text = summary({ PUBLISH: 'true', CHECK_FAILED: 'true' });
+    expect(text).toContain('❌ **Check failed**');
+    expect(text).not.toContain('✅ Version PR created/updated');
+  });
+
+  test('a failed check does not hide a decision the check did report', () => {
+    const text = summary({
+      PUBLISH: 'false',
+      REVALIDATE_REASON: 'stale-base',
+      REVALIDATE_BENIGN: 'false',
+      CHECK_FAILED: 'true',
+    });
+    expect(text).toContain('❌ **Not published (stale-base)**');
+    expect(text).not.toContain('Check failed');
+  });
+
   test('mentions recomputation and keeps the ordinary message', () => {
     const text = summary({ PUBLISH: 'true', ATTEMPTS: '2' });
     expect(text).toContain(`✅ Version PR created/updated for v${NEXT}`);
@@ -1280,6 +1297,9 @@ describe('release-version-pr.yml wiring', SUITE, () => {
     });
 
     test('the summary reports a push failure under the same condition', () => {
+      expect(named('Generate Version PR Summary').env?.CHECK_FAILED).toBe(
+        "${{ steps.pr_check.outcome == 'failure' || steps.verify_published.outcome == 'failure' }}",
+      );
       expect(named('Generate Version PR Summary').env?.PUSH_FAILED).toContain(
         "steps.revalidate_retry.outputs.benign_noop != 'true'",
       );
