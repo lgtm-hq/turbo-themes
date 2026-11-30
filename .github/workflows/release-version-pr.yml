@@ -156,10 +156,26 @@ jobs:
         if: steps.guard.outputs.is_release != 'true' && steps.version.outputs.bump_needed == 'true'
         run: ./scripts/ci/regenerate-release-artifacts.sh
 
+      # Issue #1227: generation above takes tens of seconds, and another version
+      # PR can merge in that window (#1211, #1226). Re-read main and tags from
+      # the remote and publish only if the computation is still current. The
+      # concurrency group serialises runs; it is not the idempotency guard.
+      - name: Revalidate main and tags before publishing
+        id: revalidate
+        if: steps.guard.outputs.is_release != 'true' && steps.version.outputs.bump_needed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          NEXT_VERSION: ${{ steps.version.outputs.next_version }}
+          RELEASE_BRANCH: release/version-${{ steps.version.outputs.next_version }}
+        run: ./scripts/ci/revalidate-version-pr.sh
+
       - name: Create or update version PR
         id: create_pr
         continue-on-error: true
-        if: steps.guard.outputs.is_release != 'true' && steps.version.outputs.bump_needed == 'true'
+        if: >-
+          steps.guard.outputs.is_release != 'true' &&
+          steps.version.outputs.bump_needed == 'true' &&
+          steps.revalidate.outputs.publish == 'true'
         uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         env:
           HUSKY: '0'
@@ -175,12 +191,27 @@ jobs:
             release-bump
           delete-branch: true
 
+      - name: Revalidate before retrying the push
+        id: revalidate_retry
+        if: >-
+          steps.guard.outputs.is_release != 'true' &&
+          steps.version.outputs.bump_needed == 'true' &&
+          steps.create_pr.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          NEXT_VERSION: ${{ steps.version.outputs.next_version }}
+          RELEASE_BRANCH: release/version-${{ steps.version.outputs.next_version }}
+          EXPECTED_BASE_SHA: ${{ steps.revalidate.outputs.base_sha }}
+          CANDIDATE_REF: refs/heads/release/version-${{ steps.version.outputs.next_version }}
+        run: ./scripts/ci/revalidate-version-pr.sh
+
       - name: Retry release branch push on transient rejection
         id: push_retry
         if: >-
           steps.guard.outputs.is_release != 'true' &&
           steps.version.outputs.bump_needed == 'true' &&
-          steps.create_pr.outcome == 'failure'
+          steps.create_pr.outcome == 'failure' &&
+          steps.revalidate_retry.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           RELEASE_BRANCH: release/version-${{ steps.version.outputs.next_version }}
@@ -192,15 +223,30 @@ jobs:
       - name: Fail if push could not be completed
         if: >-
           steps.create_pr.outcome == 'failure' &&
+          steps.revalidate_retry.outputs.publish != 'false' &&
           steps.push_retry.outcome != 'success'
         env:
           SKIPPED_MERGE_QUEUE: ${{ steps.push_retry.outputs.skipped-merge-queue }}
         run: ./scripts/ci/fail-release-push.sh
 
-      - name: Request CODEOWNER review
+      - name: Verify the published PR is on the validated base
+        id: verify_published
         if: >-
           steps.create_pr.outputs.pull-request-number != '' ||
           steps.push_retry.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR_NUMBER: ${{ steps.create_pr.outputs.pull-request-number || steps.push_retry.outputs.pull-request-number }}
+          NEXT_VERSION: ${{ steps.version.outputs.next_version }}
+          RELEASE_BRANCH: release/version-${{ steps.version.outputs.next_version }}
+          EXPECTED_BASE_SHA: ${{ steps.revalidate.outputs.base_sha }}
+        run: ./scripts/ci/verify-published-version-pr.sh
+
+      - name: Request CODEOWNER review
+        if: >-
+          (steps.create_pr.outputs.pull-request-number != '' ||
+          steps.push_retry.outputs.pull-request-number != '') &&
+          steps.verify_published.outputs.closed != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           PR_NUMBER: ${{ steps.create_pr.outputs.pull-request-number || steps.push_retry.outputs.pull-request-number }}
@@ -208,8 +254,10 @@ jobs:
 
       - name: Enable auto-merge
         if: >-
-          steps.create_pr.outputs.pull-request-number ||
-          steps.push_retry.outputs.pull-request-number
+          (steps.create_pr.outputs.pull-request-number ||
+          steps.push_retry.outputs.pull-request-number) &&
+          steps.verify_published.outputs.closed != 'true' &&
+          steps.verify_published.outputs.stale != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
@@ -222,6 +270,12 @@ jobs:
           BUMP_NEEDED: ${{ steps.version.outputs.bump_needed }}
           NEXT_VERSION: ${{ steps.version.outputs.next_version }}
           PUSH_RETRY_TRIGGERED: ${{ steps.create_pr.outcome == 'failure' && steps.push_retry.outcome == 'success' }}
-          PUSH_FAILED: ${{ steps.create_pr.outcome == 'failure' && steps.push_retry.outcome != 'success' }}
+          PUSH_FAILED: ${{ steps.create_pr.outcome == 'failure' && steps.revalidate_retry.outputs.publish != 'false' && steps.push_retry.outcome != 'success' }}
           SKIPPED_MERGE_QUEUE: ${{ steps.push_retry.outputs.skipped-merge-queue }}
+          PUBLISH: ${{ steps.revalidate_retry.outputs.publish || steps.revalidate.outputs.publish }}
+          REVALIDATE_REASON: ${{ steps.revalidate_retry.outputs.reason || steps.revalidate.outputs.reason }}
+          REVALIDATE_DETAIL: ${{ steps.revalidate_retry.outputs.detail || steps.revalidate.outputs.detail }}
+          PUBLISHED_CLOSED: ${{ steps.verify_published.outputs.closed }}
+          PUBLISHED_STALE: ${{ steps.verify_published.outputs.stale }}
+          PUBLISHED_DETAIL: ${{ steps.verify_published.outputs.detail }}
         run: ./scripts/ci/generate-version-pr-summary.sh

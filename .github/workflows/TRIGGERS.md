@@ -218,7 +218,8 @@ bump PR with CHANGELOG updates
 
 - Triggered automatically on every push to main (or manually via workflow_dispatch)
 - Analyzes conventional commits since last tag to determine version bump
-- Checks if a version PR already exists (avoids duplicates)
+- Revalidates `main`, tags and open version PRs right before publishing, and skips
+  stale or already-shipped versions (#1227, see `docs/RELEASE-TRAIN.md`)
 - Creates a PR with:
   - Updated package.json version
   - Generated/updated CHANGELOG.md with categorized changes

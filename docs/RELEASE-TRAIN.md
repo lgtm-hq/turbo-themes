@@ -239,6 +239,28 @@ Main CI pipeline with commit validation and release trigger verification
 
 Creates the version bump PR after `main` changes pass the quality and build gates.
 
+Publication is revalidated against the remote, not against the run's own checkout
+(#1227). Right before the release branch is pushed,
+`scripts/ci/revalidate-version-pr.sh` re-reads `main` and the tags and skips
+publication, with the reason in the job summary, when:
+
+- `v<next>` is already tagged, or `main`'s `VERSION` already carries it
+  (`already-tagged`, `already-released`);
+- `main` moved since the version was computed (`stale-base`). The push that moved `main`
+  has its own run, which recomputes;
+- an open PR for `release/version-<next>` already holds the same tree on the same base
+  (`equivalent-pr-open`).
+
+The push retry revalidates the exact local branch first. After publication,
+`scripts/ci/verify-published-version-pr.sh` checks that the PR sits on the validated
+base: if the version shipped in the meantime the PR is closed as a duplicate; if an
+ordinary change landed it is left open without auto-merge, and the next run refreshes
+it.
+
+**Recovery:** a no-op run needs no action. If a duplicate version PR is still open for a
+version that has a tag, close it; never delete or move the tag. If a change on `main`
+has no version PR, re-run the workflow with `workflow_dispatch`.
+
 ### `.github/workflows/release-auto-tag.yml`
 
 Creates a git tag (for example, `v0.4.0`) from the approved version PR when
