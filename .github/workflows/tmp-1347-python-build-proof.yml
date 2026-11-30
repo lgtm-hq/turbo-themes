@@ -1,0 +1,98 @@
+---
+# THROWAWAY (issue #1347): proves the cache-free PyPI build job under its
+# block-mode egress allowlist. Copy of publish-python.yml#build only; never the
+# publish job, no id-token. Delete with this branch.
+name: TMP 1347 Python build proof
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: 🔨 Build Python Package
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.seal.outputs.version }}
+      sums-sha256: ${{ steps.seal.outputs.sums-sha256 }}
+    steps:
+      - name: Harden Runner
+        if: ${{ !env.ACT }}
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          # Default-branch cache scope (issue #1473): without sudo, code in
+          # this job cannot read the runner's Actions runtime token.
+          disable-sudo-and-containers: true
+          allowed-endpoints: >
+            api.github.com:443
+            codeload.github.com:443
+            files.pythonhosted.org:443
+            github-releases.githubusercontent.com:443
+            github.com:443
+            objects.githubusercontent.com:443
+            pkg-containers.githubusercontent.com:443
+            pipelines.actions.githubusercontent.com:443
+            pypi.org:443
+            raw.githubusercontent.com:443
+            registry.npmjs.org:443
+            release-assets.githubusercontent.com:443
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve release version from tag
+        id: release
+        # PROOF ONLY: a pull_request run has no tag, so stand in the tag for VERSION.
+        run: echo "version=$(./scripts/ci/python-release-version.sh tag "v$(tr -d '[:space:]' < VERSION)")" >> "$GITHUB_OUTPUT"
+
+      - name: Validate version sync
+        run: ./scripts/ci/validate-version-sync.sh
+
+      - name: Setup environment
+        uses: ./.github/actions/setup-env
+        with:
+          node-version: 22
+          skip-ruby: true
+          cache: 'false'
+
+      - name: Build JS + generate types
+        run: bun run build && bun run generate:all
+
+      - name: Test Python package
+        run: ./scripts/ci/test-python-package.sh
+
+      - name: Build Python package
+        run: ./scripts/ci/build-python-package.sh
+
+      # Stages exactly the wheel and sdist (uv build also writes a .gitignore
+      # into dist/) and their checksums.
+      - name: Check release files and write checksums
+        id: seal
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          OUT_DIR: ${{ runner.temp }}/python-release
+        run: ./scripts/ci/seal-python-dist.sh python/dist "$OUT_DIR" "$VERSION"
+
+      # PROOF ONLY: run the publish job's verification here, with no identity.
+      - name: Verify staged artifact
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          SUMS_SHA256: ${{ steps.seal.outputs.sums-sha256 }}
+          OUT_DIR: ${{ runner.temp }}/python-release
+        run: ./scripts/ci/verify-python-dist.sh "$OUT_DIR" "$VERSION" "$SUMS_SHA256"
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-dist-${{ steps.seal.outputs.version }}
+          path: ${{ runner.temp }}/python-release/
+          retention-days: 1
+          if-no-files-found: error
