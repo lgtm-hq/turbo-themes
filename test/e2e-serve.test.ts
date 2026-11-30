@@ -149,6 +149,10 @@ describe('bun run e2e:start on a busy port', () => {
       holder.once('error', reject);
       holder.listen(port, HOST, resolve);
     });
+    // astro preview would fall forward to the next port. Only assert that
+    // port stays quiet when nothing unrelated was answering there already.
+    const nextUrl = `http://${HOST}:${port + 1}/`;
+    const nextWasQuiet = (await tryFetch(nextUrl)) === undefined;
     try {
       server = spawn('bun', ['run', 'e2e:start'], {
         cwd: repoRoot,
@@ -163,8 +167,9 @@ describe('bun run e2e:start on a busy port', () => {
 
       expect(code, output).toBe(1);
       expect(output).toContain(`${HOST}:${port} is already in use`);
-      // astro preview would have fallen forward to the next port.
-      expect(await tryFetch(`http://${HOST}:${port + 1}/`)).toBeUndefined();
+      if (nextWasQuiet) {
+        expect(await tryFetch(nextUrl), 'server fell forward to the next port').toBeUndefined();
+      }
     } finally {
       await new Promise<void>((resolve) => holder.close(() => resolve()));
     }
