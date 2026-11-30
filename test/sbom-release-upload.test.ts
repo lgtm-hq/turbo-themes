@@ -32,6 +32,7 @@ const RESOLVE = join(SCRIPTS, 'resolve-release-tag.sh');
 const CHECK = join(SCRIPTS, 'check-sbom-artifact.sh');
 const VERIFY = join(SCRIPTS, 'verify-sbom-release-assets.sh');
 const SIGNATURES = join(SCRIPTS, 'verify-sbom-release-signatures.sh');
+const CORE = join(SCRIPTS, 'verify-sbom-file-signatures.sh');
 const LIB = join(SCRIPTS, 'sbom-release-lib.sh');
 const GENERATOR = 'lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml';
 const UPLOADER = 'lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom-release-upload.yml';
@@ -103,7 +104,14 @@ describe(`${FILE}: release tag (issue #1342)`, () => {
   });
 
   test('every job after resolve-tag needs it and uses only its output', () => {
-    for (const id of ['github-release', 'sbom', 'sbom-release-upload', 'sbom-release-verify', 'sbom-signature-verify']) {
+    for (const id of [
+      'github-release',
+      'sbom',
+      'sbom-signature-precheck',
+      'sbom-release-upload',
+      'sbom-release-verify',
+      'sbom-signature-verify',
+    ]) {
       expect(jobs[id].needs, id).toContain('resolve-tag');
     }
     expect(stepUsing(jobs['github-release'], 'softprops/action-gh-release')?.with?.tag_name).toBe(TAG);
@@ -139,19 +147,49 @@ describe(`${FILE}: SBOM upload (issue #1342)`, () => {
     expect(raw).toContain(`${UPLOADER}@d9e2ca3a4a7646bf7b4a810567db65a781267ce6 # v0.116.5`);
   });
 
-  test('uploads only after the release exists and the artifact passed its check', () => {
-    expect(upload.needs).toEqual(['resolve-tag', 'github-release', 'sbom', 'sbom-artifact-check']);
+  test('uploads only after the release exists and the artifact passed both checks', () => {
+    expect(upload.needs).toEqual([
+      'resolve-tag',
+      'github-release',
+      'sbom',
+      'sbom-artifact-check',
+      'sbom-signature-precheck',
+    ]);
     expect(check.needs).toEqual(['sbom']);
-    expect(jobs.sbom.needs).toEqual(['resolve-tag', 'github-release']);
+    expect(jobs['sbom-signature-precheck'].needs).toEqual(['resolve-tag', 'sbom-artifact-check']);
     expect(jobs.sbom.uses?.split('@')[0]).toBe(GENERATOR);
     expect(jobs.sbom.with?.mode).toBe('release-assets');
     expect(jobs.sbom.with?.sign).toBe(true);
     expect(jobs.sbom.with?.formats).toBe('spdx-json,cyclonedx-json,cyclonedx-xml');
   });
 
-  test('the generator, the check and the uploader name the same artifact', () => {
+  test('the read-only checks run before any job with contents: write', () => {
+    // SBOM generation checks out the tag and needs no release (lgtm-ci
+    // validate-sbom-mode.sh at the pin only requires a release-tag value).
+    expect(jobs.sbom.needs).toEqual(['resolve-tag']);
+    expect(jobs['github-release'].needs).toEqual(['resolve-tag', 'sbom-artifact-check', 'sbom-signature-precheck']);
+    // Every job a writer waits on (directly or not) is read-only.
+    const before = (id: string): string[] =>
+      (jobs[id].needs ?? []).flatMap((n) => [n, ...before(n)]).filter((n, i, all) => all.indexOf(n) === i);
+    for (const writer of ['github-release', 'sbom-release-upload']) {
+      for (const dep of before(writer).filter((d) => d !== 'github-release')) {
+        expect(jobs[dep].permissions?.contents, `${writer} <- ${dep}`).toBe('read');
+      }
+    }
+    expect(before('github-release').sort()).toEqual([
+      'resolve-tag',
+      'sbom',
+      'sbom-artifact-check',
+      'sbom-signature-precheck',
+    ]);
+  });
+
+  test('the generator, the checks and the uploader name the same artifact', () => {
     expect(jobs.sbom.with?.['artifact-name']).toBe('sbom-release-assets');
     expect(stepUsing(check, 'actions/download-artifact')?.with?.name).toBe('sbom-release-assets');
+    expect(stepUsing(jobs['sbom-signature-precheck'], 'actions/download-artifact')?.with?.name).toBe(
+      'sbom-release-assets',
+    );
     expect(upload.with?.['artifact-name']).toBe('sbom-release-assets');
   });
 
@@ -189,6 +227,49 @@ describe(`${FILE}: SBOM upload (issue #1342)`, () => {
 describe(`${FILE}: read-back and signatures (issue #1342)`, () => {
   const readBack = jobs['sbom-release-verify'];
   const sig = jobs['sbom-signature-verify'];
+  const pre = jobs['sbom-signature-precheck'];
+  const signerEnv = {
+    SIGNER_IDENTITY: `https://github.com/${GENERATOR}@${PIN}`,
+    WORKFLOW_REF: '${{ github.ref }}',
+    WORKFLOW_SHA: '${{ github.sha }}',
+    WORKFLOW_TRIGGER: '${{ github.event_name }}',
+    RUN_ID: '${{ github.run_id }}',
+    SBOM_MANIFEST: MANIFEST,
+  };
+
+  test('the pre-upload signature check is read-only and allows exactly three hosts', () => {
+    expect(pre.permissions).toEqual({ contents: 'read' });
+    expect(hosts(pre)).toEqual([
+      'github.com:443',
+      'release-assets.githubusercontent.com:443',
+      'tuf-repo-cdn.sigstore.dev:443',
+    ]);
+    const harden = stepUsing(pre, 'step-security/harden-runner');
+    expect(harden?.with?.['egress-policy']).toBe('block');
+    expect(harden?.with?.['disable-sudo-and-containers']).toBe(true);
+    expect(sparse(pre)).toEqual([
+      'scripts/ci/check-sbom-artifact.sh',
+      'scripts/ci/sbom-release-lib.sh',
+      'scripts/ci/verify-sbom-file-signatures.sh',
+    ]);
+    const actions = (pre.steps ?? []).map(action).filter(Boolean);
+    expect(actions).toEqual([
+      'step-security/harden-runner',
+      'actions/checkout',
+      'actions/download-artifact',
+      'sigstore/cosign-installer',
+    ]);
+    expect(stepUsing(pre, 'sigstore/cosign-installer')?.with).toEqual({ 'cosign-release': 'v3.1.4' });
+  });
+
+  test('the pre-upload check verifies the artifact with the same pinning and run binding', () => {
+    const [step] = runSteps(pre);
+    expect(step.run).toBe('./scripts/ci/verify-sbom-file-signatures.sh "$GH_REPO" "$ARTIFACT_DIR" "$SBOM_MANIFEST"');
+    expect(step.env).toMatchObject(signerEnv);
+    expect(step.env?.ARTIFACT_DIR).toBe(stepUsing(pre, 'actions/download-artifact')?.with?.path);
+    const post = runSteps(sig)[0].env ?? {};
+    for (const key of Object.keys(signerEnv)) expect(step.env?.[key], key).toBe(post[key]);
+  });
 
   test('the read-back is read-only, after the upload, with no new host', () => {
     expect(readBack.needs).toEqual(['resolve-tag', 'sbom-artifact-check', 'sbom-release-upload']);
@@ -213,6 +294,7 @@ describe(`${FILE}: read-back and signatures (issue #1342)`, () => {
     expect(sparse(sig)).toEqual([
       'scripts/ci/check-sbom-artifact.sh',
       'scripts/ci/sbom-release-lib.sh',
+      'scripts/ci/verify-sbom-file-signatures.sh',
       'scripts/ci/verify-sbom-release-signatures.sh',
     ]);
   });
@@ -229,14 +311,7 @@ describe(`${FILE}: read-back and signatures (issue #1342)`, () => {
   test('signatures are pinned to the signer at the lgtm-ci pin and to this run', () => {
     const [step] = runSteps(sig);
     expect(step.run).toBe('./scripts/ci/verify-sbom-release-signatures.sh "$GH_REPO" "$RELEASE_TAG" "$SBOM_MANIFEST"');
-    expect(step.env).toMatchObject({
-      SIGNER_IDENTITY: `https://github.com/${GENERATOR}@${PIN}`,
-      WORKFLOW_REF: '${{ github.ref }}',
-      WORKFLOW_SHA: '${{ github.sha }}',
-      WORKFLOW_TRIGGER: '${{ github.event_name }}',
-      RUN_ID: '${{ github.run_id }}',
-      SBOM_MANIFEST: MANIFEST,
-    });
+    expect(step.env).toMatchObject(signerEnv);
   });
 
   test('the release body documents the same pinned identity', () => {
@@ -251,7 +326,7 @@ describe(`${FILE}: read-back and signatures (issue #1342)`, () => {
   });
 
   test('every new script is executable', () => {
-    for (const script of [RESOLVE, CHECK, VERIFY, SIGNATURES, LIB]) {
+    for (const script of [RESOLVE, CHECK, VERIFY, SIGNATURES, CORE, LIB]) {
       expect(statSync(script).mode & 0o111, script).not.toBe(0);
     }
   });
@@ -541,7 +616,12 @@ describe('verify-sbom-release-assets.sh (issue #1342)', { timeout: 30_000 }, () 
   });
 });
 
-describe('verify-sbom-release-signatures.sh (issue #1342)', { timeout: 30_000 }, () => {
+// Both paths share verify-sbom-file-signatures.sh: before the upload on this run's
+// artifact, after it on the assets downloaded from the release.
+describe.each([
+  ['verify-sbom-file-signatures.sh on the artifact', 'artifact'],
+  ['verify-sbom-release-signatures.sh on the release', 'release'],
+] as const)('%s (issue #1342)', { timeout: 30_000 }, (_label, mode) => {
   const SIGNER = 'https://github.com/lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@' + 'a'.repeat(40);
   const RUN_ID = '4242';
   const ENV = {
@@ -561,6 +641,34 @@ describe('verify-sbom-release-signatures.sh (issue #1342)', { timeout: 30_000 },
   const releaseFiles = (runUri = ownRun) =>
     makeAssets(Object.fromEntries(SIGNED.map((n) => [`${n}.bundle`, bundle(runUri)])));
 
+  /** Each cosign call's arguments, as logged one per line by the fake. */
+  const cosignCalls = (log: string): string[][] => {
+    if (!existsSync(log)) return [];
+    const calls: string[][] = [[]];
+    for (const line of readFileSync(log, 'utf8').split('\n').slice(0, -1)) {
+      if (line === '--end--') calls.push([]);
+      else calls[calls.length - 1].push(line);
+    }
+    return calls.slice(0, -1);
+  };
+  const flag = (args: string[], name: string): string | undefined => {
+    const i = args.indexOf(name);
+    return i === -1 ? undefined : args[i + 1];
+  };
+  const expectPinnedCall = (args: string[], name: string): void => {
+    expect(flag(args, '--bundle')?.endsWith(`/${name}.bundle`), args.join(' ')).toBe(true);
+    expect(flag(args, '--certificate-identity')).toBe(SIGNER);
+    expect(flag(args, '--certificate-oidc-issuer')).toBe('https://token.actions.githubusercontent.com');
+    expect(flag(args, '--certificate-github-workflow-repository')).toBe('lgtm-hq/turbo-themes');
+    expect(flag(args, '--certificate-github-workflow-ref')).toBe('refs/tags/v1.2.3');
+    expect(flag(args, '--certificate-github-workflow-sha')).toBe('b'.repeat(40));
+    expect(flag(args, '--certificate-github-workflow-trigger')).toBe('push');
+    expect(args[0]).toBe('verify-blob');
+    expect(args.at(-1)?.endsWith(`/${name}`)).toBe(true);
+    expect(args.length).toBe(16);
+    for (const arg of args) expect(arg).not.toMatch(/regexp|insecure|offline/);
+  };
+
   /** Runs with a fake gh serving `assets` and a fake cosign logging its arguments. */
   const run = (assets: string, manifest: string, env: Record<string, string> = {}, cosignFails = '') => {
     const log = join(tmp('sbom-cosign-'), 'log');
@@ -573,13 +681,16 @@ describe('verify-sbom-release-signatures.sh (issue #1342)', { timeout: 30_000 },
         'fi',
       ].join('\n'),
       cosign: [
-        `printf '%s\\n' "$*" >> '${log}'`,
+        `printf '%s\\n' "$@" '--end--' >> '${log}'`,
         `[[ -n '${cosignFails}' && "\${*: -1}" == *'${cosignFails || 'none'}' ]] && exit 1`,
         'exit 0',
       ].join('\n'),
     });
-    const result = runScript(SIGNATURES, ['lgtm-hq/turbo-themes', 'v1.2.3', manifest], { ...ENV, ...env }, bin);
-    return { ...result, cosign: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [] };
+    const result =
+      mode === 'release'
+        ? runScript(SIGNATURES, ['lgtm-hq/turbo-themes', 'v1.2.3', manifest], { ...ENV, ...env }, bin)
+        : runScript(CORE, ['lgtm-hq/turbo-themes', assets, manifest], { ...ENV, ...env }, bin);
+    return { ...result, cosign: cosignCalls(log) };
   };
 
   test('verifies all three SBOMs against the pinned identity and this run', () => {
@@ -587,19 +698,8 @@ describe('verify-sbom-release-signatures.sh (issue #1342)', { timeout: 30_000 },
     const result = run(dir, manifest);
     expect(result.status, result.stderr).toBe(0);
     expect(result.cosign).toHaveLength(3);
-    for (const [i, name] of SIGNED.entries()) {
-      const args = result.cosign[i];
-      expect(args).toMatch(new RegExp(`--bundle \\S+/${name.replace(/\./g, '\\.')}\\.bundle `));
-      expect(args).toContain(`--certificate-identity ${SIGNER} `);
-      expect(args).toContain('--certificate-oidc-issuer https://token.actions.githubusercontent.com ');
-      expect(args).toContain('--certificate-github-workflow-repository lgtm-hq/turbo-themes ');
-      expect(args).toContain('--certificate-github-workflow-ref refs/tags/v1.2.3 ');
-      expect(args).toContain(`--certificate-github-workflow-sha ${'b'.repeat(40)} `);
-      expect(args).toContain('--certificate-github-workflow-trigger push ');
-      expect(args).toMatch(new RegExp(`/${name.replace(/\./g, '\\.')}$`));
-      expect(args).not.toMatch(/regexp|insecure|offline/);
-    }
-    expect(result.stdout).toContain('All 3 SBOMs of release v1.2.3 verify for this run');
+    for (const [i, name] of SIGNED.entries()) expectPinnedCall(result.cosign[i], name);
+    expect(result.stdout).toContain('All 3 SBOMs verify for this run');
   });
 
   test('fails when cosign rejects a signature', () => {
@@ -626,7 +726,7 @@ describe('verify-sbom-release-signatures.sh (issue #1342)', { timeout: 30_000 },
     expect(run(dir, manifest).status).toBe(1);
   });
 
-  test('fails when the downloaded assets differ from the checked artifact', () => {
+  test('fails when the files differ from the checked artifact', () => {
     const { dir, manifest } = releaseFiles();
     writeFileSync(join(dir, 'sbom.spdx.json'), 'replaced\n');
     const result = run(dir, manifest);
@@ -635,12 +735,12 @@ describe('verify-sbom-release-signatures.sh (issue #1342)', { timeout: 30_000 },
     expect(result.cosign).toEqual([]);
   });
 
-  test('fails when the release holds another file', () => {
+  test('fails when there is another file', () => {
     const { dir, manifest } = releaseFiles();
     writeFileSync(join(dir, 'extra.txt'), 'x');
     const result = run(dir, manifest);
     expect(result.status).toBe(1);
-    expect(result.stderr).toMatch(/not exactly the six SBOM files/);
+    expect(result.stderr).toMatch(/does not hold exactly the six SBOM files/);
     expect(result.cosign).toEqual([]);
   });
 
@@ -652,7 +752,7 @@ describe('verify-sbom-release-signatures.sh (issue #1342)', { timeout: 30_000 },
     ['a non-numeric run ID', { RUN_ID: '1 2' }],
     ['a pull request trigger', { WORKFLOW_TRIGGER: 'pull_request' }],
     ['a malformed ref', { WORKFLOW_REF: 'main' }],
-  ])('rejects %s before downloading', (_label, env) => {
+  ])('rejects %s before running cosign', (_label, env) => {
     const { dir, manifest } = releaseFiles();
     const result = run(dir, manifest, env);
     expect(result.status).toBe(1);

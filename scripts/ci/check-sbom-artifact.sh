@@ -9,7 +9,9 @@
 # artifact with `gh release upload --clobber`, so this fails unless the
 # artifact holds exactly the six expected regular files at its top level: no
 # other or hidden file, no directory, no symlink, nothing empty or oversized.
-# Prints the sha256 manifest (space-separated name=hex pairs, sorted) and,
+# actions/download-artifact has already extracted the artifact's zip, so
+# these limits apply to the extracted files, not to the archive. Prints the
+# sha256 manifest (space-separated name=hex pairs, sorted) and,
 # when GITHUB_OUTPUT is set, writes manifest=<manifest> to it so later jobs
 # can compare the release assets with what was checked here.
 

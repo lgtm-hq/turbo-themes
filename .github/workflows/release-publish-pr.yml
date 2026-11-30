@@ -67,9 +67,13 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: ./scripts/ci/resolve-release-tag.sh "$EVENT_NAME" "$REF_TYPE" "$REF_NAME" "$INPUT_TAG" "$REPOSITORY"
 
+  # Runs only after the SBOMs are generated, checked and their signatures
+  # verified (#1342): nothing with contents: write starts before the
+  # read-only checks that can precede it have passed. An SBOM failure
+  # therefore also holds back the GitHub release; re-run the failed jobs.
   github-release:
     name: 🚀 Create GitHub Release
-    needs: [resolve-tag]
+    needs: [resolve-tag, sbom-artifact-check, sbom-signature-precheck]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -157,9 +161,10 @@ jobs:
   # Generate multi-format SBOMs at the release tag and cosign-sign them
   # (lgtm-ci reusable-sbom.yml release-assets mode). Since lgtm-ci #770 this
   # only uploads them as the workflow artifact below; sbom-release-upload
-  # attaches them to the release (#1342).
+  # attaches them to the release (#1342). It checks out the tag and needs no
+  # release, so it runs before github-release.
   sbom:
-    needs: [resolve-tag, github-release]
+    needs: [resolve-tag]
     # yamllint disable-line rule:line-length
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@d9e2ca3a4a7646bf7b4a810567db65a781267ce6 # v0.116.5
     with:
@@ -233,6 +238,63 @@ jobs:
           ARTIFACT_DIR: ${{ runner.temp }}/sbom-artifact
         run: ./scripts/ci/check-sbom-artifact.sh "$ARTIFACT_DIR"
 
+  # Verify the artifact's signatures before anything is uploaded (#1342):
+  # the uploader would otherwise --clobber valid release assets with files
+  # that only fail verification afterwards. Same identity pinning and run
+  # binding as sbom-signature-verify. Read-only.
+  sbom-signature-precheck:
+    name: 🔏 Verify SBOM Signatures Before Upload
+    needs: [resolve-tag, sbom-artifact-check]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          disable-sudo-and-containers: true
+          allowed-endpoints: >
+            github.com:443
+            release-assets.githubusercontent.com:443
+            tuf-repo-cdn.sigstore.dev:443
+
+      - name: Checkout verify scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/check-sbom-artifact.sh
+            scripts/ci/sbom-release-lib.sh
+            scripts/ci/verify-sbom-file-signatures.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Download SBOM artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom-release-assets
+          path: ${{ runner.temp }}/sbom-artifact
+
+      # The installer's own bootstrap release, checked against the SHA-256
+      # pinned in the action; no second download or verification step.
+      - name: Install cosign
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          cosign-release: 'v3.1.4'
+
+      - name: Verify SBOM artifact signatures
+        env:
+          GH_REPO: ${{ github.repository }}
+          ARTIFACT_DIR: ${{ runner.temp }}/sbom-artifact
+          SBOM_MANIFEST: ${{ needs.sbom-artifact-check.outputs.manifest }}
+          SIGNER_IDENTITY: https://github.com/lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@d9e2ca3a4a7646bf7b4a810567db65a781267ce6
+          WORKFLOW_REF: ${{ github.ref }}
+          WORKFLOW_SHA: ${{ github.sha }}
+          WORKFLOW_TRIGGER: ${{ github.event_name }}
+          RUN_ID: ${{ github.run_id }}
+        run: ./scripts/ci/verify-sbom-file-signatures.sh "$GH_REPO" "$ARTIFACT_DIR" "$SBOM_MANIFEST"
+
   # Attach the signed SBOM files from the sbom job's artifact to the release
   # (#1342). lgtm-ci's reusable-sbom-release-upload.yml downloads the artifact
   # by name from this run and runs `gh release upload --clobber` with
@@ -241,7 +303,7 @@ jobs:
   # egress is blocked to the reusable's github-tooling preset.
   sbom-release-upload:
     name: 📎 Attach SBOM to Release
-    needs: [resolve-tag, github-release, sbom, sbom-artifact-check]
+    needs: [resolve-tag, github-release, sbom, sbom-artifact-check, sbom-signature-precheck]
     # yamllint disable-line rule:line-length
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom-release-upload.yml@d9e2ca3a4a7646bf7b4a810567db65a781267ce6 # v0.116.5
     with:
@@ -292,8 +354,10 @@ jobs:
           SBOM_MANIFEST: ${{ needs.sbom-artifact-check.outputs.manifest }}
         run: ./scripts/ci/verify-sbom-release-assets.sh "$GH_REPO" "$RELEASE_TAG" "$SBOM_MANIFEST"
 
-  # Download the published assets and verify their signatures with cosign,
-  # pinned to the signer, this repository and this run (#1342). Read-only.
+  # Download the published assets and verify their signatures again with
+  # cosign, pinned to the signer, this repository and this run (#1342), so the
+  # check covers what the release actually serves. Read-only. If it fails,
+  # the files stay attached: see TRIGGERS.md for what a maintainer does.
   # Beyond the read-back job's hosts it needs
   # release-assets.githubusercontent.com (asset and cosign downloads) and
   # tuf-repo-cdn.sigstore.dev (Sigstore's trust root); the sbom job's lgtm-ci
@@ -324,6 +388,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/check-sbom-artifact.sh
             scripts/ci/sbom-release-lib.sh
+            scripts/ci/verify-sbom-file-signatures.sh
             scripts/ci/verify-sbom-release-signatures.sh
           sparse-checkout-cone-mode: false
 

@@ -282,6 +282,11 @@ allowed-endpoints: >
 allowed-endpoints: >
   github.com:443
 
+# release-publish-pr.yml → sbom-signature-precheck (contents: read)
+allowed-endpoints: >
+  github.com:443 release-assets.githubusercontent.com:443
+  tuf-repo-cdn.sigstore.dev:443
+
 # release-publish-pr.yml → sbom-release-upload (lgtm-ci
 # reusable-sbom-release-upload.yml, egress-preset: github-tooling;
 # contents: write)
@@ -307,6 +312,12 @@ allowed-endpoints: >
   (`api.github.com`).
 - sbom-artifact-check: a sparse checkout of its script (`github.com`). The artifact
   download uses GitHub Actions endpoints that harden-runner allows itself.
+- sbom-signature-precheck: the sparse checkout (`github.com`); the cosign binary
+  from its GitHub release (`github.com`, redirected to
+  `release-assets.githubusercontent.com`); Sigstore's trust root over TUF
+  (`tuf-repo-cdn.sigstore.dev`). The artifact download uses GitHub Actions
+  endpoints that harden-runner allows itself; no release API call, so no
+  `api.github.com`.
 - sbom-release-upload: the lgtm-ci preset as published at the pinned SHA (tooling
   checkout and `gh release upload` to `uploads.github.com`); the caller adds no host.
   The artifact download uses GitHub Actions endpoints that harden-runner allows

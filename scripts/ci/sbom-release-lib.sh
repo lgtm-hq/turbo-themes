@@ -68,6 +68,33 @@ manifest_digest() {
   printf '%s\n' "${found}"
 }
 
+# Validates the signer and run binding the signature checks use; exits on
+# failure. verify-sbom-file-signatures.sh documents the variables.
+require_signature_env() {
+  : "${SIGNER_IDENTITY:?SIGNER_IDENTITY is required}"
+  : "${WORKFLOW_REF:?WORKFLOW_REF is required}"
+  : "${WORKFLOW_SHA:?WORKFLOW_SHA is required}"
+  : "${WORKFLOW_TRIGGER:?WORKFLOW_TRIGGER is required}"
+  : "${RUN_ID:?RUN_ID is required}"
+  local signer_re='^https://github\.com/lgtm-hq/lgtm-ci/\.github/workflows/reusable-sbom\.yml@[0-9a-f]{40}$'
+  if [[ ! "${SIGNER_IDENTITY}" =~ ${signer_re} ]]; then
+    echo "::error::SIGNER_IDENTITY is not lgtm-ci's reusable-sbom.yml at a commit SHA" >&2
+    exit 1
+  fi
+  if [[ ! "${WORKFLOW_SHA}" =~ ^[0-9a-f]{40}$ || ! "${RUN_ID}" =~ ^[0-9]+$ ]]; then
+    echo "::error::WORKFLOW_SHA must be a commit SHA and RUN_ID a number" >&2
+    exit 1
+  fi
+  if [[ ! "${WORKFLOW_REF}" =~ ^refs/(tags|heads)/[A-Za-z0-9._/-]+$ ]]; then
+    echo "::error::WORKFLOW_REF is not a tag or branch ref" >&2
+    exit 1
+  fi
+  if [[ "${WORKFLOW_TRIGGER}" != push && "${WORKFLOW_TRIGGER}" != workflow_dispatch ]]; then
+    echo "::error::WORKFLOW_TRIGGER must be push or workflow_dispatch" >&2
+    exit 1
+  fi
+}
+
 # Fails unless the manifest names exactly the expected files, once each.
 valid_manifest() {
   local manifest="$1" entry count=0 name
