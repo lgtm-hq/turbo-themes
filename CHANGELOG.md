@@ -10,6 +10,12 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 - TBD
 
+## [0.44.107] - 2026-11-30
+
+### 🔧 Changed
+
+- Bring every dependency up to date (#1483)
+
 ## [0.44.106] - 2026-11-30
 
 ### 🔧 Changed
