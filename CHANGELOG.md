@@ -10,6 +10,20 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 - TBD
 
+## [0.44.101] - 2026-11-30
+
+### 🔧 Changed
+
+- Remove stale vulnerability suppressions (#1468)
+- Update ruby:4.0-bookworm docker digest to a74fe73 (#1477)
+- Update docker/dockerfile:1 docker digest to 572cebb (#1476)
+- Update lintro to 0.178.2 (patch) (#1331)
+- Update tailwindcss monorepo to 4.3.5 (patch) (#1330)
+
+### 🤖 Internal
+
+- Pin exact version comments and reject major-only ones (#1471)
+
 ## [0.44.100] - 2026-11-09
 
 ### 🐛 Fixed
