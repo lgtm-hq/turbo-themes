@@ -1,6 +1,10 @@
 import { type Page, test as base, expect } from '@playwright/test';
-import { isolateFromThirdPartyHosts } from '../../e2e/fixtures';
-import { assertProjectIsolation } from '../../e2e/helpers/unisolated-projects';
+import {
+  type IsolationCheckFixtures,
+  type IsolationCheckWorkerFixtures,
+  isolateFromThirdPartyHosts,
+  isolationChecks,
+} from '../../e2e/fixtures';
 import { themeIds } from '../../packages/core/src/tokens/index.js';
 
 /**
@@ -35,21 +39,26 @@ async function cleanupLocalStorage(page: Page): Promise<void> {
  * Extended test with example fixtures.
  *
  * The config launches Chromium so it resolves no host but the test server
- * (#1516), and the fixture fails a test whose project does not. As a
+ * (#1516), and the shared isolation checks fail a test whose browser is
+ * not isolated. As a
  * second line, the browser context is isolated from third-party hosts with
  * the same helper as the site's E2E suites (#1478, #1509): every request that is not
  * to the test server is aborted, so no example test waits on a host that CI
  * blocks but does not refuse, and a third-party response that still
  * arrives fails the test.
  */
-export const test = base.extend<ExampleTestFixtures>({
-  context: async ({ context, baseURL, launchOptions }, use, testInfo) => {
+export const test = base.extend<
+  ExampleTestFixtures & IsolationCheckFixtures,
+  IsolationCheckWorkerFixtures
+>({
+  ...isolationChecks,
+
+  context: async ({ context, baseURL }, use) => {
     if (!baseURL) {
       // Without a test-server origin nothing can be told apart from a
       // third party, so fail rather than run unisolated.
       throw new Error('baseURL is not set; cannot isolate the test from third-party hosts');
     }
-    assertProjectIsolation(launchOptions, testInfo.project.name);
     const leaked = await isolateFromThirdPartyHosts(context, new URL(baseURL).origin);
     await use(context);
     expect(leaked, 'requests to third-party hosts reached the network').toEqual([]);

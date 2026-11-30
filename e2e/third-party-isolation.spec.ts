@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import examplesConfig from '../examples/playwright.config';
 import siteConfig from '../playwright.config';
 import { expect, test } from './fixtures';
-import { failures, runAddedProject } from './helpers/added-project-run';
+import { failures, listProjects, runAddedProject } from './helpers/added-project-run';
+import { browserIsIsolated } from './helpers/browser-isolation-check';
 import {
   auditEntryPoints,
   type EntryPointAllowlist,
@@ -14,11 +15,9 @@ import {
   TEXT_FILE,
 } from './helpers/entry-points';
 import {
-  BYPASSES,
-  RUNTIME_BYPASS_SPECS,
-  RUNTIME_BYPASS_TESTS,
-  SAMPLE_ALLOWLIST,
-  SAMPLE_REPO,
+  RUNTIME_BYPASS_GROUPS,
+  RUNTIME_PROBE,
+  runtimeBypassTests,
 } from './helpers/entry-point-samples';
 import { isIsolatingLaunch } from './helpers/isolated-browser';
 import {
@@ -46,6 +45,9 @@ import { BLOCKED_BY_FIXTURE, probeThirdPartyRequest } from './helpers/third-part
  * Rule for specs in an isolated suite: use the `page` / `context` fixtures
  * and do not open a browser, context or page yourself. The browser-level
  * block still holds if you do, but the audit rejects those calls.
+ *
+ * The audit's own sample tests are in `entry-point-audit.spec.ts`, and the
+ * isolation rules' unit tests in `isolation-rules.spec.ts`.
  */
 
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
@@ -205,26 +207,43 @@ test.describe('Third-party isolation @smoke @a11y', () => {
     expect(Date.now() - started).toBeLessThan(1000);
   });
 
-  test.describe('a project added to an isolated config', () => {
+  test('the worker check reads an isolated command line from the real browser', async ({
+    browser,
+  }) => {
+    expect(await browserIsIsolated(browser)).toBe(true);
+  });
+
+  test.describe('projects added to an isolated config', () => {
     // One after the other: each run starts its own browsers.
     test.describe.configure({ mode: 'default' });
 
     for (const config of Object.keys(ISOLATED_CONFIGS)) {
-      test(`is isolated however its specs open a page (${config})`, async () => {
-        const report = await runAddedProject({
-          repoRoot,
-          config,
-          cli: PLAYWRIGHT_CLI,
-          specs: RUNTIME_BYPASS_SPECS,
-        });
+      for (const group of Object.keys(RUNTIME_BYPASS_GROUPS)) {
+        test(`${group}: isolated however a spec reaches out (${config})`, async () => {
+          const report = await runAddedProject({
+            repoRoot,
+            config,
+            cli: PLAYWRIGHT_CLI,
+            specs: { 'probe.ts': RUNTIME_PROBE, ...RUNTIME_BYPASS_GROUPS[group] },
+          });
 
-        expect(report.errors ?? [], 'run errors').toEqual([]);
-        expect(failures(report.suites), 'specs that reached a host or were not refused').toEqual(
-          []
-        );
-        expect(report.stats?.expected).toBe(RUNTIME_BYPASS_TESTS);
-      });
+          expect(report.errors ?? [], 'run errors').toEqual([]);
+          expect(failures(report.suites), 'specs that reached out or were not refused').toEqual(
+            []
+          );
+          expect(report.stats?.expected).toBe(runtimeBypassTests(group));
+        });
+      }
     }
+  });
+
+  test('the external project exists only for RUN_EXTERNAL=1', async () => {
+    const projects = async (value: string): Promise<string[]> =>
+      listProjects(repoRoot, 'playwright.config.ts', PLAYWRIGHT_CLI, { RUN_EXTERNAL: value });
+
+    expect(await projects('0')).not.toContain(EXTERNAL_PROJECT);
+    expect(await projects('true')).not.toContain(EXTERNAL_PROJECT);
+    expect(await projects('1')).toContain(EXTERNAL_PROJECT);
   });
 
   test('every project of an isolated config launches isolated Chromium', () => {
@@ -258,23 +277,6 @@ test.describe('Third-party isolation @smoke @a11y', () => {
 
   test('every browser-automation entry point is isolated or documented as external', () => {
     expect(auditEntryPoints(readRepository(), ENTRY_POINTS)).toEqual([]);
-  });
-
-  test.describe('the entry-point audit', () => {
-    test('passes an isolated sample repository', () => {
-      expect(auditEntryPoints(new Map(Object.entries(SAMPLE_REPO)), SAMPLE_ALLOWLIST)).toEqual([]);
-    });
-
-    for (const bypass of BYPASSES) {
-      test(`flags ${bypass.name}`, () => {
-        const files = new Map(Object.entries({ ...SAMPLE_REPO, ...bypass.files }));
-        const problems = auditEntryPoints(files, { ...SAMPLE_ALLOWLIST, ...bypass.allow });
-
-        for (const file of bypass.flags) {
-          expect(problems.some((problem) => problem.startsWith(`${file}:`)), file).toBe(true);
-        }
-      });
-    }
   });
 
   test('the macOS network exception lists exactly the baseline-screenshot specs', () => {

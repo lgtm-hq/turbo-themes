@@ -1,11 +1,30 @@
-import { chromium, defineConfig, devices, firefox, webkit } from '@playwright/test';
+import { createRequire } from 'node:module';
+import {
+  _android,
+  _electron,
+  chromium,
+  defineConfig,
+  devices,
+  firefox,
+  request,
+  test,
+  webkit,
+} from '@playwright/test';
 import * as os from 'os';
-import { enforceIsolatedLaunch, isolatedLaunchOptions } from '../e2e/helpers/isolated-browser';
+import { isolatedLaunchOptions } from '../e2e/helpers/isolated-browser';
+import { enforceIsolatedLaunch } from '../e2e/helpers/launch-guard';
 
-// Every browser this config's runner and workers launch can resolve only
-// the test server, however a spec launches it (#1516). See
-// `e2e/helpers/isolated-browser.ts`.
-enforceIsolatedLaunch([chromium, firefox, webkit]);
+// Every browser, context and Node-side request in this config's runner
+// and workers stays on the test server, however a spec opens it (#1516).
+// See `e2e/helpers/launch-guard.ts`.
+enforceIsolatedLaunch({
+  browserTypes: [chromium, firefox, webkit],
+  otherLaunchers: [_electron, _android],
+  request,
+  // Bound now, so a spec that reassigns test.info cannot claim an exception.
+  currentTest: test.info.bind(test),
+  version: String(createRequire(import.meta.url)('@playwright/test/package.json').version),
+});
 
 /**
  * Playwright configuration for examples E2E tests.

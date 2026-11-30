@@ -1,12 +1,27 @@
-import { isIsolatingLaunch, type LaunchOptionsWithArgs } from './isolated-browser';
+import { realpathSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /**
- * The only projects that launch their browser unisolated (#1516), and the
- * check both isolating fixtures run against their project.
+ * The only tests that run in an unisolated browser (#1516).
+ *
+ * An exception is decided by who is running, never by launch options: the
+ * project's name, the exact config file, the exact spec file and its tag
+ * must all match. A project added under another name, another config that
+ * extends the real one, a spec in another directory or `test.use` cannot
+ * claim one.
  *
  * This module names no browser-automation package, so the configs can
  * import it without loading Playwright's test runner.
  */
+
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+
+/** The only config with unisolated projects. */
+const SITE_CONFIG = join(repoRoot, 'playwright.config.ts');
+
+/** Directory of the site config's specs. */
+const SITE_SPECS = join(repoRoot, 'e2e');
 
 /**
  * Whether baseline-screenshot tests keep live third-party requests here.
@@ -32,21 +47,94 @@ export const BASELINE_PROJECT = 'chromium-baselines';
 export const BASELINE_TAG = '@visual';
 
 /**
- * Whether a test keeps live third-party requests.
- *
- * The exception is by spec file, not by the `@visual` tag alone: some
- * `@visual` tests take no screenshot and must stay isolated everywhere.
- *
- * @param tags - The running test's tags.
- * @param file - Path of the running spec file.
- * @returns True when isolation is skipped for this test.
+ * Specs that exist to reach third-party hosts. They skip themselves unless
+ * `RUN_EXTERNAL=1`; only then do they get their own unisolated project.
  */
-export function keepsThirdPartyNetwork(tags: readonly string[], file: string): boolean {
+export const EXTERNAL_SPECS: ReadonlySet<string> = new Set(['stackblitz.spec.ts']);
+
+/** Name of the project that runs the external specs, when opted in. */
+export const EXTERNAL_PROJECT = 'external';
+
+/**
+ * Whether the external specs are opted in: `RUN_EXTERNAL` is exactly `1`.
+ *
+ * @param env - Environment to read.
+ * @returns True only for `RUN_EXTERNAL=1`.
+ */
+export function isExternalRun(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  return env.RUN_EXTERNAL === '1';
+}
+
+/** Whether the external specs were opted in for this run. */
+export const RUN_EXTERNAL = isExternalRun();
+
+/** Who is running: the parts of Playwright's `TestInfo` the decision reads. */
+export interface RunningTest {
+  readonly project: { readonly name: string };
+  readonly config: { readonly configFile?: string };
+  readonly file: string;
+  readonly tags: readonly string[];
+}
+
+/**
+ * Whether two paths name the same file, following links.
+ *
+ * @param a - First path.
+ * @param b - Second path.
+ * @returns True for the same file.
+ */
+function sameFile(a: string | undefined, b: string): boolean {
+  if (a === undefined) return false;
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch (err: unknown) {
+    if (err instanceof Error && 'code' in err && err.code === 'ENOENT') return false;
+    throw err;
+  }
+}
+
+/**
+ * Whether a project of a run may launch its browser unisolated at all:
+ * one of the two approved projects of the site config, under its
+ * condition. Used where only the project is known (a worker).
+ *
+ * @param project - Project name.
+ * @param configFile - Path of the run's config file.
+ * @returns True for an approved project.
+ */
+export function isUnisolatedProject(project: string, configFile: string | undefined): boolean {
+  if (!sameFile(configFile, SITE_CONFIG)) return false;
   return (
-    BASELINES_KEEP_NETWORK &&
-    tags.includes(BASELINE_TAG) &&
-    BASELINE_SPECS.has(file.split(/[\\/]/).pop() ?? '')
+    (project === BASELINE_PROJECT && BASELINES_KEEP_NETWORK) ||
+    (project === EXTERNAL_PROJECT && RUN_EXTERNAL)
   );
+}
+
+/**
+ * Which exception, if any, a running test has. Baseline: the baseline
+ * project, a baseline spec in the site's spec directory, tagged `@visual`,
+ * off Linux. External: the external project, an external spec in the
+ * site's spec directory, with `RUN_EXTERNAL=1`.
+ *
+ * @param running - The running test.
+ * @returns The exception, or undefined when the test must be isolated.
+ */
+export function unisolatedException(running: RunningTest): 'baseline' | 'external' | undefined {
+  if (!isUnisolatedProject(running.project.name, running.config.configFile)) return undefined;
+  const inSiteSpecs = sameFile(dirname(running.file), SITE_SPECS);
+  const name = basename(running.file);
+  if (
+    running.project.name === BASELINE_PROJECT &&
+    inSiteSpecs &&
+    BASELINE_SPECS.has(name) &&
+    running.tags.includes(BASELINE_TAG)
+  ) {
+    return 'baseline';
+  }
+  if (running.project.name === EXTERNAL_PROJECT && inSiteSpecs && EXTERNAL_SPECS.has(name)) {
+    return 'external';
+  }
+  return undefined;
 }
 
 /**
@@ -74,38 +162,3 @@ function escapeRegExp(text: string): string {
 export const BASELINE_TEST = new RegExp(
   `(?:^|[\\s/\\\\])(?:${[...BASELINE_SPECS].map(escapeRegExp).join('|')})\\s(?:.*\\s)?${BASELINE_TAG}(?=\\s|$)`
 );
-
-/**
- * Specs that exist to reach third-party hosts. They skip themselves unless
- * `RUN_EXTERNAL=1`; only then do they get their own unisolated project.
- */
-export const EXTERNAL_SPECS: ReadonlySet<string> = new Set(['stackblitz.spec.ts']);
-
-/** Name of the project that runs the external specs, when opted in. */
-export const EXTERNAL_PROJECT = 'external';
-
-/** Whether the external specs were opted in for this run. */
-export const RUN_EXTERNAL = Boolean(process.env.RUN_EXTERNAL);
-
-/**
- * Throws unless the project's browser isolation matches the test: an
- * isolated browser for every test, except the baseline tests that keep
- * the network (`keepsNetwork`), which must run in the unisolated baseline
- * project. Catches a project that drops the isolating launch options and
- * a baseline test that would be compared against its screenshot isolated.
- *
- * @param launchOptions - The project's resolved launch options.
- * @param project - The project's name, for the message.
- * @param keepsNetwork - Whether this test keeps third-party requests.
- */
-export function assertProjectIsolation(
-  launchOptions: LaunchOptionsWithArgs | undefined,
-  project: string,
-  keepsNetwork = false
-): void {
-  if (isIsolatingLaunch(launchOptions) !== keepsNetwork) return;
-  throw new Error(
-    `project ${project} ${keepsNetwork ? 'isolates' : 'does not isolate'} the browser, ` +
-      `but this test ${keepsNetwork ? 'keeps' : 'must not reach'} third-party hosts (#1516)`
-  );
-}

@@ -1,8 +1,19 @@
-import { type BrowserContext, type Page, test as base, expect } from '@playwright/test';
+import {
+  type BrowserContext,
+  type Fixtures,
+  type Page,
+  type PlaywrightTestArgs,
+  type PlaywrightTestOptions,
+  type PlaywrightWorkerArgs,
+  type PlaywrightWorkerOptions,
+  test as base,
+  expect,
+} from '@playwright/test';
+import { assertTestIsolation, assertWorkerIsolation } from './helpers/browser-isolation-check';
+import { unisolatedException } from './helpers/unisolated-projects';
 import { BasePage } from './pages/BasePage';
 import { HomePage } from './pages/HomePage';
 import { ThemeDropdown } from './pages/components/ThemeDropdown';
-import { assertProjectIsolation, keepsThirdPartyNetwork } from './helpers/unisolated-projects';
 
 /**
  * Extended test fixtures with page objects.
@@ -64,16 +75,52 @@ export async function isolateFromThirdPartyHosts(
   return leaked;
 }
 
-export const test = base.extend<TestFixtures>({
-  context: async ({ context, baseURL, launchOptions }, use, testInfo) => {
+/** Automatic fixtures that check the browser every test really runs in. */
+export type IsolationCheckFixtures = { _isolatedTest: void };
+export type IsolationCheckWorkerFixtures = { _isolatedWorker: void };
+
+/**
+ * Checks of the real browser (#1516), for every test of every project that
+ * uses these fixtures, whether or not the test asks for a page: once per
+ * worker (unisolated only in an approved project) and once per test
+ * (unisolated exactly when the test has an approved exception). Shared
+ * with the examples fixture.
+ */
+export const isolationChecks: Fixtures<
+  IsolationCheckFixtures,
+  IsolationCheckWorkerFixtures,
+  PlaywrightTestArgs & PlaywrightTestOptions,
+  PlaywrightWorkerArgs & PlaywrightWorkerOptions
+> = {
+  _isolatedWorker: [
+    async ({ browser }, use, workerInfo) => {
+      await assertWorkerIsolation(browser, workerInfo.project.name, workerInfo.config.configFile);
+      await use();
+    },
+    { scope: 'worker', auto: true, box: true },
+  ],
+  _isolatedTest: [
+    async ({ browser, _isolatedWorker: _checked }, use, testInfo) => {
+      await assertTestIsolation(browser, testInfo);
+      await use();
+    },
+    { auto: true, box: true },
+  ],
+};
+
+export const test = base.extend<
+  TestFixtures & IsolationCheckFixtures,
+  IsolationCheckWorkerFixtures
+>({
+  ...isolationChecks,
+
+  context: async ({ context, baseURL }, use, testInfo) => {
     if (!baseURL) {
       // Without a test-server origin nothing can be told apart from a
       // third party, so fail rather than run unisolated.
       throw new Error('baseURL is not set; cannot isolate the test from third-party hosts');
     }
-    const keepsNetwork = keepsThirdPartyNetwork(testInfo.tags, testInfo.file);
-    assertProjectIsolation(launchOptions, testInfo.project.name, keepsNetwork);
-    if (keepsNetwork) {
+    if (unisolatedException(testInfo) !== undefined) {
       await use(context);
       return;
     }

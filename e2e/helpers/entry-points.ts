@@ -36,10 +36,14 @@ export type EntryPointRole =
   /** This audit and its tests; they may name the packages. */
   | { readonly role: 'guard' }
   /**
-   * Sample code for the audit's own tests. The only role exempt from the
-   * command and own-browser scans, because its content is the bypasses.
+   * Sample code for the audit's own tests. Only `SAMPLES_FILE` may have
+   * this role. Its string literals (the samples) are left out of the
+   * command and own-browser scans; its code is scanned like any file.
    */
   | { readonly role: 'samples' };
+
+/** The one file that may hold sample code. */
+export const SAMPLES_FILE = 'e2e/helpers/entry-point-samples.ts';
 
 export type EntryPointAllowlist = Readonly<Record<string, EntryPointRole>>;
 
@@ -94,14 +98,47 @@ const SPEC_FILE = /\.(?:spec|test)\.[cm]?[jt]sx?$/;
 
 /**
  * Code that opens its own browser, context or page, under any receiver
- * name, bypasses the isolating `context` fixture's route. Only a page of
- * the fixture's own `context` is allowed.
+ * name (including one called `context`), bypasses the isolating
+ * fixture's route.
  */
 const OWN_CONTEXT =
-  /\.\s*newContext\s*\(|(?<!\bcontext\s*)\.\s*newPage\s*\(|\blaunchPersistentContext\s*\(|\.\s*launch(?:Server)?\s*\(|\.\s*connect(?:OverCDP)?\s*\(/;
+  /\.\s*newContext\s*\(|\.\s*newPage\s*\(|\blaunchPersistentContext\s*\(|\.\s*launch(?:Server)?\s*\(|\.\s*connect(?:OverCDP)?\s*\(/;
 
 /** A `testDir` in a config, anywhere (top level or in a project). */
 const TEST_DIR = /\btestDir\s*:\s*(['"`])([^'"`]+)\1/g;
+
+/**
+ * Source with comments removed and every string literal emptied, so only
+ * code is left. Regular-expression literals are not recognised.
+ *
+ * @param source - JavaScript or TypeScript source.
+ * @returns The code, with the same line breaks.
+ */
+export function codeOnly(source: string): string {
+  let out = '';
+  let i = 0;
+  while (i < source.length) {
+    const char = source[i] ?? '';
+    const next = source[i + 1];
+    if (char === '/' && next === '/') {
+      while (i < source.length && source[i] !== '\n') i += 1;
+    } else if (char === '/' && next === '*') {
+      const end = source.indexOf('*/', i + 2);
+      const stop = end === -1 ? source.length : end + 2;
+      out += source.slice(i, stop).replace(/[^\n]/g, '');
+      i = stop;
+    } else if (char === "'" || char === '"' || char === '`') {
+      let j = i + 1;
+      while (j < source.length && source[j] !== char) j += source[j] === '\\' ? 2 : 1;
+      out += char + source.slice(i + 1, j).replace(/[^\n]/g, '') + char;
+      i = j + 1;
+    } else {
+      out += char;
+      i += 1;
+    }
+  }
+  return out;
+}
 
 /**
  * Lists the bindings of a named import or export clause.
@@ -180,11 +217,17 @@ export function auditEntryPoints(
     if (!files.has(file)) problems.push(`${file}: on the allowlist but missing`);
   }
 
-  for (const [file, source] of files) {
+  for (const [file, original] of files) {
     const role = allowlist[file];
+    if (role?.role === 'samples' && file !== SAMPLES_FILE) {
+      problems.push(`${file}: only ${SAMPLES_FILE} may hold sample code`);
+    }
+    // The sample file's strings are the bypasses it describes; scan the
+    // code around them. Every other file is scanned whole.
+    const source = role?.role === 'samples' && file === SAMPLES_FILE ? codeOnly(original) : original;
 
     if (SOURCE_FILE.test(file)) {
-      const references = [...source.matchAll(PACKAGE_REFERENCE)].map(([, , name]) => name);
+      const references = [...original.matchAll(PACKAGE_REFERENCE)].map(([, , name]) => name);
       if (references.length > 0 && !role) {
         problems.push(`${file}: references ${references.join(', ')} but is not on the allowlist`);
       }
@@ -204,7 +247,7 @@ export function auditEntryPoints(
       problems.push(`${file}: Playwright config name but not on the allowlist as a config`);
     }
 
-    if (TEXT_FILE.test(file) && role?.role !== 'samples') {
+    if (TEXT_FILE.test(file)) {
       for (const line of source.split('\n')) {
         const args = CLI_INVOCATION.exec(line)?.[1] ?? '';
         for (const [, config = ''] of args.matchAll(CLI_CONFIG_ARG)) {
@@ -221,10 +264,11 @@ export function auditEntryPoints(
       problems.push(`${file}: opens a browser, context or page in an inline command`);
     }
 
-    // Every listed file but external suites and sample data is held to the
-    // fixtures, whatever its role (runner, helper, config, the audit
-    // itself); unlisted files under a config's testDir are checked below.
-    if (role && role.role !== 'external' && role.role !== 'samples' && SOURCE_FILE.test(file)) {
+    // Every listed file but external suites is held to the fixtures,
+    // whatever its role (runner, helper, config, the audit itself, the
+    // code of the sample file); unlisted files under a config's testDir are
+    // checked below.
+    if (role && role.role !== 'external' && SOURCE_FILE.test(file)) {
       if (OWN_CONTEXT.test(source)) {
         problems.push(`${file}: opens its own browser, context or page outside the fixture`);
       }
