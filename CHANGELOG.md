@@ -10,6 +10,12 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 - TBD
 
+## [0.44.118] - 2026-11-30
+
+### 🤖 Internal
+
+- Close the remaining bypasses in the cache-safety check (#1527)
+
 ## [0.44.117] - 2026-11-30
 
 ### 🐛 Fixed
