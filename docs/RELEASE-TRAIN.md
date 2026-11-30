@@ -240,26 +240,30 @@ Main CI pipeline with commit validation and release trigger verification
 Creates the version bump PR after `main` changes pass the quality and build gates.
 
 Publication is revalidated against the remote, not against the run's own checkout
-(#1227). Right before the release branch is pushed,
-`scripts/ci/revalidate-version-pr.sh` re-reads `main` and the tags and skips
-publication, with the reason in the job summary, when:
+(#1227). `scripts/ci/prepare-version-pr.sh` computes the version, regenerates the
+artifacts and revalidates them (`scripts/ci/revalidate-version-pr.sh`) as one unit. If
+`main` moved meanwhile, it moves the checkout to the current `main` and runs the unit
+again, up to three times; if `main` is still moving after that, the job fails
+(`main-unstable`). Publication is skipped, with the reason in the job summary, when:
 
 - `v<next>` is already tagged, or `main`'s `VERSION` already carries it
   (`already-tagged`, `already-released`);
-- `main` moved since the version was computed (`stale-base`). The push that moved `main`
-  has its own run, which recomputes;
-- an open PR for `release/version-<next>` already holds the same tree on the same base
-  (`equivalent-pr-open`).
+- `main` now ends in a release commit (`released-at-tip`): auto-tag tags that commit, so
+  every change before it ships in that release;
+- the open PR from `release/version-<next>` into `main` already holds the same tree on
+  the same base (`equivalent-pr-open`). Review and auto-merge are still ensured on it.
 
-The push retry revalidates the exact local branch first. After publication,
-`scripts/ci/verify-published-version-pr.sh` checks that the PR sits on the validated
-base: if the version shipped in the meantime the PR is closed as a duplicate; if an
-ordinary change landed it is left open without auto-merge, and the next run refreshes
-it.
+The push retry revalidates the exact local branch first. Before review and auto-merge,
+`scripts/ci/verify-published-version-pr.sh` re-reads `main` and the tags: if the version
+shipped, the workflow's own PR is closed as a duplicate; if `main` moved or the PR is
+not on the validated base, auto-merge is turned off and the run for the current `main`
+refreshes it. PRs not opened by the release bot from the expected branch into `main` are
+reported, never changed.
 
-**Recovery:** a no-op run needs no action. If a duplicate version PR is still open for a
-version that has a tag, close it; never delete or move the tag. If a change on `main`
-has no version PR, re-run the workflow with `workflow_dispatch`.
+**Recovery:** a no-op run needs no action. After `main-unstable`, or if a change on
+`main` has no version PR, run the workflow with `workflow_dispatch`; it computes from
+the current `main`. If a duplicate version PR is still open for a version that has a
+tag, close it; never delete or move the tag.
 
 ### `.github/workflows/release-auto-tag.yml`
 

@@ -11,23 +11,27 @@
 #
 #   already-tagged      tag v<NEXT_VERSION> exists          -> no-op
 #   already-released    main's VERSION is at/past it        -> no-op
-#   stale-base          main moved since the base           -> no-op; the push
-#                       that moved main has its own run (serialised by the
-#                       workflow concurrency group), which recomputes
+#   stale-base          main moved since the base           -> no-op here;
+#                       prepare-version-pr.sh recomputes on the new main
 #   stale-candidate     the branch about to be pushed is not built directly
 #                       on the base                          -> no-op
-#   equivalent-pr-open  an open PR for the release branch already has this
-#                       exact tree on this exact base       -> no-op
-#   update-existing-pr  an open PR for the version exists on an older base or
-#                       with other content                  -> publish
+#   equivalent-pr-open  the open version PR into main already has this exact
+#                       tree on this exact base             -> no-op; its
+#                       number is output as equivalent_pr so the workflow
+#                       still requests review and enables auto-merge on it
+#   update-existing-pr  the open version PR is on an older base or has other
+#                       content                             -> publish
 #   ready               nothing published yet               -> publish
 #
-# A no-op is a clean exit 0 with publish=false. Any error reading the remote
-# or the GitHub API exits non-zero, so the workflow never publishes on an
+# A no-op is exit 0 with publish=false. benign_noop=true only for the three
+# outcomes that positively establish there is nothing to publish
+# (already-tagged, already-released, equivalent-pr-open). Any error reading
+# the remote or the GitHub API exits non-zero with no publish output, so the
+# workflow never publishes, and never reports a benign no-op, on an
 # unverified state.
 #
 # Env vars:
-#   NEXT_VERSION       Required. Computed version, e.g. 1.2.3
+#   NEXT_VERSION       Required. Computed version, X.Y.Z
 #   RELEASE_BRANCH     Release branch (default: release/version-$NEXT_VERSION)
 #   EXPECTED_BASE_SHA  Commit the version was computed on (default: HEAD)
 #   CANDIDATE_REF      Optional local ref holding the commit to be pushed. When
@@ -37,8 +41,8 @@
 #   GITHUB_REPOSITORY  owner/repo for gh
 #   GH_TOKEN           Token for gh and for git reads (see release-state-lib.sh)
 #
-# Outputs (GITHUB_OUTPUT): publish, reason, detail, base_sha, main_sha and,
-# when one exists, existing_pr.
+# Outputs (GITHUB_OUTPUT): publish, reason, detail, benign_noop, base_sha,
+# main_sha and, when they apply, existing_pr and equivalent_pr.
 
 set -euo pipefail
 
@@ -47,6 +51,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/release-state-lib.sh"
 
 NEXT_VERSION="${NEXT_VERSION:?NEXT_VERSION is required}"
+release_require_version NEXT_VERSION "${NEXT_VERSION}"
 RELEASE_BRANCH="${RELEASE_BRANCH:-release/version-${NEXT_VERSION}}"
 
 if [[ "${RELEASE_BRANCH}" != "release/version-${NEXT_VERSION}" ]]; then
@@ -59,7 +64,10 @@ cd "$(git rev-parse --show-toplevel)"
 BASE_SHA=$(git rev-parse --verify "${EXPECTED_BASE_SHA:-HEAD}^{commit}")
 
 finish() {
-  local publish="$1" reason="$2" detail="$3"
+  local publish="$1" reason="$2" detail="$3" benign=false
+  case "${reason}" in
+  already-tagged | already-released | equivalent-pr-open) benign=true ;;
+  esac
   if [[ "${publish}" == "true" ]]; then
     echo "✅ ${detail}"
   else
@@ -68,6 +76,7 @@ finish() {
   release_output publish "${publish}"
   release_output reason "${reason}"
   release_output detail "${detail}"
+  release_output benign_noop "${benign}"
   exit 0
 }
 
@@ -103,13 +112,17 @@ if release_remote_tag_exists "${NEXT_VERSION}"; then
   finish false already-tagged "v${NEXT_VERSION} is already tagged, so it has shipped. Nothing to publish."
 fi
 
-MAIN_VERSION=$(release_main_version)
+MAIN_VERSION=$(release_main_version) || exit 1
 if release_version_not_newer "${NEXT_VERSION}" "${MAIN_VERSION}"; then
-  finish false already-released "main already carries VERSION ${MAIN_VERSION}, so v${NEXT_VERSION} has been released (its tag may still be on the way). Nothing to publish."
+  included=""
+  if git merge-base --is-ancestor "${BASE_SHA}" "${MAIN_SHA}"; then
+    included=" ${BASE_SHA} is an ancestor of main ${MAIN_SHA}, so its changes are in that release."
+  fi
+  finish false already-released "main already carries VERSION ${MAIN_VERSION}, so v${NEXT_VERSION} has been released (its tag may still be on the way).${included} Nothing to publish."
 fi
 
 if [[ "${MAIN_SHA}" != "${BASE_SHA}" ]]; then
-  finish false stale-base "main moved from ${BASE_SHA} to ${MAIN_SHA} while v${NEXT_VERSION} was being computed. The artifacts are stale and were not pushed; the run for ${MAIN_SHA} recomputes the version."
+  finish false stale-base "main moved from ${BASE_SHA} to ${MAIN_SHA} while v${NEXT_VERSION} was being computed. The artifacts are stale and were not pushed."
 fi
 
 if [[ -n "${CANDIDATE_REF:-}" ]]; then
@@ -121,12 +134,7 @@ fi
 
 TREE=$(candidate_tree)
 
-EXISTING=$(gh pr list \
-  --repo "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}" \
-  --head "${RELEASE_BRANCH}" \
-  --state open \
-  --json number,headRefOid \
-  --jq '.[0] | select(. != null) | "\(.number) \(.headRefOid)"')
+EXISTING=$(release_open_version_pr "${RELEASE_BRANCH}") || exit 1
 
 if [[ -z "${EXISTING}" ]]; then
   finish true ready "main is still ${BASE_SHA} and v${NEXT_VERSION} is neither tagged nor open. Publishing."
@@ -143,7 +151,8 @@ if [[ -n "${REMOTE_HEAD}" && "${REMOTE_HEAD}" == "${PR_HEAD}" ]]; then
   PR_PARENT=$(git rev-parse --verify "${PR_HEAD}^1")
   PR_TREE=$(git rev-parse --verify "${PR_HEAD}^{tree}")
   if [[ "${PR_PARENT}" == "${BASE_SHA}" && "${PR_TREE}" == "${TREE}" ]]; then
-    finish false equivalent-pr-open "PR #${PR_NUMBER} already carries this exact v${NEXT_VERSION} bump on ${BASE_SHA}. Nothing to publish."
+    release_output equivalent_pr "${PR_NUMBER}"
+    finish false equivalent-pr-open "PR #${PR_NUMBER} already carries this exact v${NEXT_VERSION} bump on ${BASE_SHA}. Nothing to push; review and auto-merge are ensured on it."
   fi
 fi
 

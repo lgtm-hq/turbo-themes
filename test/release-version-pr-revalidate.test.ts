@@ -15,12 +15,14 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 // Issue #1227: the version-PR workflow must not publish a bump computed
 // against a main that has since moved, a version that already shipped, or a
-// bump an open PR already carries. These tests drive the revalidation scripts
-// against throwaway Git repositories: a bare "remote", a "runner" clone that
-// generates the bump, and an "other" clone that advances main concurrently.
-// `gh` is a stub, so nothing touches the network or the real repository.
+// bump an open PR already carries, and must not leave a change unreleased.
+// These tests drive the scripts against throwaway Git repositories: a bare
+// "remote", a "runner" clone that generates the bump, and an "other" clone
+// that advances main concurrently. `gh` is a stub backed by JSON files, so
+// nothing touches the network or the real repository.
 const ROOT = join(__dirname, '..');
 const CI_DIR = join(ROOT, 'scripts/ci');
+const PREPARE = join(CI_DIR, 'prepare-version-pr.sh');
 const REVALIDATE = join(CI_DIR, 'revalidate-version-pr.sh');
 const VERIFY_PUBLISHED = join(CI_DIR, 'verify-published-version-pr.sh');
 const SUMMARY = join(CI_DIR, 'generate-version-pr-summary.sh');
@@ -29,6 +31,7 @@ const WORKFLOW = join(ROOT, '.github/workflows/release-version-pr.yml');
 const CURRENT = '1.2.3';
 const NEXT = '1.2.4';
 const BRANCH = `release/version-${NEXT}`;
+const BOT = 'app/lgtm-release-bot';
 const SCRIPT_TIMEOUT_MS = 30_000;
 // Each case builds and drives several real repositories; allow for a busy
 // machine running the whole suite in parallel.
@@ -46,32 +49,39 @@ interface RunResult {
 }
 
 /**
- * process.env without any GIT_* variable. Git exports GIT_DIR, GIT_INDEX_FILE
- * and friends to hooks, and the pre-commit hook runs this suite: inherited,
- * they would point every git call below at the real repository.
+ * Only these variables are inherited. Everything else is dropped: git
+ * exports GIT_DIR, GIT_INDEX_FILE and friends to hooks (the pre-commit hook
+ * runs this suite), and the scripts read RELEASE_REMOTE, GH_TOKEN, BASH_ENV
+ * and more. Inherited, any of them could point a test at a real repository.
  */
-function envWithoutGit(): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+const INHERITED = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL'];
+
+function isolatedEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of INHERITED) {
+    if (process.env[key] !== undefined) env[key] = process.env[key];
+  }
+  return env;
 }
 
 /** Environment that isolates git and gh from the developer's machine. */
 function baseEnv(): NodeJS.ProcessEnv {
   return {
-    ...envWithoutGit(),
+    ...isolatedEnv(),
     PATH: `${join(sandbox, 'bin')}:${process.env.PATH}`,
     GIT_CONFIG_GLOBAL: join(sandbox, 'gitconfig'),
     GIT_CONFIG_NOSYSTEM: '1',
+    GIT_TERMINAL_PROMPT: '0',
     GIT_AUTHOR_NAME: 'Test',
     GIT_AUTHOR_EMAIL: 'test@example.invalid',
     GIT_COMMITTER_NAME: 'Test',
     GIT_COMMITTER_EMAIL: 'test@example.invalid',
-    GH_TOKEN: '',
-    GITHUB_TOKEN: '',
     GITHUB_REPOSITORY: 'example/repo',
     GITHUB_OUTPUT: join(sandbox, 'github_output'),
     GITHUB_STEP_SUMMARY: join(sandbox, 'step_summary'),
-    GH_LOG: join(sandbox, 'gh.log'),
-    OPEN_PR_FILE: join(sandbox, 'open-pr.txt'),
+    GH_STATE: join(sandbox, 'gh'),
+    OTHER: other,
+    LOGS: join(sandbox, 'logs'),
   };
 }
 
@@ -93,6 +103,10 @@ function readSandbox(name: string): string {
   } catch {
     return '';
   }
+}
+
+function ghLog(): string {
+  return readSandbox('logs/gh.log');
 }
 
 /** Parse $GITHUB_OUTPUT into a map (last write wins). */
@@ -120,29 +134,85 @@ function revalidate(env: Record<string, string> = {}): RunResult {
   return runScript(REVALIDATE, runner, { NEXT_VERSION: NEXT, RELEASE_BRANCH: BRANCH, ...env });
 }
 
+function writeExecutable(name: string, lines: string[]): void {
+  const path = join(sandbox, 'bin', name);
+  writeFileSync(path, ['#!/usr/bin/env bash', 'set -euo pipefail', ...lines].join('\n') + '\n');
+  chmodSync(path, 0o755);
+}
+
 /**
- * Stub gh: `pr list` prints the open release PR recorded in $OPEN_PR_FILE as
- * "<number> <headRefOid>" (or nothing); `pr close` is logged. Anything else
- * fails so an unexpected API call cannot pass silently.
+ * Stub gh backed by $GH_STATE: `pr list` prints prs.json (the script must
+ * filter it), `pr view N` prints pr-N.json, `pr merge N --disable-auto`
+ * clears autoMergeRequest (unless GH_DISABLE_NOOP is set), `pr close` is
+ * logged. Anything else fails so an unexpected API call cannot pass silently.
  */
 function writeGhStub(): void {
-  const path = join(sandbox, 'bin', 'gh');
-  writeFileSync(
-    path,
-    [
-      '#!/usr/bin/env bash',
-      'echo "gh $*" >>"${GH_LOG}"',
-      'if [[ "$1 $2" == "pr list" ]]; then',
-      '  [[ -n "${GH_FAIL:-}" ]] && { echo "HTTP 502" >&2; exit 1; }',
-      '  [[ -s "${OPEN_PR_FILE}" ]] && cat "${OPEN_PR_FILE}"',
-      '  exit 0',
-      'fi',
-      'if [[ "$1 $2" == "pr close" ]]; then exit 0; fi',
-      'echo "unexpected gh invocation: gh $*" >&2',
-      'exit 64',
-    ].join('\n'),
-  );
-  chmodSync(path, 0o755);
+  writeExecutable('gh', [
+    'echo "gh $*" >>"${LOGS}/gh.log"',
+    'case "$1 $2" in',
+    '  "pr list")',
+    '    [[ -n "${GH_FAIL:-}" ]] && { echo "HTTP 502" >&2; exit 1; }',
+    '    if [[ -f "${GH_STATE}/prs.json" ]]; then cat "${GH_STATE}/prs.json"; else echo "[]"; fi ;;',
+    '  "pr view")',
+    '    cat "${GH_STATE}/pr-$3.json" ;;',
+    '  "pr merge")',
+    '    [[ " $* " == *" --disable-auto "* ]] || { echo "unexpected merge: $*" >&2; exit 64; }',
+    '    if [[ -z "${GH_DISABLE_NOOP:-}" ]]; then',
+    '      jq ".autoMergeRequest = null" "${GH_STATE}/pr-$3.json" >"${GH_STATE}/tmp.json"',
+    '      mv "${GH_STATE}/tmp.json" "${GH_STATE}/pr-$3.json"',
+    '    fi ;;',
+    '  "pr close") ;;',
+    '  *) echo "unexpected gh invocation: gh $*" >&2; exit 64 ;;',
+    'esac',
+  ]);
+}
+
+/**
+ * Stubs for prepare-version-pr.sh. compute bumps VERSION (patch, or minor
+ * with STUB_MINOR=1) and records the commit it ran on; regenerate writes the
+ * artifact and, while fewer than ADVANCE_TIMES advances have happened, moves
+ * main from the "other" clone (a release commit for ADVANCE_RELEASE=<ver>).
+ */
+function writePrepareStubs(): void {
+  writeExecutable('stub-compute', [
+    'git rev-parse HEAD >>"${LOGS}/compute.log"',
+    'if [[ "${STUB_NO_BUMP:-}" == 1 ]]; then echo "bump_needed=false" >>"${GITHUB_OUTPUT}"; exit 0; fi',
+    'IFS=. read -r major minor patch <<<"$(tr -d "[:space:]" <VERSION)"',
+    'next="${major}.${minor}.$((patch + 1))"',
+    '[[ "${STUB_MINOR:-}" == 1 ]] && next="${major}.$((minor + 1)).0"',
+    'echo "${next}" >VERSION',
+    'printf "# Changelog\\n\\n## [%s] computed on %s\\n" "${next}" "$(git rev-parse HEAD)" >CHANGELOG.md',
+    'printf "bump_needed=true\\nnext_version=%s\\npr_title=chore(release): version %s\\npr_body_file=/dev/null\\n" "${next}" "${next}" >>"${GITHUB_OUTPUT}"',
+  ]);
+  writeExecutable('stub-regenerate', [
+    'echo "export const version = \'$(tr -d "[:space:]" <VERSION)\';" >artifact.js',
+    'done_count=$(grep -c . "${LOGS}/advance.log" 2>/dev/null || true)',
+    'if [[ "${done_count:-0}" -lt "${ADVANCE_TIMES:-0}" ]]; then',
+    '  cd "${OTHER}"',
+    '  git pull --quiet --ff-only origin main',
+    '  if [[ -n "${ADVANCE_RELEASE:-}" ]]; then',
+    '    echo "${ADVANCE_RELEASE}" >VERSION',
+    '    git commit --quiet -am "chore(release): version ${ADVANCE_RELEASE} (#1224)"',
+    '  else',
+    '    echo "change ${done_count}" >>src.txt',
+    '    [[ -n "${ADVANCE_LOCK:-}" ]] && echo "lock ${done_count}" >>bun.lock',
+    '    git add -A',
+    '    git commit --quiet -m "fix: concurrent change ${done_count}"',
+    '  fi',
+    '  git push --quiet origin HEAD:main',
+    '  git rev-parse HEAD >>"${LOGS}/advance.log"',
+    'fi',
+  ]);
+  writeExecutable('stub-install', ['echo installed >>"${LOGS}/install.log"']);
+}
+
+function prepare(env: Record<string, string> = {}): RunResult {
+  return runScript(PREPARE, runner, {
+    COMPUTE_CMD: 'stub-compute',
+    REGENERATE_CMD: 'stub-regenerate',
+    INSTALL_CMD: 'stub-install',
+    ...env,
+  });
 }
 
 /** Commit a change on main from the "other" clone and push it to the remote. */
@@ -166,11 +236,49 @@ function generateBump(): void {
   write(runner, 'artifact.js', `export const version = '${NEXT}';\n`);
 }
 
+interface PrState {
+  number: number;
+  headRefOid: string;
+  headRefName?: string;
+  baseRefName?: string;
+  isCrossRepository?: boolean;
+  author?: string;
+  autoMerge?: boolean;
+}
+
+/** Record open PRs for `gh pr list` and `gh pr view`. */
+function setPrs(prs: PrState[]): void {
+  mkdirSync(join(sandbox, 'gh'), { recursive: true });
+  const full = prs.map((pr) => ({
+    number: pr.number,
+    headRefOid: pr.headRefOid,
+    headRefName: pr.headRefName ?? BRANCH,
+    baseRefName: pr.baseRefName ?? 'main',
+    isCrossRepository: pr.isCrossRepository ?? false,
+  }));
+  write(join(sandbox, 'gh'), 'prs.json', JSON.stringify(full));
+  for (const pr of prs) {
+    write(
+      join(sandbox, 'gh'),
+      `pr-${pr.number}.json`,
+      JSON.stringify({
+        number: pr.number,
+        state: 'OPEN',
+        author: { login: pr.author ?? BOT, is_bot: true },
+        headRefName: pr.headRefName ?? BRANCH,
+        baseRefName: pr.baseRefName ?? 'main',
+        isCrossRepository: pr.isCrossRepository ?? false,
+        autoMergeRequest: pr.autoMerge ? { mergeMethod: 'SQUASH' } : null,
+      }),
+    );
+  }
+}
+
 /**
  * Stand in for create-pull-request: commit the runner's working tree on
  * `parent`, push it as the release branch and record the open PR.
  */
-function publish(parent: string, prNumber = 7): string {
+function publish(parent: string, pr: Partial<PrState> = {}): string {
   const index = join(sandbox, 'publish-index');
   rmSync(index, { force: true });
   git(runner, 'fetch', '--quiet', 'origin', 'main');
@@ -185,20 +293,22 @@ function publish(parent: string, prNumber = 7): string {
   const tree = run('write-tree');
   const commit = run('commit-tree', tree, '-p', parent, '-m', `chore(release): version ${NEXT}`);
   git(runner, 'push', '--quiet', '--force', 'origin', `${commit}:refs/heads/${BRANCH}`);
-  write(sandbox, 'open-pr.txt', `${prNumber} ${commit}\n`);
+  setPrs([{ number: 7, headRefOid: commit, ...pr }]);
   return commit;
 }
 
 beforeEach(() => {
   sandbox = realpathSync(mkdtempSync(join(tmpdir(), 'version-pr-revalidate-')));
   mkdirSync(join(sandbox, 'bin'));
+  mkdirSync(join(sandbox, 'logs'));
   write(sandbox, 'gitconfig', '[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n');
   write(sandbox, 'step_summary', '');
-  writeGhStub();
-
   remote = join(sandbox, 'remote.git');
   runner = join(sandbox, 'runner');
   other = join(sandbox, 'other');
+  writeGhStub();
+  writePrepareStubs();
+
   git(sandbox, 'init', '--quiet', '--bare', remote);
   git(sandbox, 'clone', '--quiet', remote, other);
   // Fail fast, before any commit, if git would act on a repository outside
@@ -207,6 +317,7 @@ beforeEach(() => {
   write(other, 'VERSION', `${CURRENT}\n`);
   write(other, 'CHANGELOG.md', '# Changelog\n');
   write(other, 'artifact.js', `export const version = '${CURRENT}';\n`);
+  write(other, 'bun.lock', 'lock\n');
   git(other, 'add', '-A');
   git(other, 'commit', '--quiet', '-m', `chore(release): version ${CURRENT}`);
   git(other, 'tag', `v${CURRENT}`);
@@ -219,6 +330,123 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(sandbox, { recursive: true, force: true });
+});
+
+describe('test isolation', SUITE, () => {
+  test('inherited variables the scripts read cannot reach them', () => {
+    const saved = { ...process.env };
+    try {
+      Object.assign(process.env, {
+        RELEASE_REMOTE: 'https://github.com/lgtm-hq/turbo-themes.git',
+        BASH_ENV: '/nonexistent/evil.sh',
+        GIT_DIR: '/nonexistent/.git',
+        GH_TOKEN: 'ghs_notreal',
+        EXPECTED_BASE_SHA: 'f'.repeat(40),
+      });
+      const env = baseEnv();
+      for (const key of ['RELEASE_REMOTE', 'BASH_ENV', 'GIT_DIR', 'GH_TOKEN', 'EXPECTED_BASE_SHA']) {
+        expect(env[key], key).toBeUndefined();
+      }
+    } finally {
+      process.env = saved;
+    }
+  });
+});
+
+describe('prepare-version-pr.sh', SUITE, () => {
+  test('ordinary case: one attempt, publishes on the checkout', () => {
+    const base = git(runner, 'rev-parse', 'HEAD');
+
+    const result = prepare();
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(outputs()).toMatchObject({ publish: 'true', reason: 'ready', attempts: '1', base_sha: base, next_version: NEXT });
+  });
+
+  test('stale main during generation: recomputes on the new main and publishes that', () => {
+    const result = prepare({ ADVANCE_TIMES: '1' });
+
+    expect(result.status, result.stderr).toBe(0);
+    const moved = readSandbox('logs/advance.log').trim();
+    expect(outputs()).toMatchObject({ publish: 'true', reason: 'ready', attempts: '2', base_sha: moved });
+    expect(git(runner, 'rev-parse', 'HEAD')).toBe(moved);
+    // Artifacts were rebuilt as a unit on the new base, not carried over.
+    expect(readFileSync(join(runner, 'CHANGELOG.md'), 'utf8')).toContain(`computed on ${moved}`);
+    expect(readSandbox('logs/compute.log').trim().split('\n')).toHaveLength(2);
+  });
+
+  test('displaced pending run / re-run of an old run: recomputes on the current main', () => {
+    // The re-run checks out the old commit; main has since moved twice and the
+    // runs for those pushes were displaced from the single pending slot.
+    const old = git(runner, 'rev-parse', 'HEAD');
+    advanceMain('fix: later one', { 'src.txt': 'two\n' });
+    const latest = advanceMain('fix: later two', { 'src.txt': 'three\n', 'bun.lock': 'lock 2\n' });
+    expect(git(runner, 'rev-parse', 'HEAD')).toBe(old);
+
+    const result = prepare();
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(outputs()).toMatchObject({ publish: 'true', attempts: '2', base_sha: latest, main_sha: latest });
+    expect(readSandbox('logs/install.log')).toBe('installed\n');
+  });
+
+  test('main never settles: bounded, ends red with main-unstable, publishes nothing', () => {
+    const result = prepare({ ADVANCE_TIMES: '10', MAX_ATTEMPTS: '2' });
+
+    expect(result.status).toBe(1);
+    expect(outputs()).toMatchObject({ publish: 'false', reason: 'main-unstable', benign_noop: 'false', attempts: '2' });
+    expect(readSandbox('github_output')).not.toContain('publish=true');
+    expect(result.stdout).toContain('::error title=Version PR not published (main-unstable)::');
+  });
+
+  test('change A then release commit M for the same version: A ships in that release', () => {
+    const changeA = git(runner, 'rev-parse', 'HEAD');
+
+    const result = prepare({ ADVANCE_TIMES: '1', ADVANCE_RELEASE: NEXT });
+
+    expect(result.status, result.stderr).toBe(0);
+    const release = readSandbox('logs/advance.log').trim();
+    expect(git(runner, 'merge-base', '--is-ancestor', changeA, release)).toBe('');
+    expect(outputs()).toMatchObject({ publish: 'false', reason: 'already-released', benign_noop: 'true' });
+    expect(outputs().detail).toContain(`${changeA} is an ancestor of main ${release}`);
+  });
+
+  test('change A then release commit M for an older version: no PR, A ships with M', () => {
+    const changeA = git(runner, 'rev-parse', 'HEAD');
+
+    // A is a feature (1.3.0); M releases 1.2.4, built before A merged.
+    const result = prepare({ ADVANCE_TIMES: '1', ADVANCE_RELEASE: NEXT, STUB_MINOR: '1' });
+
+    expect(result.status, result.stderr).toBe(0);
+    const release = readSandbox('logs/advance.log').trim();
+    expect(outputs()).toMatchObject({
+      publish: 'false',
+      reason: 'released-at-tip',
+      benign_noop: 'true',
+      next_version: NEXT,
+      main_sha: release,
+    });
+    expect(outputs().detail).toContain(changeA);
+    // Recomputing on a release commit would re-bump already shipped commits.
+    expect(readSandbox('logs/compute.log').trim().split('\n')).toEqual([changeA]);
+  });
+
+  test('no bump needed while main is unchanged', () => {
+    const result = prepare({ STUB_NO_BUMP: '1' });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(outputs()).toMatchObject({ bump_needed: 'false', attempts: '1' });
+    expect(outputs().publish).toBeUndefined();
+  });
+
+  test('stops red when revalidation cannot read the remote', () => {
+    git(runner, 'remote', 'set-url', 'origin', join(sandbox, 'missing.git'));
+
+    const result = prepare();
+
+    expect(result.status).not.toBe(0);
+    expect(outputs().publish).toBeUndefined();
+  });
 });
 
 describe('revalidate-version-pr.sh', SUITE, () => {
@@ -237,8 +465,14 @@ describe('revalidate-version-pr.sh', SUITE, () => {
     }
 
     expect(opened).toBe(1);
-    expect(outputs()).toMatchObject({ publish: 'false', reason: 'equivalent-pr-open', existing_pr: '7' });
-    expect(readSandbox('gh.log')).not.toContain('pr close');
+    expect(outputs()).toMatchObject({
+      publish: 'false',
+      reason: 'equivalent-pr-open',
+      existing_pr: '7',
+      equivalent_pr: '7',
+      benign_noop: 'true',
+    });
+    expect(ghLog()).not.toContain('pr close');
   });
 
   test('first run reports ready with the validated base', () => {
@@ -248,10 +482,11 @@ describe('revalidate-version-pr.sh', SUITE, () => {
     const result = revalidate();
 
     expect(result.status, result.stderr).toBe(0);
-    expect(outputs()).toMatchObject({ publish: 'true', reason: 'ready', base_sha: base, main_sha: base });
+    expect(outputs()).toMatchObject({ publish: 'true', reason: 'ready', base_sha: base, main_sha: base, benign_noop: 'false' });
+    expect(ghLog()).toContain('--base main');
   });
 
-  test('stale main: an ordinary change landing during generation stops publication', () => {
+  test('stale main: reports stale-base, which is not a benign no-op', () => {
     const base = git(runner, 'rev-parse', 'HEAD');
     generateBump();
     const moved = advanceMain('fix: another change', { 'src.txt': 'two\n' });
@@ -259,25 +494,22 @@ describe('revalidate-version-pr.sh', SUITE, () => {
     const result = revalidate();
 
     expect(result.status, result.stderr).toBe(0);
-    expect(outputs()).toMatchObject({ publish: 'false', reason: 'stale-base', main_sha: moved });
+    expect(outputs()).toMatchObject({ publish: 'false', reason: 'stale-base', main_sha: moved, benign_noop: 'false' });
     expect(outputs().detail).toContain(base);
-    expect(outputs().detail).toContain(moved);
-    // Stopped before asking GitHub about PRs: nothing to publish either way.
-    expect(readSandbox('gh.log')).toBe('');
+    expect(ghLog()).toBe('');
   });
 
   test('#1226 sequence: the same version merges during generation, tag not yet out', () => {
     generateBump();
-    advanceMain(`chore(release): version ${NEXT} (#1224)`, { 'VERSION': `${NEXT}\n` });
+    advanceMain(`chore(release): version ${NEXT} (#1224)`, { VERSION: `${NEXT}\n` });
 
     const result = revalidate();
 
     expect(result.status, result.stderr).toBe(0);
-    expect(outputs()).toMatchObject({ publish: 'false', reason: 'already-released' });
-    expect(result.stdout).toContain('::notice title=Version PR not published (already-released)::');
+    expect(outputs()).toMatchObject({ publish: 'false', reason: 'already-released', benign_noop: 'true' });
   });
 
-  test('tag already exists: no-op with a clear reason', () => {
+  test('tag already exists: benign no-op, no local tag created', () => {
     generateBump();
     git(other, 'tag', `v${NEXT}`);
     git(other, 'push', '--quiet', 'origin', `refs/tags/v${NEXT}`);
@@ -285,29 +517,62 @@ describe('revalidate-version-pr.sh', SUITE, () => {
     const result = revalidate();
 
     expect(result.status, result.stderr).toBe(0);
-    expect(outputs()).toMatchObject({ publish: 'false', reason: 'already-tagged' });
-    expect(outputs().detail).toContain(`v${NEXT} is already tagged`);
-    // The check reads the remote; it never creates or rewrites local tags.
+    expect(outputs()).toMatchObject({ publish: 'false', reason: 'already-tagged', benign_noop: 'true' });
     expect(git(runner, 'tag', '--list', `v${NEXT}`)).toBe('');
   });
 
-  test('equivalent version PR already open: no-op', () => {
+  test('equivalent version PR already open: no-op that outputs its number', () => {
     const base = git(runner, 'rev-parse', 'HEAD');
     generateBump();
-    publish(base, 42);
+    publish(base, { number: 42 });
 
     const result = revalidate();
 
     expect(result.status, result.stderr).toBe(0);
-    expect(outputs(), result.stdout + result.stderr).toMatchObject({ publish: "false", reason: "equivalent-pr-open", existing_pr: "42" });
+    expect(outputs()).toMatchObject({ publish: 'false', reason: 'equivalent-pr-open', existing_pr: '42', equivalent_pr: '42' });
+  });
+
+  test('a PR from the release branch into another base does not count', () => {
+    const base = git(runner, 'rev-parse', 'HEAD');
+    generateBump();
+    publish(base, { number: 42, baseRefName: 'develop' });
+
+    const result = revalidate();
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(outputs()).toMatchObject({ publish: 'true', reason: 'ready' });
+    expect(outputs().equivalent_pr).toBeUndefined();
+  });
+
+  test('a cross-repository PR with the same branch name does not count', () => {
+    const base = git(runner, 'rev-parse', 'HEAD');
+    generateBump();
+    publish(base, { number: 42, isCrossRepository: true });
+
+    expect(revalidate().status).toBe(0);
+    expect(outputs()).toMatchObject({ publish: 'true', reason: 'ready' });
+  });
+
+  test('more than one matching open PR fails closed', () => {
+    const base = git(runner, 'rev-parse', 'HEAD');
+    generateBump();
+    const head = publish(base);
+    setPrs([
+      { number: 7, headRefOid: head },
+      { number: 8, headRefOid: head },
+    ]);
+
+    const result = revalidate();
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('expected at most one');
+    expect(outputs().publish).toBeUndefined();
   });
 
   test('open PR for the version on an older base is updated, not duplicated', () => {
     const oldBase = git(runner, 'rev-parse', 'HEAD');
     generateBump();
-    publish(oldBase, 42);
-
-    // A later change lands; the run for it starts from the new main.
+    publish(oldBase, { number: 42 });
     advanceMain('fix: later change', { 'src.txt': 'three\n' });
     git(runner, 'checkout', '--quiet', '--', '.');
     git(runner, 'clean', '--quiet', '-fd');
@@ -323,23 +588,18 @@ describe('revalidate-version-pr.sh', SUITE, () => {
   test('open PR on the same base with different content is updated', () => {
     const base = git(runner, 'rev-parse', 'HEAD');
     generateBump();
-    publish(base, 42);
+    publish(base, { number: 42 });
     write(runner, 'artifact.js', `export const version = '${NEXT}'; // rebuilt\n`);
 
     const result = revalidate();
 
-    expect(outputs()).toMatchObject({ publish: 'true', reason: 'update-existing-pr' });
     expect(result.status).toBe(0);
+    expect(outputs()).toMatchObject({ publish: 'true', reason: 'update-existing-pr' });
   });
 
-  test('concurrent retry: the retry path refuses a branch rebuilt onto a moved main', () => {
+  test('concurrent retry: refuses a branch replayed onto a moved main, not benign', () => {
     const base = git(runner, 'rev-parse', 'HEAD');
     generateBump();
-    expect(revalidate().status).toBe(0);
-    expect(outputs().publish).toBe('true');
-
-    // create-pull-request re-fetched main after another change landed and
-    // replayed the bump on top of it, then its push failed.
     const moved = advanceMain('fix: raced change', { 'src.txt': 'four\n' });
     git(runner, 'fetch', '--quiet', 'origin', 'main');
     git(runner, 'add', '-A');
@@ -351,10 +611,10 @@ describe('revalidate-version-pr.sh', SUITE, () => {
     const result = revalidate({ EXPECTED_BASE_SHA: base, CANDIDATE_REF: `refs/heads/${BRANCH}` });
 
     expect(result.status, result.stderr).toBe(0);
-    expect(outputs()).toMatchObject({ publish: 'false', reason: 'stale-base' });
+    expect(outputs()).toMatchObject({ publish: 'false', reason: 'stale-base', benign_noop: 'false' });
   });
 
-  test('concurrent retry: a branch built on the validated base may be retried once', () => {
+  test('concurrent retry: a branch on the validated base is retried once, then no-ops', () => {
     const base = git(runner, 'rev-parse', 'HEAD');
     generateBump();
     git(runner, 'checkout', '--quiet', '-b', BRANCH);
@@ -365,12 +625,11 @@ describe('revalidate-version-pr.sh', SUITE, () => {
     expect(revalidate(candidate).status).toBe(0);
     expect(outputs()).toMatchObject({ publish: 'true', reason: 'ready' });
 
-    // The retry succeeded; a re-run of the job finds the same commit open.
     git(runner, 'push', '--quiet', 'origin', `${BRANCH}:${BRANCH}`);
-    write(sandbox, 'open-pr.txt', `9 ${git(runner, 'rev-parse', BRANCH)}\n`);
+    setPrs([{ number: 9, headRefOid: git(runner, 'rev-parse', BRANCH) }]);
 
     expect(revalidate(candidate).status).toBe(0);
-    expect(outputs()).toMatchObject({ publish: 'false', reason: 'equivalent-pr-open', existing_pr: '9' });
+    expect(outputs()).toMatchObject({ publish: 'false', reason: 'equivalent-pr-open', equivalent_pr: '9', benign_noop: 'true' });
   });
 
   test('retry refuses a candidate whose parent is not the validated base', () => {
@@ -384,16 +643,17 @@ describe('revalidate-version-pr.sh', SUITE, () => {
     const result = revalidate({ EXPECTED_BASE_SHA: base, CANDIDATE_REF: `refs/heads/${BRANCH}` });
 
     expect(result.status, result.stderr).toBe(0);
-    expect(outputs()).toMatchObject({ publish: 'false', reason: 'stale-candidate' });
+    expect(outputs()).toMatchObject({ publish: 'false', reason: 'stale-candidate', benign_noop: 'false' });
   });
 
-  test('fails closed when the open-PR lookup fails', () => {
+  test('fails closed, with no benign_noop, when the open-PR lookup fails', () => {
     generateBump();
 
     const result = revalidate({ GH_FAIL: '1' });
 
     expect(result.status).not.toBe(0);
     expect(outputs().publish).toBeUndefined();
+    expect(outputs().benign_noop).toBeUndefined();
   });
 
   test('fails closed when the remote cannot be read', () => {
@@ -406,9 +666,34 @@ describe('revalidate-version-pr.sh', SUITE, () => {
     expect(outputs().publish).toBeUndefined();
   });
 
-  test('rejects a release branch that does not match the version', () => {
-    const result = revalidate({ RELEASE_BRANCH: 'release/version-9.9.9' });
+  test.each([
+    ['missing', null, 'has no VERSION file'],
+    ['empty', '\n', 'empty or malformed'],
+    ['malformed', 'one.two\n', 'empty or malformed'],
+  ])('fails closed when VERSION on main is %s', (_label, content, message) => {
+    generateBump();
+    git(other, 'pull', '--quiet', '--ff-only', 'origin', 'main');
+    if (content === null) {
+      git(other, 'rm', '--quiet', 'VERSION');
+    } else {
+      write(other, 'VERSION', content);
+      git(other, 'add', 'VERSION');
+    }
+    git(other, 'commit', '--quiet', '-m', 'chore: break VERSION');
+    git(other, 'push', '--quiet', 'origin', 'HEAD:main');
 
+    const result = revalidate();
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(message);
+    expect(outputs().publish).toBeUndefined();
+  });
+
+  test('rejects a malformed next version and a mismatched release branch', () => {
+    expect(revalidate({ NEXT_VERSION: '1.2', RELEASE_BRANCH: 'release/version-1.2' }).stderr).toContain(
+      'not a valid X.Y.Z version',
+    );
+    const result = revalidate({ RELEASE_BRANCH: 'release/version-9.9.9' });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('does not match');
   });
@@ -423,7 +708,11 @@ describe('verify-published-version-pr.sh', SUITE, () => {
     });
   }
 
-  test('accepts a PR built on the validated base', () => {
+  function prJson(): { autoMergeRequest: unknown } {
+    return JSON.parse(readSandbox('gh/pr-7.json'));
+  }
+
+  test('ready when the PR is on the validated base, which is still main', () => {
     const base = git(runner, 'rev-parse', 'HEAD');
     generateBump();
     publish(base);
@@ -431,35 +720,54 @@ describe('verify-published-version-pr.sh', SUITE, () => {
     const result = verify(base);
 
     expect(result.status, result.stderr).toBe(0);
-    expect(outputs()).toMatchObject({ closed: 'false', stale: 'false' });
-    expect(readSandbox('gh.log')).toBe('');
+    expect(outputs()).toMatchObject({ own: 'true', closed: 'false', stale: 'false', ready: 'true' });
+    expect(ghLog()).not.toMatch(/pr (close|merge)/);
   });
 
-  test('closes the PR when the version shipped while it was being published', () => {
+  test('matching parent, tag lands after publication: closed', () => {
     const base = git(runner, 'rev-parse', 'HEAD');
     generateBump();
-    const released = advanceMain(`chore(release): version ${NEXT}`, { 'VERSION': `${NEXT}\n` });
-    publish(released);
+    publish(base);
+    git(other, 'tag', `v${NEXT}`, base);
+    git(other, 'push', '--quiet', 'origin', `refs/tags/v${NEXT}`);
 
     const result = verify(base);
 
     expect(result.status, result.stderr).toBe(0);
-    expect(outputs()).toMatchObject({ closed: 'true', stale: 'false' });
-    expect(readSandbox('gh.log')).toMatch(/^gh pr close 7 --repo example\/repo --comment .*#1227/m);
+    expect(outputs()).toMatchObject({ closed: 'true', ready: 'false' });
+    expect(outputs().detail).toContain(`tag v${NEXT} already exists`);
+    expect(ghLog()).toMatch(/^gh pr close 7 --repo example\/repo --comment .*#1227/m);
   });
 
-  test('closes the PR when the tag arrived while it was being published', () => {
+  test('matching parent, release merge lands after publication: closed', () => {
     const base = git(runner, 'rev-parse', 'HEAD');
     generateBump();
-    const moved = advanceMain('fix: raced', { 'src.txt': 'five\n' }, `v${NEXT}`);
-    publish(moved);
+    publish(base);
+    advanceMain(`chore(release): version ${NEXT}`, { VERSION: `${NEXT}\n` });
 
-    expect(verify(base).status).toBe(0);
-    expect(outputs()).toMatchObject({ closed: 'true' });
-    expect(outputs().detail).toContain(`tag v${NEXT} already exists`);
+    const result = verify(base);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(outputs()).toMatchObject({ closed: 'true', ready: 'false' });
+    expect(outputs().detail).toContain(`main already carries VERSION ${NEXT}`);
   });
 
-  test('flags, but keeps, a PR replayed onto an ordinary moved main', () => {
+  test('matching parent, ordinary change lands after publication: stale, auto-merge turned off', () => {
+    const base = git(runner, 'rev-parse', 'HEAD');
+    generateBump();
+    publish(base, { autoMerge: true });
+    advanceMain('fix: after publish', { 'src.txt': 'five\n' });
+
+    const result = verify(base);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(outputs()).toMatchObject({ closed: 'false', stale: 'true', ready: 'false' });
+    expect(ghLog()).toContain('gh pr merge 7 --repo example/repo --disable-auto');
+    expect(prJson().autoMergeRequest).toBeNull();
+    expect(outputs().detail).toContain('Auto-merge was turned off');
+  });
+
+  test('stale PR without auto-merge: nothing to turn off', () => {
     const base = git(runner, 'rev-parse', 'HEAD');
     generateBump();
     const moved = advanceMain('fix: raced', { 'src.txt': 'six\n' });
@@ -468,8 +776,44 @@ describe('verify-published-version-pr.sh', SUITE, () => {
     const result = verify(base);
 
     expect(result.status, result.stderr).toBe(0);
-    expect(outputs()).toMatchObject({ closed: 'false', stale: 'true' });
-    expect(readSandbox('gh.log')).not.toContain('pr close');
+    expect(outputs()).toMatchObject({ closed: 'false', stale: 'true', ready: 'false' });
+    expect(ghLog()).not.toContain('pr merge');
+  });
+
+  test('fails when auto-merge stays on after disabling it', () => {
+    const base = git(runner, 'rev-parse', 'HEAD');
+    generateBump();
+    publish(base, { autoMerge: true });
+    advanceMain('fix: after publish', { 'src.txt': 'seven\n' });
+
+    const result = runScript(VERIFY_PUBLISHED, runner, {
+      NEXT_VERSION: NEXT,
+      PR_NUMBER: '7',
+      EXPECTED_BASE_SHA: base,
+      GH_DISABLE_NOOP: '1',
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('still enabled');
+  });
+
+  test.each([
+    ['another author', { author: 'someone' }, 'author is someone'],
+    ['another base', { baseRefName: 'develop' }, 'base is develop'],
+    ['another head', { headRefName: 'release/version-9.9.9' }, 'head is release/version-9.9.9'],
+    ['a fork', { isCrossRepository: true }, 'another repository'],
+  ])('never closes or changes %s, reports it instead', (_label, pr, reason) => {
+    const base = git(runner, 'rev-parse', 'HEAD');
+    generateBump();
+    publish(base, { ...pr, autoMerge: true });
+    advanceMain(`chore(release): version ${NEXT}`, { VERSION: `${NEXT}\n` });
+
+    const result = verify(base);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(outputs()).toMatchObject({ own: 'false', closed: 'false', ready: 'false' });
+    expect(outputs().detail).toContain(reason);
+    expect(ghLog()).not.toMatch(/pr (close|merge)/);
   });
 
   test('fails when the release branch is missing after publication', () => {
@@ -488,30 +832,36 @@ describe('generate-version-pr-summary.sh revalidation states', SUITE, () => {
   }
 
   test('reports a revalidation no-op with its reason and detail', () => {
-    const text = summary({
-      PUBLISH: 'false',
-      REVALIDATE_REASON: 'stale-base',
-      REVALIDATE_DETAIL: 'main moved from a to b',
-      PUSH_FAILED: 'false',
-    });
-    expect(text).toContain('**No-op (stale-base)**');
-    expect(text).toContain('main moved from a to b');
+    const text = summary({ PUBLISH: 'false', REVALIDATE_REASON: 'already-tagged', REVALIDATE_DETAIL: 'tagged' });
+    expect(text).toContain('**No-op (already-tagged)**');
+    expect(text).toContain('tagged');
     expect(text).not.toContain('created/updated');
+  });
+
+  test('reports main-unstable as a failure, not a no-op', () => {
+    const text = summary({ PUBLISH: 'false', REVALIDATE_REASON: 'main-unstable', REVALIDATE_DETAIL: 'kept moving' });
+    expect(text).toContain('❌ **Not published (main-unstable)**');
+    expect(text).not.toContain('No-op');
   });
 
   test('reports a closed duplicate', () => {
     const text = summary({ PUBLISH: 'true', PUBLISHED_CLOSED: 'true', PUBLISHED_DETAIL: 'closed it' });
     expect(text).toContain('**Closed duplicate**');
-    expect(text).toContain('closed it');
   });
 
-  test('reports a PR that landed on a moved main', () => {
-    const text = summary({ PUBLISH: 'true', PUBLISHED_STALE: 'true', PUBLISHED_DETAIL: 'moved' });
-    expect(text).toContain('moved during publication');
+  test('reports a stale PR and a PR that is not ours', () => {
+    expect(summary({ PUBLISH: 'true', PUBLISHED_STALE: 'true', PUBLISHED_DETAIL: 'moved' })).toContain(
+      'Stale, auto-merge off',
+    );
+    expect(summary({ PUBLISH: 'true', PUBLISHED_OWN: 'false', PUBLISHED_DETAIL: 'foreign' })).toContain(
+      "Not this workflow's PR",
+    );
   });
 
-  test('ordinary publication is unchanged', () => {
-    expect(summary({ PUBLISH: 'true' })).toContain(`✅ Version PR created/updated for v${NEXT}`);
+  test('mentions recomputation and keeps the ordinary message', () => {
+    const text = summary({ PUBLISH: 'true', ATTEMPTS: '2' });
+    expect(text).toContain(`✅ Version PR created/updated for v${NEXT}`);
+    expect(text).toContain('computed 2 times');
   });
 });
 
@@ -524,34 +874,69 @@ describe('release-version-pr.yml wiring', SUITE, () => {
   const steps = workflow.jobs['version-pr'].steps;
   const indexOf = (id: string) => steps.findIndex((step) => step.id === id);
   const step = (id: string) => steps[indexOf(id)];
+  const named = (name: string) => steps.find((s) => s.name === name) as Step;
 
-  test('revalidates after generation and gates publication on it', () => {
-    const regenerate = steps.findIndex((s) => s.run === './scripts/ci/regenerate-release-artifacts.sh');
-    expect(regenerate).toBeGreaterThan(-1);
-    expect(indexOf('revalidate')).toBeGreaterThan(regenerate);
-    expect(indexOf('create_pr')).toBe(indexOf('revalidate') + 1);
-    expect(step('revalidate').run).toBe('./scripts/ci/revalidate-version-pr.sh');
-    expect(step('create_pr').if).toContain("steps.revalidate.outputs.publish == 'true'");
+  /**
+   * Evaluate a condition made of `a == 'x'` / `a != 'x'` clauses joined by
+   * `&&`, as Actions does for step outputs: a missing output is ''.
+   */
+  function evaluate(condition: string, context: Record<string, string>): boolean {
+    return condition.split('&&').every((clause) => {
+      const match = clause.trim().match(/^([\w.-]+) (==|!=) '([^']*)'$/);
+      if (!match) throw new Error(`unsupported clause: ${clause}`);
+      const value = context[match[1]] ?? '';
+      return match[2] === '==' ? value === match[3] : value !== match[3];
+    });
+  }
+
+  test('one step computes, regenerates and revalidates; publication is gated on it', () => {
+    expect(step('version').run).toBe('./scripts/ci/prepare-version-pr.sh');
+    expect(steps.some((s) => s.run?.includes('compute-next-version'))).toBe(false);
+    expect(steps.some((s) => s.run?.includes('regenerate-release-artifacts'))).toBe(false);
+    expect(indexOf('create_pr')).toBe(indexOf('version') + 1);
+    expect(step('create_pr').if).toContain("steps.version.outputs.publish == 'true'");
   });
 
   test('revalidates the exact local branch before the push retry', () => {
     expect(indexOf('revalidate_retry')).toBeLessThan(indexOf('push_retry'));
-    expect(step('revalidate_retry').env).toMatchObject({
-      EXPECTED_BASE_SHA: '${{ steps.revalidate.outputs.base_sha }}',
-    });
+    expect(step('revalidate_retry').env).toMatchObject({ EXPECTED_BASE_SHA: '${{ steps.version.outputs.base_sha }}' });
     expect(step('revalidate_retry').env?.CANDIDATE_REF).toContain('refs/heads/release/version-');
     expect(step('push_retry').if).toContain("steps.revalidate_retry.outputs.publish == 'true'");
   });
 
-  test('checks the published PR before requesting review or enabling auto-merge', () => {
-    const verifyIndex = indexOf('verify_published');
-    const review = steps.findIndex((s) => s.name === 'Request CODEOWNER review');
-    const autoMerge = steps.findIndex((s) => s.name === 'Enable auto-merge');
-    expect(verifyIndex).toBeGreaterThan(indexOf('push_retry'));
-    expect(verifyIndex).toBeLessThan(review);
-    expect(steps[review].if).toContain("steps.verify_published.outputs.closed != 'true'");
-    expect(steps[autoMerge].if).toContain("steps.verify_published.outputs.closed != 'true'");
-    expect(steps[autoMerge].if).toContain("steps.verify_published.outputs.stale != 'true'");
+  describe('changed failure condition: green only after a positive benign no-op', () => {
+    const condition = named('Fail if push could not be completed').if as string;
+    const failed = { 'steps.create_pr.outcome': 'failure' };
+
+    test.each([
+      ['retry revalidation failed (no outputs)', { 'steps.push_retry.outcome': 'skipped' }, true],
+      ['retry revalidation skipped (no outputs)', {}, true],
+      ['retry revalidation found main stale', { 'steps.revalidate_retry.outputs.benign_noop': 'false' }, true],
+      ['retry push failed', { 'steps.revalidate_retry.outputs.benign_noop': 'false', 'steps.push_retry.outcome': 'failure' }, true],
+      ['already shipped or equivalent PR open', { 'steps.revalidate_retry.outputs.benign_noop': 'true' }, false],
+      ['retry push succeeded', { 'steps.push_retry.outcome': 'success' }, false],
+    ])('%s -> fails: %s', (_label, context, fails) => {
+      expect(evaluate(condition, { ...failed, ...context })).toBe(fails);
+    });
+
+    test('the summary reports a push failure under the same condition', () => {
+      expect(named('Generate Version PR Summary').env?.PUSH_FAILED).toContain(
+        "steps.revalidate_retry.outputs.benign_noop != 'true'",
+      );
+    });
+  });
+
+  test('every PR, including an equivalent open one, is verified before review and auto-merge', () => {
+    const verify = step('verify_published');
+    expect(verify.if).toContain("steps.version.outputs.equivalent_pr != ''");
+    expect(verify.env?.PR_NUMBER).toContain('steps.version.outputs.equivalent_pr');
+    const review = named('Request CODEOWNER review');
+    const autoMerge = named('Enable auto-merge');
+    expect(indexOf('verify_published')).toBeLessThan(steps.indexOf(review));
+    expect(review.if).toContain("steps.verify_published.outputs.own == 'true'");
+    expect(review.if).toContain("steps.verify_published.outputs.closed != 'true'");
+    expect(autoMerge.if).toBe("steps.verify_published.outputs.ready == 'true'");
+    expect(autoMerge.env?.PR_NUMBER).toContain('steps.version.outputs.equivalent_pr');
   });
 
   test('keeps runs serialised without relying on cancellation', () => {
