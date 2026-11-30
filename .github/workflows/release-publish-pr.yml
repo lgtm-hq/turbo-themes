@@ -126,7 +126,7 @@ jobs:
 
             ```bash
             cosign verify-blob --bundle sbom.spdx.json.bundle \
-              --certificate-identity 'https://github.com/lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@d9e2ca3a4a7646bf7b4a810567db65a781267ce6' \
+              --certificate-identity 'https://github.com/lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@968daa8e7407e9350fa58aebe35bce420f26356a' \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \
               --certificate-github-workflow-repository ${{ github.repository }} \
               --certificate-github-workflow-ref ${{ github.ref }} \
@@ -166,18 +166,21 @@ jobs:
   sbom:
     needs: [resolve-tag]
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@d9e2ca3a4a7646bf7b4a810567db65a781267ce6 # v0.116.5
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@968daa8e7407e9350fa58aebe35bce420f26356a # v0.117.0
     with:
       mode: release-assets
       job-name: '📋 Generate & Sign SBOM'
-      # The handoff to sbom-release-upload: both jobs name the same artifact.
+      # The handoff to the SBOM jobs below. Each of them takes the artifact
+      # by this job's artifact-id output (lgtm-ci v0.117.0, #1536), so they
+      # all read the one artifact this job uploaded, never a newer one with
+      # the same name.
       artifact-name: sbom-release-assets
       target: .
       target-type: dir
       formats: 'spdx-json,cyclonedx-json,cyclonedx-xml'
       sign: true
       release-tag: ${{ needs.resolve-tag.outputs.tag }}
-      tooling-ref: 'd9e2ca3a4a7646bf7b4a810567db65a781267ce6' # v0.116.5
+      tooling-ref: '968daa8e7407e9350fa58aebe35bce420f26356a' # v0.117.0
       egress-policy: block
       egress-preset: sbom
     permissions:
@@ -185,7 +188,7 @@ jobs:
       # upload lives in reusable-sbom-release-upload.yml, #1342), so write
       # is not granted here.
       contents: read
-      # actions: read: lgtm-ci v0.116.5 requests it on SARIF/attestation
+      # actions: read: lgtm-ci v0.117.0 requests it on SARIF/attestation
       # jobs (lgtm-ci #1387); a reusable job cannot exceed the caller grant.
       actions: read
       id-token: write
@@ -195,10 +198,9 @@ jobs:
       security-events: write
       attestations: write
 
-  # The shared uploader attaches every file in the artifact with --clobber,
-  # so check the artifact first (#1342): exactly the six expected regular
-  # files. Read-only. The manifest output carries their sha256 digests to the
-  # read-back and signature jobs.
+  # Check the artifact before anything is uploaded (#1342): exactly the six
+  # expected regular files. Read-only. The manifest output carries their
+  # sha256 digests to the signature and read-back jobs.
   sbom-artifact-check:
     name: 🧾 Check SBOM Artifact
     needs: [sbom]
@@ -226,10 +228,13 @@ jobs:
             scripts/ci/sbom-release-lib.sh
           sparse-checkout-cone-mode: false
 
+      # One artifact ID extracts straight into path. An empty ID would
+      # download every artifact of the run into subdirectories, which the
+      # check below rejects.
       - name: Download SBOM artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: sbom-release-assets
+          artifact-ids: ${{ needs.sbom.outputs.artifact-id }}
           path: ${{ runner.temp }}/sbom-artifact
 
       - name: Check SBOM artifact
@@ -238,17 +243,19 @@ jobs:
           ARTIFACT_DIR: ${{ runner.temp }}/sbom-artifact
         run: ./scripts/ci/check-sbom-artifact.sh "$ARTIFACT_DIR"
 
-  # Verify the artifact's signatures before anything is uploaded (#1342):
-  # the uploader would otherwise --clobber valid release assets with files
-  # that only fail verification afterwards. Same identity pinning and run
-  # binding as sbom-signature-verify. Read-only.
+  # Verify the artifact's signatures before anything is uploaded (#1342),
+  # with the same identity pinning and run binding as sbom-signature-verify.
+  # The digests output lists exactly the files verified here, as sha256sum
+  # lines; the uploader accepts only those bytes (#1536). Read-only.
   sbom-signature-precheck:
     name: 🔏 Verify SBOM Signatures Before Upload
-    needs: [resolve-tag, sbom-artifact-check]
+    needs: [resolve-tag, sbom, sbom-artifact-check]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
+    outputs:
+      digests: ${{ steps.digests.outputs.digests }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -266,14 +273,18 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/check-sbom-artifact.sh
+            scripts/ci/sbom-expected-digests.sh
             scripts/ci/sbom-release-lib.sh
             scripts/ci/verify-sbom-file-signatures.sh
           sparse-checkout-cone-mode: false
 
+      # One artifact ID extracts straight into path. An empty ID would
+      # download every artifact of the run into subdirectories, which the
+      # check below rejects.
       - name: Download SBOM artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: sbom-release-assets
+          artifact-ids: ${{ needs.sbom.outputs.artifact-id }}
           path: ${{ runner.temp }}/sbom-artifact
 
       # The installer's own bootstrap release, checked against the SHA-256
@@ -288,26 +299,43 @@ jobs:
           GH_REPO: ${{ github.repository }}
           ARTIFACT_DIR: ${{ runner.temp }}/sbom-artifact
           SBOM_MANIFEST: ${{ needs.sbom-artifact-check.outputs.manifest }}
-          SIGNER_IDENTITY: https://github.com/lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@d9e2ca3a4a7646bf7b4a810567db65a781267ce6
+          SIGNER_IDENTITY: https://github.com/lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@968daa8e7407e9350fa58aebe35bce420f26356a
           WORKFLOW_REF: ${{ github.ref }}
           WORKFLOW_SHA: ${{ github.sha }}
           WORKFLOW_TRIGGER: ${{ github.event_name }}
           RUN_ID: ${{ github.run_id }}
         run: ./scripts/ci/verify-sbom-file-signatures.sh "$GH_REPO" "$ARTIFACT_DIR" "$SBOM_MANIFEST"
 
+      # Runs only when the verification passed, on the same directory.
+      - name: Record the digests of the verified files
+        id: digests
+        env:
+          ARTIFACT_DIR: ${{ runner.temp }}/sbom-artifact
+          SBOM_MANIFEST: ${{ needs.sbom-artifact-check.outputs.manifest }}
+        run: ./scripts/ci/sbom-expected-digests.sh "$ARTIFACT_DIR" "$SBOM_MANIFEST"
+
   # Attach the signed SBOM files from the sbom job's artifact to the release
   # (#1342). lgtm-ci's reusable-sbom-release-upload.yml downloads the artifact
-  # by name from this run and runs `gh release upload --clobber` with
-  # GITHUB_TOKEN, so this job needs contents: write. It checks out no code of
-  # this repository, installs and builds nothing and receives no secrets;
-  # egress is blocked to the reusable's github-tooling preset.
+  # by its ID and uploads with GITHUB_TOKEN, so this job needs contents:
+  # write. Since lgtm-ci v0.117.0 (#1536) it uploads nothing unless the
+  # artifact holds exactly the files sbom-signature-precheck verified, with
+  # their digests; an empty digest list fails. An existing asset with the
+  # same bytes is left alone and one with different bytes fails the job:
+  # replace-existing-assets stays at its default, false (see TRIGGERS.md for
+  # re-runs). It checks out no code of this repository, installs and builds
+  # nothing and receives no secrets; egress is blocked to the reusable's
+  # github-tooling preset.
   sbom-release-upload:
     name: 📎 Attach SBOM to Release
     needs: [resolve-tag, github-release, sbom, sbom-artifact-check, sbom-signature-precheck]
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom-release-upload.yml@d9e2ca3a4a7646bf7b4a810567db65a781267ce6 # v0.116.5
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom-release-upload.yml@968daa8e7407e9350fa58aebe35bce420f26356a # v0.117.0
     with:
-      artifact-name: sbom-release-assets
+      artifact-id: ${{ needs.sbom.outputs.artifact-id }}
+      # Used only in the uploader's messages once artifact-id is set.
+      artifact-name: ${{ needs.sbom.outputs.artifact-name }}
+      expected-digests: ${{ needs.sbom-signature-precheck.outputs.digests }}
+      require-expected-digests: true
       # The validated tag of the release github-release created; the
       # uploader would otherwise default to github.ref_name.
       release-tag: ${{ needs.resolve-tag.outputs.tag }}
@@ -405,7 +433,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.resolve-tag.outputs.tag }}
           SBOM_MANIFEST: ${{ needs.sbom-artifact-check.outputs.manifest }}
-          SIGNER_IDENTITY: https://github.com/lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@d9e2ca3a4a7646bf7b4a810567db65a781267ce6
+          SIGNER_IDENTITY: https://github.com/lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@968daa8e7407e9350fa58aebe35bce420f26356a
           WORKFLOW_REF: ${{ github.ref }}
           WORKFLOW_SHA: ${{ github.sha }}
           WORKFLOW_TRIGGER: ${{ github.event_name }}

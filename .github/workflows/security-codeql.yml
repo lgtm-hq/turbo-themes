@@ -20,14 +20,14 @@ jobs:
   # Org ruleset (checks-turbo-themes): codeql / 🔬 CodeQL Analysis
   codeql:
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-codeql.yml@d9e2ca3a4a7646bf7b4a810567db65a781267ce6 # v0.116.5
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-codeql.yml@968daa8e7407e9350fa58aebe35bce420f26356a # v0.117.0
     with:
       # javascript-typescript is a single CodeQL extractor covering both
       languages: javascript-typescript
       build-mode: none
       category: '/language:all'
       job-name: '🔬 CodeQL Analysis'
-      tooling-ref: 'd9e2ca3a4a7646bf7b4a810567db65a781267ce6' # v0.116.5
+      tooling-ref: '968daa8e7407e9350fa58aebe35bce420f26356a' # v0.117.0
       egress-policy: block
       egress-preset: github-tooling
       # Complete list, not append: the reusable feeds allowed-endpoints
@@ -47,7 +47,7 @@ jobs:
         pkg-containers.githubusercontent.com:443
     permissions:
       contents: read
-      # actions: read: lgtm-ci v0.116.5 requests it on SARIF/attestation
+      # actions: read: lgtm-ci v0.117.0 requests it on SARIF/attestation
       # jobs (lgtm-ci #1387); a reusable job cannot exceed the caller grant.
       actions: read
       security-events: write
