@@ -215,7 +215,8 @@ export class BasePage {
     // Safe: escapedThemeId is sanitized via escapeRegex()
     await expect(themeCss).toHaveAttribute('href', new RegExp(`${escapedThemeId}\\.css`)); // nosemgrep: detect-non-literal-regexp
     if (waitForStylesheet) {
-      expect(await waitForThemeApplied(this.page, themeId)).toBe(true);
+      // Throws unless the theme's own stylesheet has loaded and painted.
+      await waitForThemeApplied(this.page, themeId);
     }
   }
 

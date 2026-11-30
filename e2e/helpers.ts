@@ -281,20 +281,45 @@ export async function navigateToThemeOption(
  * Checks if the sheet property exists (already loaded) or waits for the 'load' event.
  * Rejects if the stylesheet fails to load.
  *
+ * Note that `sheet` can still be the previous stylesheet while a repointed
+ * link loads; use `waitForThemeApplied` to know the theme has painted.
+ *
  * @param locator - The Playwright locator for the stylesheet link element
+ * @param timeoutMs - Maximum time to wait for `load` (default: 10000ms, the
+ *   configured action timeout)
  * @returns Promise that resolves when the stylesheet is loaded
- * @throws Error if the stylesheet fails to load
+ * @throws Error if the stylesheet fails to load or does not load in time
  */
-export async function waitForStylesheetLoad(locator: Locator): Promise<void> {
-  await locator.evaluate((el) =>
-    (el as HTMLLinkElement).sheet
-      ? Promise.resolve()
-      : new Promise<void>((resolve, reject) => {
-          el.addEventListener('load', () => resolve(), { once: true });
-          el.addEventListener('error', () => reject(new Error('theme css failed to load')), {
-            once: true,
-          });
-        })
+export async function waitForStylesheetLoad(locator: Locator, timeoutMs = 10000): Promise<void> {
+  await locator.evaluate(
+    (el, timeout) => {
+      const link = el as HTMLLinkElement;
+      if (link.sheet) {
+        return Promise.resolve();
+      }
+      return new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          reject(new Error(`stylesheet ${link.href || '(no href)'} did not load within ${timeout}ms`));
+        }, timeout);
+        link.addEventListener(
+          'load',
+          () => {
+            window.clearTimeout(timer);
+            resolve();
+          },
+          { once: true }
+        );
+        link.addEventListener(
+          'error',
+          () => {
+            window.clearTimeout(timer);
+            reject(new Error(`stylesheet ${link.href || '(no href)'} failed to load`));
+          },
+          { once: true }
+        );
+      });
+    },
+    timeoutMs
   );
 }
 
@@ -530,59 +555,4 @@ export async function getContrastRatio(target: Locator): Promise<number> {
   });
 }
 
-/**
- * Waits for a theme to be fully applied by checking CSS custom properties.
- * More reliable than waitForTimeout as it confirms actual CSS application.
- *
- * @param page - The Playwright page instance
- * @param themeId - The theme ID to wait for (optional, just verifies CSS vars exist)
- * @param timeoutMs - Maximum time to wait (default: 5000ms)
- */
-export async function waitForThemeApplied(page: Page, themeId?: string, timeoutMs = 5000): Promise<boolean> {
-  try {
-    await page.waitForFunction(
-      (expectedTheme) => {
-        const style = getComputedStyle(document.documentElement);
-        const bgBase = style.getPropertyValue('--turbo-bg-base');
-        // Check that CSS variables are populated (non-empty)
-        if (!bgBase || bgBase.trim() === '') {
-          return false;
-        }
-        if (!expectedTheme) {
-          return true;
-        }
-        if (document.documentElement.dataset.theme !== expectedTheme) {
-          return false;
-        }
-
-        // Href can update before the sheet's custom properties paint. Read the
-        // expected brand from the active theme stylesheet and wait until the
-        // computed value matches (avoids mid-swap / transition contrast flakes).
-        const link = document.querySelector('#turbo-theme-css') as HTMLLinkElement | null;
-        if (!link?.href?.includes(`${expectedTheme}.css`) || !link.sheet) {
-          return false;
-        }
-        let expectedBrand = '';
-        for (const rule of Array.from(link.sheet.cssRules)) {
-          if (!(rule instanceof CSSStyleRule)) continue;
-          const value = rule.style.getPropertyValue('--turbo-brand-primary').trim();
-          if (value) {
-            expectedBrand = value;
-            break;
-          }
-        }
-        if (!expectedBrand) {
-          return false;
-        }
-        const actualBrand = style.getPropertyValue('--turbo-brand-primary').trim();
-        return actualBrand === expectedBrand;
-      },
-      themeId,
-      { timeout: timeoutMs }
-    );
-    return true;
-  } catch {
-    console.warn(`Theme application timed out after ${timeoutMs}ms${themeId ? ` for theme "${themeId}"` : ''}`);
-    return false;
-  }
-}
+export { waitForThemeApplied } from './helpers/theme-applied';
