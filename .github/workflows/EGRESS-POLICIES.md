@@ -271,6 +271,69 @@ allowed-endpoints: >
 - Anchore: Syft installation and data
 - Sigstore: SBOM signing with cosign
 
+### SBOM Release Jobs
+
+```yaml
+# release-publish-pr.yml → resolve-tag (contents: read)
+allowed-endpoints: >
+  api.github.com:443 github.com:443
+
+# release-publish-pr.yml → sbom-artifact-check (contents: read)
+allowed-endpoints: >
+  github.com:443
+
+# release-publish-pr.yml → sbom-signature-precheck (contents: read)
+allowed-endpoints: >
+  github.com:443 release-assets.githubusercontent.com:443
+  tuf-repo-cdn.sigstore.dev:443
+
+# release-publish-pr.yml → sbom-release-upload (lgtm-ci
+# reusable-sbom-release-upload.yml, egress-preset: github-tooling;
+# contents: write)
+allowed-endpoints: >
+  github.com:443 api.github.com:443 codeload.github.com:443
+  objects.githubusercontent.com:443 raw.githubusercontent.com:443
+  release-assets.githubusercontent.com:443 uploads.github.com:443
+  pipelines.actions.githubusercontent.com:443
+
+# release-publish-pr.yml → sbom-release-verify (contents: read)
+allowed-endpoints: >
+  api.github.com:443 github.com:443
+
+# release-publish-pr.yml → sbom-signature-verify (contents: read)
+allowed-endpoints: >
+  api.github.com:443 github.com:443
+  release-assets.githubusercontent.com:443 tuf-repo-cdn.sigstore.dev:443
+```
+
+**Rationale:**
+
+- resolve-tag: a sparse checkout of its script (`github.com`) and one tag ref read
+  (`api.github.com`).
+- sbom-artifact-check: a sparse checkout of its script (`github.com`). The artifact
+  download uses GitHub Actions endpoints that harden-runner allows itself.
+- sbom-signature-precheck: the sparse checkout (`github.com`); the cosign binary
+  from its GitHub release (`github.com`, redirected to
+  `release-assets.githubusercontent.com`); Sigstore's trust root over TUF
+  (`tuf-repo-cdn.sigstore.dev`). The artifact download uses GitHub Actions
+  endpoints that harden-runner allows itself; no release API call, so no
+  `api.github.com`.
+- sbom-release-upload: the lgtm-ci preset as published at the pinned SHA (tooling
+  checkout and `gh release upload` to `uploads.github.com`); the caller adds no host.
+  The artifact download uses GitHub Actions endpoints that harden-runner allows
+  itself.
+- sbom-release-verify: a sparse checkout of its script (`github.com`) and one release
+  API read (`api.github.com`).
+- sbom-signature-verify: the sparse checkout (`github.com`); `gh release download`
+  (`api.github.com`, redirected to `release-assets.githubusercontent.com`); the
+  cosign binary from its GitHub release (`github.com`, redirected to
+  `release-assets.githubusercontent.com`), checked against the SHA-256 pinned in
+  `sigstore/cosign-installer`; and Sigstore's trust root over TUF
+  (`tuf-repo-cdn.sigstore.dev`). Verification itself is offline: each bundle
+  carries its certificate and transparency-log inclusion proof, so neither
+  `fulcio.sigstore.dev` nor `rekor.sigstore.dev` is needed. The `sbom` job's lgtm-ci
+  preset and the npm publish job already allow both non-GitHub-API hosts.
+
 ### npm Publish Workflow
 
 ```yaml
