@@ -8,10 +8,14 @@ const scriptPath = join(__dirname, '../scripts/ci/check-exact-pin-comments.sh');
 const SHA = '5f6978faf089d4d20b00c7766989d076bb2fc7f1';
 const REF = `peter-evans/create-pull-request@${SHA}`;
 
-function runCheck(root?: string): { status: number | null; output: string } {
+function runCheck(
+  root?: string,
+  env?: Record<string, string>,
+): { status: number | null; output: string } {
   const result = spawnSync('bash', root ? [scriptPath, root] : [scriptPath], {
     encoding: 'utf8',
     timeout: 15_000,
+    env: { ...process.env, ...env },
   });
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
 }
@@ -83,13 +87,15 @@ describe('check-exact-pin-comments.sh', () => {
   });
 
   test('fails when the scan itself errors', () => {
+    // A stub grep that exits 2 stands in for any scan error. File permissions
+    // would not do: root ignores them, and the Docker test run is root.
     const dir = fixture(`${REF} # v8.1.1`);
-    const unreadable = join(dir, '.github/workflows/locked.yml');
-    writeFileSync(unreadable, 'jobs: {}\n');
-    chmodSync(unreadable, 0o000);
-    const { status, output } = runCheck(dir);
-    chmodSync(unreadable, 0o600);
-    expect(output).toContain('Scan failed');
+    const binDir = emptyDir();
+    const stub = join(binDir, 'grep');
+    writeFileSync(stub, '#!/bin/sh\necho "grep: simulated scan error" >&2\nexit 2\n');
+    chmodSync(stub, 0o755);
+    const { status, output } = runCheck(dir, { PATH: `${binDir}:${process.env.PATH ?? ''}` });
+    expect(output).toContain('Scan failed (grep exit 2)');
     expect(status).toBe(2);
   });
 });
