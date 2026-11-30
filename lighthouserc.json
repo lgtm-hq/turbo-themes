@@ -12,7 +12,8 @@
       "startServerReadyTimeout": 10000,
       "settings": {
         "chromeFlags": "--headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage",
-        "maxWaitForLoad": 30000
+        "maxWaitForLoad": 30000,
+        "blockedUrlPatterns": ["*://fonts.googleapis.com/*", "*://fonts.gstatic.com/*"]
       }
     },
     "assert": {
