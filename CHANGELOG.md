@@ -10,6 +10,12 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 - TBD
 
+## [0.44.117] - 2026-11-30
+
+### 🐛 Fixed
+
+- Revalidate main before creating a version PR (#1524)
+
 ## [0.44.116] - 2026-11-30
 
 ### 🐛 Fixed
