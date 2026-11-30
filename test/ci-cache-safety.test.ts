@@ -178,6 +178,14 @@ describe('PyPI build/publish split (issue #1347)', () => {
     expect(publish.needs).toEqual(['build']);
   });
 
+  test('only the job holding the PyPI identity runs in the protected pypi environment', () => {
+    for (const [id, job] of Object.entries(wf.jobs)) {
+      const holdsIdentity = job.permissions?.['id-token'] === 'write';
+      expect(holdsIdentity, id).toBe(id === 'publish');
+      expect(job.environment, id).toBe(holdsIdentity ? 'pypi' : undefined);
+    }
+  });
+
   test('the publish job installs, builds and runs no package code', () => {
     const allowedActions = [
       'step-security/harden-runner',
