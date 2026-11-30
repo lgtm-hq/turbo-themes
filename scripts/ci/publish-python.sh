@@ -8,11 +8,10 @@
 #   --working-dir DIR    Directory containing Python package (default: python)
 #   --dry-run           Show what would be published without actually publishing
 #
-# Environment:
-#   UV_PUBLISH_TOKEN    PyPI token for authentication (if not using trusted publishing)
-#
-# This script publishes the Python package to PyPI using uv publish.
-# In GitHub Actions, it uses trusted publishing (OIDC) for authentication.
+# This script uploads the wheel and sdist in DIR/dist to PyPI with uv publish,
+# authenticated only by trusted publishing (OIDC): it never falls back to a
+# token. It uploads the release files by name, so other files in dist/ (such
+# as SHA256SUMS) are not sent. It builds and installs nothing.
 
 set -euo pipefail
 
@@ -78,7 +77,7 @@ main() {
 
   # Publish to PyPI
   log_info "Running uv publish..."
-  uv publish
+  uv publish --trusted-publishing always dist/*.whl dist/*.tar.gz
 
   log_success "Python package published to PyPI"
 }
