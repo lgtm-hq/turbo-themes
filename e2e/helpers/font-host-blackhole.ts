@@ -1,5 +1,6 @@
 import { type AddressInfo, createServer, type Socket } from 'node:net';
 import type { Fixtures, PlaywrightWorkerArgs, PlaywrightWorkerOptions } from '@playwright/test';
+import { isolatedLaunchOptions } from './isolated-browser';
 
 /**
  * Font-host hang fixtures (#1478, #1509).
@@ -10,7 +11,9 @@ import type { Fixtures, PlaywrightWorkerArgs, PlaywrightWorkerOptions } from '@p
  *
  * These worker fixtures make Chromium resolve the font hosts to a local TCP
  * server that accepts connections and never answers, so their requests hang
- * below Playwright routing, the way a host that drops packets does. A route
+ * below Playwright routing, the way a host that drops packets does. The
+ * mapping goes ahead of the config's isolating resolver rules (#1516), which
+ * stay in force for every other host. A route
  * registered in the test would outrank the isolating fixture's context
  * route and so could not show that the fixture protects the test.
  *
@@ -58,11 +61,12 @@ export const fontHostBlackhole: Fixtures<
 
   launchOptions: [
     async ({ launchOptions, blackholePort }, use) => {
-      const rules = FONT_HOSTS.map((host) => `MAP ${host} 127.0.0.1:${blackholePort}`).join(', ');
-      await use({
-        ...launchOptions,
-        args: [...(launchOptions.args ?? []), `--host-resolver-rules=${rules}`],
-      });
+      await use(
+        isolatedLaunchOptions(
+          launchOptions,
+          FONT_HOSTS.map((host) => ({ host, port: blackholePort }))
+        )
+      );
     },
     { scope: 'worker' },
   ],

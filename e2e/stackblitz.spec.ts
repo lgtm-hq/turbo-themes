@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
+import { RUN_EXTERNAL } from './helpers/unisolated-projects';
 
 /**
  * StackBlitz E2E tests.
@@ -11,7 +12,7 @@ import { expect, test } from '@playwright/test';
  */
 
 // Skip external tests by default - requires explicit opt-in via RUN_EXTERNAL=1
-test.skip(!process.env.RUN_EXTERNAL, 'StackBlitz tests require RUN_EXTERNAL=1 (external network access)');
+test.skip(!RUN_EXTERNAL, 'StackBlitz tests require RUN_EXTERNAL=1 (external network access)');
 
 // StackBlitz base URL for GitHub projects
 const STACKBLITZ_BASE = 'https://stackblitz.com/github/lgtm-hq/turbo-themes/tree/main/examples/stackblitz';

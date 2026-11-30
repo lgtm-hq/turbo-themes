@@ -1,4 +1,16 @@
-import { type BrowserContext, type Page, test as base, expect } from '@playwright/test';
+import {
+  type BrowserContext,
+  type Fixtures,
+  type Page,
+  type PlaywrightTestArgs,
+  type PlaywrightTestOptions,
+  type PlaywrightWorkerArgs,
+  type PlaywrightWorkerOptions,
+  test as base,
+  expect,
+} from '@playwright/test';
+import { assertTestIsolation } from './helpers/browser-isolation-check';
+import { claimIdentityRecorder, exceptionOf } from './helpers/unisolated-projects';
 import { BasePage } from './pages/BasePage';
 import { HomePage } from './pages/HomePage';
 import { ThemeDropdown } from './pages/components/ThemeDropdown';
@@ -31,39 +43,11 @@ async function cleanupLocalStorage(page: Page): Promise<void> {
 }
 
 /**
- * Whether a test keeps live third-party requests.
- *
- * macOS visual baselines were captured locally with the web fonts loaded
- * (#839), so tests that compare against a baseline screenshot keep the
- * network off Linux to keep matching them. Linux baselines were captured
- * with third-party hosts blocked (harden-runner egress policy), so
- * isolation does not change them.
- *
- * The exception is by spec file, not by the `@visual` tag alone: some
- * `@visual` tests take no screenshot and must stay isolated everywhere.
- *
- * @param tags - The running test's tags.
- * @param file - Path of the running spec file.
- * @returns True when isolation is skipped for this test.
- */
-export function keepsThirdPartyNetwork(tags: readonly string[], file: string): boolean {
-  return (
-    process.platform !== 'linux' &&
-    tags.includes('@visual') &&
-    BASELINE_SPECS.has(file.split(/[\\/]/).pop() ?? '')
-  );
-}
-
-/** Spec files whose tests compare against baseline screenshots. */
-export const BASELINE_SPECS: ReadonlySet<string> = new Set([
-  'visual-regression.spec.ts',
-  'playground-visual.spec.ts',
-]);
-
-/**
  * Makes a browser context independent of third-party hosts.
  *
- * Aborts every request whose origin is not the test server, so no test
+ * The second line of isolation: the Playwright configs already launch
+ * Chromium so it resolves no host but the test server (#1516). This
+ * aborts every request whose origin is not the test server, so no test
  * waits on a host that CI blocks but does not refuse (#1478), and records
  * any third-party response that still arrives (a page-level route that
  * calls `route.continue()` bypasses this handler) so the caller can fail
@@ -91,14 +75,68 @@ export async function isolateFromThirdPartyHosts(
   return leaked;
 }
 
-export const test = base.extend<TestFixtures>({
-  context: async ({ context, baseURL }, use, testInfo) => {
+/**
+ * Records who is running (#1516). Claimed here, when the fixtures load and
+ * before any spec code runs, so nothing else can record an identity.
+ */
+const recordIdentity = claimIdentityRecorder();
+
+/** Automatic fixtures that snapshot identities and check every test's browser. */
+export type IsolationCheckFixtures = { _identityTest: void; _isolatedTest: void };
+export type IsolationCheckWorkerFixtures = { _identityWorker: void };
+
+/**
+ * Isolation checks (#1516) for every test of every project that uses these
+ * fixtures, whether or not the test asks for a page. Playwright sets up
+ * automatic worker fixtures before any hook, and automatic test fixtures
+ * (in the order they are registered) before the browser launch and the
+ * test body, so the identity snapshots are taken before spec code can
+ * change `test.info()`. Shared with the examples fixture.
+ */
+export const isolationChecks: Fixtures<
+  IsolationCheckFixtures,
+  IsolationCheckWorkerFixtures,
+  PlaywrightTestArgs & PlaywrightTestOptions,
+  PlaywrightWorkerArgs & PlaywrightWorkerOptions
+> = {
+  _identityWorker: [
+    // Playwright requires a destructuring pattern; `browserName` is unused.
+    async ({ browserName: _browserName }, use, workerInfo) => {
+      recordIdentity.worker(workerInfo);
+      await use();
+    },
+    { scope: 'worker', auto: true, box: true },
+  ],
+  _identityTest: [
+    async ({ browserName: _browserName }, use, testInfo) => {
+      recordIdentity.test(testInfo);
+      await use();
+    },
+    { auto: true, box: true },
+  ],
+  // Unisolated exactly when the test has an approved exception.
+  _isolatedTest: [
+    async ({ _identityTest: _recorded, browser }, use, testInfo) => {
+      await assertTestIsolation(browser, testInfo);
+      await use();
+    },
+    { auto: true, box: true },
+  ],
+};
+
+export const test = base.extend<
+  TestFixtures & IsolationCheckFixtures,
+  IsolationCheckWorkerFixtures
+>({
+  ...isolationChecks,
+
+  context: async ({ context, baseURL, _identityTest: _recorded }, use, testInfo) => {
     if (!baseURL) {
       // Without a test-server origin nothing can be told apart from a
       // third party, so fail rather than run unisolated.
       throw new Error('baseURL is not set; cannot isolate the test from third-party hosts');
     }
-    if (keepsThirdPartyNetwork(testInfo.tags, testInfo.file)) {
+    if (exceptionOf(testInfo) !== undefined) {
       await use(context);
       return;
     }

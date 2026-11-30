@@ -1,5 +1,10 @@
 import { type Page, test as base, expect } from '@playwright/test';
-import { isolateFromThirdPartyHosts } from '../../e2e/fixtures';
+import {
+  type IsolationCheckFixtures,
+  type IsolationCheckWorkerFixtures,
+  isolateFromThirdPartyHosts,
+  isolationChecks,
+} from '../../e2e/fixtures';
 import { themeIds } from '../../packages/core/src/tokens/index.js';
 
 /**
@@ -33,13 +38,21 @@ async function cleanupLocalStorage(page: Page): Promise<void> {
 /**
  * Extended test with example fixtures.
  *
- * The browser context is isolated from third-party hosts with the same
- * helper as the site's E2E suites (#1478, #1509): every request that is not
+ * The config launches Chromium so it resolves no host but the test server
+ * (#1516), and the shared isolation checks fail a test whose browser is
+ * not isolated. As a
+ * second line, the browser context is isolated from third-party hosts with
+ * the same helper as the site's E2E suites (#1478, #1509): every request that is not
  * to the test server is aborted, so no example test waits on a host that CI
  * blocks but does not refuse, and a third-party response that still
  * arrives fails the test.
  */
-export const test = base.extend<ExampleTestFixtures>({
+export const test = base.extend<
+  ExampleTestFixtures & IsolationCheckFixtures,
+  IsolationCheckWorkerFixtures
+>({
+  ...isolationChecks,
+
   context: async ({ context, baseURL }, use) => {
     if (!baseURL) {
       // Without a test-server origin nothing can be told apart from a
