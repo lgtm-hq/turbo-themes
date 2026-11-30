@@ -8,7 +8,7 @@
  * reproduce that everywhere, including CI where no agent is present.
  */
 import { type ChildProcess, spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { get } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -18,6 +18,26 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 const repoRoot = join(__dirname, '..');
 const HOST = '127.0.0.1';
 const MARKER = 'e2e-serve fixture page';
+const PREVIEW_LOCK = join(repoRoot, 'apps', 'site', '.astro', 'preview.json');
+
+/**
+ * Environment for the server under test. The default path, which keeps
+ * Astro's duplicate-server check, is what these tests exercise. Only when a
+ * live preview server already runs from this checkout (a developer's own)
+ * does the test opt out of that check, so it can run alongside it.
+ */
+function lockEnv(): Record<string, string> {
+  try {
+    const { pid } = JSON.parse(readFileSync(PREVIEW_LOCK, 'utf8')) as { pid?: number };
+    if (typeof pid === 'number') {
+      process.kill(pid, 0);
+      return { E2E_IGNORE_PREVIEW_LOCK: '1' };
+    }
+  } catch {
+    // No lock file, or the recorded process is gone: use the default path.
+  }
+  return {};
+}
 
 let fixtureDir: string;
 let server: ChildProcess | undefined;
@@ -119,7 +139,7 @@ describe.each([
       cwd: repoRoot,
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, ...env, HOST, PORT: String(port), E2E_DIST_DIR: fixtureDir },
+      env: { ...process.env, ...env, ...lockEnv(), HOST, PORT: String(port), E2E_DIST_DIR: fixtureDir },
     });
     server.stdout?.on('data', (chunk: Buffer) => (output += chunk.toString()));
     server.stderr?.on('data', (chunk: Buffer) => (output += chunk.toString()));
@@ -166,7 +186,7 @@ describe('bun run e2e:start on a busy port', () => {
         cwd: repoRoot,
         detached: true,
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, HOST, PORT: String(port), E2E_DIST_DIR: fixtureDir },
+        env: { ...process.env, ...lockEnv(), HOST, PORT: String(port), E2E_DIST_DIR: fixtureDir },
       });
       server.stdout?.on('data', (chunk: Buffer) => (output += chunk.toString()));
       server.stderr?.on('data', (chunk: Buffer) => (output += chunk.toString()));

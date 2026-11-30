@@ -107,6 +107,8 @@ when `apps/site/dist/index.html` is missing.
 - `PLAYWRIGHT_SKIP_SERVER=1`: use a server you started yourself.
 - `E2E_DIST_DIR`: serve another prebuilt directory (implies `SKIP_PREP`; used by
   `test/e2e-serve.test.ts`).
+- `E2E_IGNORE_PREVIEW_LOCK=1`: allow a second server from a checkout that already runs
+  one. It skips Astro's duplicate-server check, so use it only on purpose.
 
 Astro 7 moves `astro preview` into the background when it detects an AI agent
 (`CLAUDECODE=1` and similar), which made the command exit at once (#1512).

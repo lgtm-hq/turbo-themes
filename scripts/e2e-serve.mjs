@@ -10,6 +10,9 @@
  *   HOST, PORT     address to listen on (default 127.0.0.1:4173)
  *   E2E_DIST_DIR   serve this prebuilt directory instead of apps/site/dist
  *                  (implies SKIP_PREP; used by test/e2e-serve.test.ts)
+ *   E2E_IGNORE_PREVIEW_LOCK=1
+ *                  allow a second server from a checkout that already runs
+ *                  one (skips Astro's duplicate-server check)
  */
 
 import { execSync, spawn } from 'child_process';
@@ -94,10 +97,14 @@ try {
     host,
   ];
   if (customDistDir) {
-    // A fixture directory is served by tests on their own port, next to
-    // whatever the developer already runs from this checkout, so it must not
-    // be refused by, or recorded in, the checkout's preview lock.
-    serverArgs.push('--outDir', customDistDir, '--ignore-lock');
+    serverArgs.push('--outDir', customDistDir);
+  }
+  if (process.env.E2E_IGNORE_PREVIEW_LOCK === '1') {
+    // Opt-in only: lets a second server run from a checkout that already
+    // has one (test/e2e-serve.test.ts uses it when a developer's own preview
+    // server is running). It skips Astro's duplicate-server check and leaves
+    // this server out of `.astro/preview.json`.
+    serverArgs.push('--ignore-lock');
   }
   // astro preview falls forward to the next port when the requested one is
   // taken, which would leave this script logging one address and serving
@@ -129,8 +136,13 @@ try {
       process.exit(128 + (constants.signals[signal] ?? 0));
     }
     if (code === 0 && !stopping) {
+      // A server that leaves without being asked has not served anything
+      // useful (for example it moved itself to the background), so this is
+      // a failure even though it reported success.
       console.error('astro preview exited with code 0; it must stay in the foreground.');
-    } else if (code !== 0) {
+      process.exit(1);
+    }
+    if (code !== 0) {
       console.error(`astro preview exited with code: ${code}`);
     }
     process.exit(code ?? 1);
