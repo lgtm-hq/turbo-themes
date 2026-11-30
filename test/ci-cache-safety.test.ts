@@ -15,11 +15,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { load } from 'js-yaml';
 import { describe, expect, test } from 'vitest';
-import { analyze, loadRepo } from './helpers/ci-cache-safety';
+import { analyze } from './helpers/ci-cache-safety/analyze';
+import { loadRepo } from './helpers/ci-cache-safety/repo';
 
-// Issue #1473: the cache rules in test/helpers/ci-cache-safety.ts, applied to
+// Issue #1473: the cache rules in test/helpers/ci-cache-safety/, applied to
 // this repository's workflows, composite actions and Pages bundle manifest.
-// Detector gaps are covered by test/ci-cache-safety-fixtures.test.ts.
+// Detector gaps are covered by the ci-cache-safety-*.test.ts fixture files.
 
 const ROOT = join(__dirname, '..');
 const VALIDATE_CACHE = join(ROOT, 'scripts/ci/validate-setup-env-cache.sh');
