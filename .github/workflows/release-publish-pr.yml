@@ -31,7 +31,7 @@ jobs:
       contents: write
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -42,14 +42,14 @@ jobs:
 
       - name: Create GitHub App installation token
         id: app-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           token: ${{ steps.app-token.outputs.token }}
           # On workflow_dispatch github.ref is a branch; the release must
@@ -94,7 +94,7 @@ jobs:
   sbom:
     needs: [github-release]
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@b830ca6972f0c9cbaeb1363283de594f68d66acf # v0.87.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@d9e2ca3a4a7646bf7b4a810567db65a781267ce6 # v0.116.5
     with:
       mode: release-assets
       job-name: '📋 Generate & Sign SBOM'
@@ -103,11 +103,17 @@ jobs:
       formats: 'spdx-json,cyclonedx-json,cyclonedx-xml'
       sign: true
       release-tag: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-      tooling-ref: 'b830ca6972f0c9cbaeb1363283de594f68d66acf' # v0.87.0
+      tooling-ref: 'd9e2ca3a4a7646bf7b4a810567db65a781267ce6' # v0.116.5
       egress-policy: block
       egress-preset: sbom
     permissions:
-      contents: write
+      # reusable-sbom.yml requests contents: read in every job (release
+      # upload lives in reusable-sbom-release-upload.yml, #1342), so write
+      # is not granted here.
+      contents: read
+      # actions: read: lgtm-ci v0.116.5 requests it on SARIF/attestation
+      # jobs (lgtm-ci #1387); a reusable job cannot exceed the caller grant.
+      actions: read
       id-token: write
       # Static validation requires granting everything ANY callee job requests,
       # even jobs skipped in release-assets mode (scan/attest); missing these

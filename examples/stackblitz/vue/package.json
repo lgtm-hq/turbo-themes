@@ -13,12 +13,12 @@
   },
   "dependencies": {
     "vue": "^3.4.0",
-    "@lgtm-hq/turbo-themes": "0.44.95"
+    "@lgtm-hq/turbo-themes": "0.44.100"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "6.0.10",
+    "@vitejs/plugin-vue": "6.0.11",
     "typescript": "7.0.2",
-    "vite": "8.3.6",
+    "vite": "8.4.0",
     "vue-tsc": "3.3.14"
   },
   "overrides": {

@@ -38,11 +38,11 @@ jobs:
   # Org ruleset context: e2e / 🎭 E2E Tests
   e2e:
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-test-e2e-playwright.yml@b830ca6972f0c9cbaeb1363283de594f68d66acf # v0.87.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-test-e2e-playwright.yml@d9e2ca3a4a7646bf7b4a810567db65a781267ce6 # v0.116.5
     with:
       job-name: '🎭 E2E Tests'
       test-command: ./scripts/ci/bootstrap-e2e-full.sh
-      node-version: '22.23.4' # Astro 7.4+ requires Node >=22.23.4
+      node-version: '22.23.5' # Astro 7.4+ requires Node >=22.23.4
       browsers: chromium
       package-manager: bun
       comment-marker: playwright-e2e-comment
@@ -50,7 +50,7 @@ jobs:
       # writes each results.v1 doc to playwright-results-<run_id>.
       results-artifact-name: playwright-e2e-results
       timeout-minutes: 30
-      tooling-ref: 'b830ca6972f0c9cbaeb1363283de594f68d66acf' # v0.87.0
+      tooling-ref: 'd9e2ca3a4a7646bf7b4a810567db65a781267ce6' # v0.116.5
       egress-policy: block
       allowed-endpoints: >-
         github.com:443
@@ -86,20 +86,20 @@ jobs:
   # Org ruleset context: smoke / 🔥 E2E Smoke Tests
   smoke:
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-test-e2e-playwright.yml@b830ca6972f0c9cbaeb1363283de594f68d66acf # v0.87.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-test-e2e-playwright.yml@d9e2ca3a4a7646bf7b4a810567db65a781267ce6 # v0.116.5
     with:
       job-name: '🔥 E2E Smoke Tests'
       test-command: >-
         bun run e2e:prep &&
         bun run e2e:ci
       grep: '@smoke'
-      node-version: '22.23.4' # Astro 7.4+ requires Node >=22.23.4
+      node-version: '22.23.5' # Astro 7.4+ requires Node >=22.23.4
       browsers: chromium
       package-manager: bun
       comment-marker: playwright-e2e-smoke-comment
       results-artifact-name: playwright-smoke-results
       timeout-minutes: 15
-      tooling-ref: 'b830ca6972f0c9cbaeb1363283de594f68d66acf' # v0.87.0
+      tooling-ref: 'd9e2ca3a4a7646bf7b4a810567db65a781267ce6' # v0.116.5
       egress-policy: block
       allowed-endpoints: >-
         github.com:443
@@ -129,20 +129,20 @@ jobs:
   # Org ruleset context: a11y / ♿ E2E Accessibility Tests
   a11y:
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-test-e2e-playwright.yml@b830ca6972f0c9cbaeb1363283de594f68d66acf # v0.87.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-test-e2e-playwright.yml@d9e2ca3a4a7646bf7b4a810567db65a781267ce6 # v0.116.5
     with:
       job-name: '♿ E2E Accessibility Tests'
       test-command: >-
         bun run e2e:prep &&
         bun run e2e:ci
       grep: '@a11y'
-      node-version: '22.23.4' # Astro 7.4+ requires Node >=22.23.4
+      node-version: '22.23.5' # Astro 7.4+ requires Node >=22.23.4
       browsers: chromium
       package-manager: bun
       comment-marker: playwright-e2e-a11y-comment
       results-artifact-name: playwright-a11y-results
       timeout-minutes: 15
-      tooling-ref: 'b830ca6972f0c9cbaeb1363283de594f68d66acf' # v0.87.0
+      tooling-ref: 'd9e2ca3a4a7646bf7b4a810567db65a781267ce6' # v0.116.5
       egress-policy: block
       allowed-endpoints: >-
         github.com:443

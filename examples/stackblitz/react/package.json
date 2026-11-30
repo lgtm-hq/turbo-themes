@@ -14,13 +14,13 @@
   "dependencies": {
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "@lgtm-hq/turbo-themes": "0.44.95"
+    "@lgtm-hq/turbo-themes": "0.44.100"
   },
   "devDependencies": {
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.2.1",
+    "@vitejs/plugin-react": "6.3.0",
     "typescript": "7.0.2",
-    "vite": "8.3.6"
+    "vite": "8.4.0"
   }
 }

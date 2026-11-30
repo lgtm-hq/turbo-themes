@@ -68,9 +68,7 @@ const { theme, setTheme, themes } = useTheme();
     </main>
 
     <footer class="footer">
-      <p>
-        Current theme: <code>{{ theme }}</code>
-      </p>
+      <p>Current theme: <code>{{ theme }}</code></p>
     </footer>
   </div>
 </template>

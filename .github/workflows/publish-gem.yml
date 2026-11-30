@@ -28,18 +28,24 @@ jobs:
   # separately by release-publish-pr.yml (reusable-sbom release-assets mode).
   sbom:
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@b830ca6972f0c9cbaeb1363283de594f68d66acf # v0.87.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@d9e2ca3a4a7646bf7b4a810567db65a781267ce6 # v0.116.5
     with:
       job-name: '📋 Generate & Sign SBOM'
       target: .
       target-type: dir
       scan-vulnerabilities: false
       create-attestation: true
-      tooling-ref: 'b830ca6972f0c9cbaeb1363283de594f68d66acf' # v0.87.0
+      tooling-ref: 'd9e2ca3a4a7646bf7b4a810567db65a781267ce6' # v0.116.5
       egress-policy: block
       egress-preset: sbom
     permissions:
-      contents: write
+      # reusable-sbom.yml requests contents: read in every job (release
+      # upload lives in reusable-sbom-release-upload.yml), so write is not
+      # granted here.
+      contents: read
+      # actions: read: lgtm-ci v0.116.5 requests it on SARIF/attestation
+      # jobs (lgtm-ci #1387); a reusable job cannot exceed the caller grant.
+      actions: read
       security-events: write
       id-token: write
       attestations: write
@@ -56,7 +62,7 @@ jobs:
       gem-name: ${{ steps.gem-info.outputs.name }}
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -95,9 +101,9 @@ jobs:
           node-version: '26'
 
       - name: Setup Ruby
-        uses: ruby/setup-ruby@de492cf36cbab201753d720ce4f4e336cd688c94 # v1.336.0
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
         with:
-          ruby-version: '4.0.9'
+          ruby-version: '4.0.10'
           bundler-cache: true
 
       - name: Install dependencies
@@ -150,7 +156,7 @@ jobs:
       url: https://rubygems.org/gems/turbo-themes
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -181,12 +187,12 @@ jobs:
         run: ./scripts/ci/verify-artifact.sh
 
       - name: Setup Ruby
-        uses: ruby/setup-ruby@de492cf36cbab201753d720ce4f4e336cd688c94 # v1.336.0
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
         with:
-          ruby-version: '4.0.9'
+          ruby-version: '4.0.10'
 
       - name: Configure RubyGems credentials
-        uses: rubygems/configure-rubygems-credentials@dc5a8d8553e6ee01fc26761a49e99e733d17954a # v2.1.0
+        uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
         with:
           role-to-assume: ${{ secrets.RUBYGEMS_OIDC_ROLE }}
 

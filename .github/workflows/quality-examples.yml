@@ -34,7 +34,7 @@ jobs:
     steps:
       - name: Harden Runner
         if: ${{ !env.ACT }}
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
 
@@ -89,7 +89,7 @@ jobs:
     steps:
       - name: Harden Runner
         if: ${{ !env.ACT }}
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
 
@@ -134,7 +134,7 @@ jobs:
     steps:
       - name: Harden Runner
         if: ${{ !env.ACT }}
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
 
@@ -173,7 +173,7 @@ jobs:
     steps:
       - name: Harden Runner
         if: ${{ !env.ACT }}
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
 
@@ -183,7 +183,7 @@ jobs:
       - name: Setup environment
         uses: ./.github/actions/setup-env
         with:
-          node-version: '22.23.4' # Astro 7.4+ requires Node >=22.23.4 (e2e:prep builds the site)
+          node-version: '22.23.5' # Astro 7.4+ requires Node >=22.23.4 (e2e:prep builds the site)
           skip-ruby: 'false'
 
       - name: Install Playwright browsers

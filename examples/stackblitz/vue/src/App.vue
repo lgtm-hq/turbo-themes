@@ -94,9 +94,7 @@ watch(theme, (newTheme) => {
       </div>
     </div>
 
-    <p class="footer">
-      Current theme: <code>{{ theme }}</code>
-    </p>
+    <p class="footer">Current theme: <code>{{ theme }}</code></p>
   </div>
 </template>
 

@@ -28,18 +28,24 @@ jobs:
   # separately by release-publish-pr.yml (reusable-sbom release-assets mode).
   sbom:
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@b830ca6972f0c9cbaeb1363283de594f68d66acf # v0.87.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@d9e2ca3a4a7646bf7b4a810567db65a781267ce6 # v0.116.5
     with:
       job-name: '📋 Generate & Sign SBOM'
       target: .
       target-type: dir
       scan-vulnerabilities: false
       create-attestation: true
-      tooling-ref: 'b830ca6972f0c9cbaeb1363283de594f68d66acf' # v0.87.0
+      tooling-ref: 'd9e2ca3a4a7646bf7b4a810567db65a781267ce6' # v0.116.5
       egress-policy: block
       egress-preset: sbom
     permissions:
-      contents: write
+      # reusable-sbom.yml requests contents: read in every job (release
+      # upload lives in reusable-sbom-release-upload.yml), so write is not
+      # granted here.
+      contents: read
+      # actions: read: lgtm-ci v0.116.5 requests it on SARIF/attestation
+      # jobs (lgtm-ci #1387); a reusable job cannot exceed the caller grant.
+      actions: read
       security-events: write
       id-token: write
       attestations: write
@@ -57,7 +63,7 @@ jobs:
     steps:
       - name: Harden Runner
         if: ${{ !env.ACT }}
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -145,7 +151,7 @@ jobs:
     steps:
       - name: Harden Runner
         if: ${{ !env.ACT }}
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: block
           allowed-endpoints: >
