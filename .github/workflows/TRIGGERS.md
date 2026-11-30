@@ -278,8 +278,32 @@ Publish to npm and create GitHub release
   `github-release`, then `sbom-release-upload` (lgtm-ci
   `reusable-sbom-release-upload.yml`). `sbom-release-verify` reads the release back
   from the API and `sbom-signature-verify` verifies the published signatures again
+- Every SBOM job reads the one artifact the `sbom` job uploaded, by its
+  `artifact-id` output. `sbom-signature-precheck` outputs the `sha256sum` lines of
+  the files it verified (`scripts/ci/sbom-expected-digests.sh`); the uploader gets
+  them as `expected-digests` with `require-expected-digests: true` and uploads
+  nothing unless the artifact holds exactly those files with those bytes (lgtm-ci
+  v0.117.0, #1536). `replace-existing-assets` stays at its default, `false`
 - An SBOM failure holds back the GitHub release too; fix it and re-run the failed
   jobs
+
+**Re-runs after the SBOMs are attached:** use "Re-run failed jobs". It keeps the
+`sbom` job's artifact and the verified digests: assets already on the release with the
+same bytes are left alone and missing ones are uploaded. "Re-run all jobs" generates
+and signs new SBOMs, whose bytes differ (timestamps, document IDs, signatures), so the
+upload fails with `release '<tag>' already has an asset '<name>' with different bytes`
+and changes nothing. If a failed upload left an asset in state `starter` or `open`,
+delete that asset with `gh release delete-asset <tag> <name>` and re-run the failed
+jobs.
+
+**To replace a release's SBOMs on purpose:** delete the six SBOM assets with
+`gh release delete-asset <tag> <name>`, then "Re-run all jobs" on the tag's original
+run (it keeps the tag's ref and commit, which the release body's `cosign` command
+names). That run also runs `github-release` again, which rewrites the release body
+from the same template. The new files go through the same checks and are uploaded to
+the now empty slots. Do not set `replace-existing-assets: true` in the workflow: it deletes each asset
+before uploading its replacement, so a failed upload leaves the release without it, and
+every later full re-run would replace verified files without review.
 
 **If a post-upload SBOM check fails:** the uploaded files stay attached; nothing
 deletes release assets automatically. The run is red at `🔎 Verify SBOM Release
@@ -287,7 +311,8 @@ Assets` or `🔏 Verify SBOM Signatures`, and its log names each failing asset. 
 `gh release view <tag> --json assets` with the run's checked manifest (the
 `🧾 Check SBOM Artifact` log), delete any wrong asset by hand with
 `gh release delete-asset <tag> <name>`, and track re-attaching the SBOMs in an issue.
-Re-running the whole workflow is not the fix: it rewrites the release body.
+Re-running the whole workflow is not the fix: it rewrites the release body, and while
+the assets are still attached its upload fails on the regenerated files' bytes.
 
 **Optimization:** Skips redundant quality gates (trust-and-skip pattern) **Fresh
 Build:** Ensures published package matches exact tagged code

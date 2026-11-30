@@ -13,7 +13,7 @@ const WORKFLOWS = join(ROOT, '.github/workflows');
 const GATE_FILE = 'quality-all-checks-gate.yml';
 const REUSABLE = 'lgtm-hq/lgtm-ci/.github/workflows/reusable-all-checks-gate.yml';
 const REUSABLE_JOB_NAME = '✅ All Checks Passed';
-const REUSABLE_NAME_READ_AT = 'd9e2ca3a4a7646bf7b4a810567db65a781267ce6'; // v0.116.5
+const REUSABLE_NAME_READ_AT = '968daa8e7407e9350fa58aebe35bce420f26356a'; // v0.117.0
 const REQUIRED_CONTEXT = 'gate / ✅ All Checks Passed';
 
 type Job = {

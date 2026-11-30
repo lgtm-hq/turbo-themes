@@ -290,6 +290,20 @@ Creates a git tag (for example, `v0.4.0`) from the approved version PR when
 Tag-triggered publish workflow that re-runs quality and build checks, generates SBOMs,
 publishes to npm, and creates the GitHub release.
 
+The SBOM files are checked and their signatures verified before anything is uploaded.
+The upload is bound to those files: lgtm-ci's uploader takes the `sbom` job's artifact
+by ID and uploads only files whose SHA-256 the pre-upload verification recorded (#1536).
+It never replaces an asset that is already on the release with different bytes.
+
+**Recovery:** after a failed SBOM job, re-run the failed run with "Re-run failed jobs".
+It reuses the verified artifact; assets already attached with the same bytes are skipped
+and missing ones are uploaded. Do not use "Re-run all jobs" once SBOM files are
+attached: it generates new SBOMs with different bytes, and the upload fails without
+changing the release. To replace a release's SBOMs on purpose, delete the six SBOM
+assets (`gh release delete-asset <tag> <name>`) and then "Re-run all jobs" on the tag's
+original run. [TRIGGERS.md](../.github/workflows/TRIGGERS.md#release-publish-pryml) has
+the details, including incomplete assets left by a failed upload.
+
 ### `.github/workflows/publish-python.yml`
 
 Tag-triggered PyPI publish. The `build` job builds the wheel and sdist without a

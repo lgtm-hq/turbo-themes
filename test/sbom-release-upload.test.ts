@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { load } from 'js-yaml';
 import { describe, expect, test } from 'vitest';
+import { scrubbedEnv } from './helpers/scrubbed-env';
 
 // Issue #1342: release-publish-pr.yml generates and signs the SBOMs with
 // lgtm-ci's reusable-sbom.yml, which since lgtm-ci #770 only uploads them as a
@@ -23,6 +24,8 @@ import { describe, expect, test } from 'vitest';
 // release. The uploader is lgtm-ci's and is tested there. These tests pin the
 // caller wiring and this repository's checks around it. That the assets land
 // on a release and their signatures verify can only be proven by a real run.
+// The binding of the upload to the verified files (#1536) is tested in
+// sbom-release-binding.test.ts.
 
 const ROOT = join(__dirname, '..');
 const WORKFLOWS = join(ROOT, '.github/workflows');
@@ -34,6 +37,7 @@ const VERIFY = join(SCRIPTS, 'verify-sbom-release-assets.sh');
 const SIGNATURES = join(SCRIPTS, 'verify-sbom-release-signatures.sh');
 const CORE = join(SCRIPTS, 'verify-sbom-file-signatures.sh');
 const LIB = join(SCRIPTS, 'sbom-release-lib.sh');
+const DIGESTS = join(SCRIPTS, 'sbom-expected-digests.sh');
 const GENERATOR = 'lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml';
 const UPLOADER = 'lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom-release-upload.yml';
 const RAW_TAG = "${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}";
@@ -144,7 +148,7 @@ describe(`${FILE}: SBOM upload (issue #1342)`, () => {
     const callers = files.filter((f) => readFileSync(join(WORKFLOWS, f), 'utf8').includes(UPLOADER));
     expect(callers).toEqual([FILE]);
     expect(upload.uses).toBe(`${UPLOADER}@${PIN}`);
-    expect(raw).toContain(`${UPLOADER}@d9e2ca3a4a7646bf7b4a810567db65a781267ce6 # v0.116.5`);
+    expect(raw).toContain(`${UPLOADER}@968daa8e7407e9350fa58aebe35bce420f26356a # v0.117.0`);
   });
 
   test('uploads only after the release exists and the artifact passed both checks', () => {
@@ -156,7 +160,7 @@ describe(`${FILE}: SBOM upload (issue #1342)`, () => {
       'sbom-signature-precheck',
     ]);
     expect(check.needs).toEqual(['sbom']);
-    expect(jobs['sbom-signature-precheck'].needs).toEqual(['resolve-tag', 'sbom-artifact-check']);
+    expect(jobs['sbom-signature-precheck'].needs).toEqual(['resolve-tag', 'sbom', 'sbom-artifact-check']);
     expect(jobs.sbom.uses?.split('@')[0]).toBe(GENERATOR);
     expect(jobs.sbom.with?.mode).toBe('release-assets');
     expect(jobs.sbom.with?.sign).toBe(true);
@@ -184,15 +188,6 @@ describe(`${FILE}: SBOM upload (issue #1342)`, () => {
     ]);
   });
 
-  test('the generator, the checks and the uploader name the same artifact', () => {
-    expect(jobs.sbom.with?.['artifact-name']).toBe('sbom-release-assets');
-    expect(stepUsing(check, 'actions/download-artifact')?.with?.name).toBe('sbom-release-assets');
-    expect(stepUsing(jobs['sbom-signature-precheck'], 'actions/download-artifact')?.with?.name).toBe(
-      'sbom-release-assets',
-    );
-    expect(upload.with?.['artifact-name']).toBe('sbom-release-assets');
-  });
-
   test('the upload job holds only contents: write and no secrets', () => {
     expect(wf.permissions).toEqual({ contents: 'read' });
     expect(upload.permissions).toEqual({ contents: 'write' });
@@ -207,12 +202,17 @@ describe(`${FILE}: SBOM upload (issue #1342)`, () => {
 
   test('the upload job blocks egress to the reusable preset and runs nothing of this repository', () => {
     expect(upload.steps).toBeUndefined();
-    expect(upload.with).toEqual({
-      'artifact-name': 'sbom-release-assets',
-      'release-tag': TAG,
-      'egress-policy': 'block',
-      'egress-preset': 'github-tooling',
-    });
+    expect(upload.with?.['egress-policy']).toBe('block');
+    expect(upload.with?.['egress-preset']).toBe('github-tooling');
+    expect(Object.keys(upload.with ?? {}).sort()).toEqual([
+      'artifact-id',
+      'artifact-name',
+      'egress-policy',
+      'egress-preset',
+      'expected-digests',
+      'release-tag',
+      'require-expected-digests',
+    ]);
   });
 
   test('the artifact check is read-only, needs only github.com and outputs the digests', () => {
@@ -249,6 +249,7 @@ describe(`${FILE}: read-back and signatures (issue #1342)`, () => {
     expect(harden?.with?.['disable-sudo-and-containers']).toBe(true);
     expect(sparse(pre)).toEqual([
       'scripts/ci/check-sbom-artifact.sh',
+      'scripts/ci/sbom-expected-digests.sh',
       'scripts/ci/sbom-release-lib.sh',
       'scripts/ci/verify-sbom-file-signatures.sh',
     ]);
@@ -326,7 +327,7 @@ describe(`${FILE}: read-back and signatures (issue #1342)`, () => {
   });
 
   test('every new script is executable', () => {
-    for (const script of [RESOLVE, CHECK, VERIFY, SIGNATURES, CORE, LIB]) {
+    for (const script of [RESOLVE, CHECK, VERIFY, SIGNATURES, CORE, LIB, DIGESTS]) {
       expect(statSync(script).mode & 0o111, script).not.toBe(0);
     }
   });
@@ -348,7 +349,7 @@ const fakeBin = (scripts: Record<string, string>): string => {
 const runScript = (script: string, args: string[], env: Record<string, string> = {}, bin?: string) =>
   spawnSync('bash', [script, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, GITHUB_OUTPUT: '', ...env, PATH: bin ? `${bin}:${process.env.PATH}` : process.env.PATH },
+    env: { ...scrubbedEnv(), GITHUB_OUTPUT: '', ...env, PATH: bin ? `${bin}:${process.env.PATH}` : process.env.PATH },
   });
 
 describe('resolve-release-tag.sh (issue #1342)', { timeout: 30_000 }, () => {

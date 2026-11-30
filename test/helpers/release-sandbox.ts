@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect } from 'vitest';
 import { writeGhStub, writePrepareStubs } from './release-stubs';
+import { scrubbedEnv } from './scrubbed-env';
 
 // Sandbox for the version-PR script tests (#1227). The scripts run against
 // throwaway Git repositories: a bare "remote", a "runner" clone that
@@ -50,26 +51,10 @@ export interface PrState {
   autoMerge?: boolean;
 }
 
-/**
- * Only these variables are inherited. Everything else is dropped: git
- * exports GIT_DIR, GIT_INDEX_FILE and friends to hooks (the pre-commit hook
- * runs this suite), and the scripts read RELEASE_REMOTE, GH_TOKEN, BASH_ENV
- * and more. Inherited, any of them could point a test at a real repository.
- */
-const INHERITED = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL'];
-
-function isolatedEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const key of INHERITED) {
-    if (process.env[key] !== undefined) env[key] = process.env[key];
-  }
-  return env;
-}
-
 /** Environment that isolates git and gh from the developer's machine. */
 function baseEnv(): NodeJS.ProcessEnv {
   return {
-    ...isolatedEnv(),
+    ...scrubbedEnv(),
     PATH: `${join(sandbox, 'bin')}:${process.env.PATH}`,
     GIT_CONFIG_GLOBAL: join(sandbox, 'gitconfig'),
     GIT_CONFIG_NOSYSTEM: '1',

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Purpose: Shared definitions for the SBOM release checks (issue #1342).
 # Sourced by resolve-release-tag.sh, check-sbom-artifact.sh,
+# sbom-expected-digests.sh, verify-sbom-file-signatures.sh,
 # verify-sbom-release-assets.sh and verify-sbom-release-signatures.sh.
 
 # The files reusable-sbom.yml produces for formats
@@ -93,6 +94,30 @@ require_signature_env() {
     echo "::error::WORKFLOW_TRIGGER must be push or workflow_dispatch" >&2
     exit 1
   fi
+}
+
+# Fails unless <dir> passes check-sbom-artifact.sh and its digests equal
+# <manifest>, printing the reason. The manifest must already be valid.
+require_checked_files() {
+  local dir="$1" manifest="$2" found
+  if ! found="$(GITHUB_OUTPUT="" "$(dirname "${BASH_SOURCE[0]}")/check-sbom-artifact.sh" "${dir}")"; then
+    echo "::error::The directory does not hold exactly the six SBOM files" >&2
+    return 1
+  fi
+  if [[ "${found}" != "${manifest}" ]]; then
+    echo "::error::The SBOM files differ from this run's checked artifact" >&2
+    return 1
+  fi
+}
+
+# Prints a valid manifest as sha256sum text lines ("<hex>  <name>"), one per
+# file in SBOM_RELEASE_FILES order: the expected-digests format of lgtm-ci's
+# reusable-sbom-release-upload.yml (v0.117.0, #1536).
+manifest_sha256sum_lines() {
+  local manifest="$1" name
+  for name in "${SBOM_RELEASE_FILES[@]}"; do
+    printf '%s  %s\n' "$(manifest_digest "${manifest}" "${name}")" "${name}"
+  done
 }
 
 # Fails unless the manifest names exactly the expected files, once each.

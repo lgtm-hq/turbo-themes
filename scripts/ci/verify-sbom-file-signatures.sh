@@ -56,14 +56,7 @@ fi
 require_signature_env
 
 # The same structural checks as the artifact check, and the same digests.
-if ! found="$(GITHUB_OUTPUT="" "$(dirname "${BASH_SOURCE[0]}")/check-sbom-artifact.sh" "${assets}")"; then
-  echo "::error::The directory does not hold exactly the six SBOM files" >&2
-  exit 1
-fi
-if [[ "${found}" != "${manifest}" ]]; then
-  echo "::error::The SBOM files differ from this run's checked artifact" >&2
-  exit 1
-fi
+require_checked_files "${assets}" "${manifest}" || exit 1
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
