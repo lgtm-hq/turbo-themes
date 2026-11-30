@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { load } from 'js-yaml';
 import { describe, expect, test } from 'vitest';
 import {
-  analyze,
+  analyze as analyzeRepo,
   loadRepo,
   localActionPath,
   needsReferences,
@@ -19,6 +19,22 @@ import {
 
 const SETUP_ENV = readFileSync(join(__dirname, '../.github/actions/setup-env/action.yml'), 'utf8');
 const SHA = 'a'.repeat(40);
+
+/**
+ * Fixture shorthand: an action key without `/` names a directory under
+ * .github/actions, and `./x` names `x` at the repository root. The detector
+ * itself only takes whole repository-relative paths.
+ */
+const analyze = (repo: Repo): Findings =>
+  analyzeRepo({
+    ...repo,
+    actions: Object.fromEntries(
+      Object.entries(repo.actions).map(([k, v]) => [
+        k.startsWith('./') ? k.slice(2) : k.includes('/') ? k : `.github/actions/${k}`,
+        v,
+      ]),
+    ),
+  });
 
 /** All offender lists flattened, for "reported somewhere" assertions. */
 const offenders = (f: Findings): string[] => [
@@ -258,7 +274,7 @@ describe('issue #1473 detector fixtures', () => {
         join(root, '.github/actions/yaml-ext/action.yaml'),
         `name: s\nruns:\n  using: composite\n  steps:\n${step('actions/cache', { path: 'node_modules', key: 'k' }).replace(/^ {6}/gm, '    ')}`,
       );
-      expect(analyze(loadRepo(root)).nodeModules).not.toEqual([]);
+      expect(analyzeRepo(loadRepo(root)).nodeModules).not.toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -360,7 +376,7 @@ describe('issue #1499 review round 1 (PR #1527)', () => {
       symlinkSync(join(root, 'outside'), join(root, '.github/actions/link'));
       writeFileSync(join(root, '.github/workflows/a.yml'), wf(job(PERMS_OIDC, useLocal('./tools/cache'))));
       writeFileSync(join(root, '.github/workflows/b.yml'), wf(job(PERMS_OIDC, useLocal('./.github/actions/link'))));
-      const f = analyze(loadRepo(root));
+      const f = analyzeRepo(loadRepo(root));
       expect(f.publishingCache.some((s) => s.startsWith('a.yml#j: tools/cache > '))).toBe(true);
       expect(f.unanalysable).toEqual([
         'b.yml#j: uses ./.github/actions/link, which cannot be resolved to a local action in the repository',
@@ -389,5 +405,116 @@ describe('issue #1499 review round 1 (PR #1527)', () => {
     const f = analyze({ workflows: { 'w.yml': text }, actions: {} });
     expect(f.publishingJobs).toContain('w.yml#build');
     expect(f.publishingCache.some((s) => s.startsWith('w.yml#build:'))).toBe(true);
+  });
+});
+
+// Re-check of PR #1527: a root-level action `foo` must not alias
+// `.github/actions/foo`; the detector keys actions by their whole path.
+describe('issue #1499 local action paths are not aliased', () => {
+  const NOOP = composite(RUN('hi'));
+  const CACHE_ACTION = composite(EXACT_CACHE);
+  const PUBLISH_FOO = wf(job(PERMS_OIDC, '      - uses: ./.github/actions/foo\n'));
+  const CALLS_ROOT_FOO = composite('      - uses: ./foo\n');
+
+  test.each([
+    ['the .github/actions entry first', { '.github/actions/foo': CACHE_ACTION, foo: NOOP }],
+    ['the root entry first', { foo: NOOP, '.github/actions/foo': CACHE_ACTION }],
+  ])('a root-level foo does not hide .github/actions/foo (%s)', (_name, actions) => {
+    const f = analyzeRepo({
+      workflows: { 'w.yml': PUBLISH_FOO },
+      actions: { ...actions, '.github/actions/other': CALLS_ROOT_FOO },
+    });
+    expect(f.publishingCache.some((x) => x.startsWith('w.yml#j: .github/actions/foo > '))).toBe(true);
+  });
+
+  const onDisk = (files: Record<string, string>, check: (f: Findings) => void): void => {
+    const root = mkdtempSync(join(tmpdir(), 'ci-cache-safety-'));
+    try {
+      mkdirSync(join(root, '.github/workflows'), { recursive: true });
+      for (const [path, text] of Object.entries(files)) {
+        mkdirSync(join(root, path, '..'), { recursive: true });
+        writeFileSync(join(root, path), text);
+      }
+      check(analyzeRepo(loadRepo(root)));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  test('loaded from disk, a root-level foo does not hide .github/actions/foo', () => {
+    onDisk(
+      {
+        '.github/workflows/w.yml': PUBLISH_FOO,
+        '.github/actions/foo/action.yml': CACHE_ACTION,
+        '.github/actions/other/action.yml': CALLS_ROOT_FOO,
+        'foo/action.yml': NOOP,
+      },
+      (f) => {
+        expect(f.publishingCache.some((x) => x.startsWith('w.yml#j: .github/actions/foo > '))).toBe(true);
+        expect(f.unanalysable).toEqual([]);
+      },
+    );
+  });
+
+  test('a root-level noop ./foo is accepted', () => {
+    onDisk({ '.github/workflows/w.yml': wf(job(PERMS_OIDC, '      - uses: ./foo\n')), 'foo/action.yml': NOOP }, (f) => {
+      expect(offenders(f)).toEqual([]);
+    });
+  });
+
+  test('a root-level ./foo with a cache step in a publishing job is reported', () => {
+    onDisk({ '.github/workflows/w.yml': wf(job(PERMS_OIDC, '      - uses: ./foo\n')), 'foo/action.yml': CACHE_ACTION }, (f) => {
+      expect(f.publishingCache.some((x) => x.startsWith('w.yml#j: foo > '))).toBe(true);
+    });
+  });
+
+  test('a single-segment root action ./tools is expanded', () => {
+    onDisk({ '.github/workflows/w.yml': wf(job(PERMS_OIDC, '      - uses: ./tools\n')), 'tools/action.yml': CACHE_ACTION }, (f) => {
+      expect(f.publishingCache.some((x) => x.startsWith('w.yml#j: tools > '))).toBe(true);
+      expect(f.unanalysable).toEqual([]);
+    });
+  });
+
+  test('a symlinked action.yml does not fall through to a harmless action.yaml', () => {
+    const root = mkdtempSync(join(tmpdir(), 'ci-cache-safety-'));
+    try {
+      mkdirSync(join(root, '.github/workflows'), { recursive: true });
+      mkdirSync(join(root, 'tools/x'), { recursive: true });
+      writeFileSync(join(root, 'hidden.yml'), CACHE_ACTION);
+      symlinkSync(join(root, 'hidden.yml'), join(root, 'tools/x/action.yml'));
+      writeFileSync(join(root, 'tools/x/action.yaml'), NOOP);
+      writeFileSync(join(root, '.github/workflows/w.yml'), wf(job(PERMS_OIDC, '      - uses: ./tools/x\n')));
+      expect(analyzeRepo(loadRepo(root)).unanalysable).toEqual([
+        'w.yml#j: uses ./tools/x, which cannot be resolved to a local action in the repository',
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('actions with the same basename in different directories keep their own content', () => {
+    onDisk(
+      {
+        '.github/workflows/w.yml': wf(job(PERMS_OIDC, '      - uses: ./a/x\n      - uses: ./b/x\n')),
+        'a/x/action.yml': CACHE_ACTION,
+        'b/x/action.yml': NOOP,
+      },
+      (f) => {
+        expect(f.publishingCache.filter((x) => x.startsWith('w.yml#j: a/x > '))).not.toEqual([]);
+        expect(f.publishingCache.filter((x) => x.startsWith('w.yml#j: b/x > '))).toEqual([]);
+        expect(f.unanalysable).toEqual([]);
+      },
+    );
+    onDisk(
+      {
+        '.github/workflows/w.yml': wf(job(PERMS_OIDC, '      - uses: ./a/x\n      - uses: ./b/x\n')),
+        'a/x/action.yml': NOOP,
+        'b/x/action.yml': CACHE_ACTION,
+      },
+      (f) => {
+        expect(f.publishingCache.filter((x) => x.startsWith('w.yml#j: a/x > '))).toEqual([]);
+        expect(f.publishingCache.filter((x) => x.startsWith('w.yml#j: b/x > '))).not.toEqual([]);
+      },
+    );
   });
 });

@@ -35,9 +35,9 @@ export type Repo = {
   /** Workflow file name -> YAML text. */
   workflows: Record<string, string>;
   /**
-   * Local action -> YAML text of its action.yml or action.yaml. A bare name
-   * is the directory under .github/actions; a key containing `/` is the
-   * action's directory relative to the repository root.
+   * Local action directory, relative to the repository root and normalised
+   * (`.github/actions/setup-env`, `tools/x`, `.` for the root) -> YAML text
+   * of its action.yml or action.yaml.
    */
   actions: Record<string, string>;
   /** Parsed .github/pages-bundle-manifest.json, if any. */
@@ -102,8 +102,6 @@ export function localActionPath(uses: string): string | undefined {
   return p === '..' || p.startsWith('../') || p.startsWith('/') ? undefined : p;
 }
 
-/** The map key for a `Repo.actions` entry. */
-const actionKey = (k: string): string => (k.includes('/') || k === '.' ? (localActionPath(`./${k}`) ?? k) : `${ACTIONS_DIR}/${k}`);
 
 const isExpr = (v: unknown): boolean => typeof v === 'string' && v.includes('${{');
 /** On, or an expression that could evaluate to on. */
@@ -269,7 +267,7 @@ function usesIn(value: unknown): string[] {
   return Object.entries(value).flatMap(([k, v]) => (k === 'uses' && typeof v === 'string' ? [v] : usesIn(v)));
 }
 
-/** The action.yml or action.yaml of a repository directory, if no path component is a symlink. */
+/** The action file GitHub would use in a repository directory, if neither it nor any path component is a symlink. */
 function readLocalAction(root: string, dir: string): string | undefined {
   let at = root;
   for (const part of dir === '.' ? [] : dir.split('/')) {
@@ -277,9 +275,11 @@ function readLocalAction(root: string, dir: string): string | undefined {
     const st = lstatSync(at, { throwIfNoEntry: false });
     if (!st || st.isSymbolicLink() || !st.isDirectory()) return undefined;
   }
+  // GitHub uses action.yml when it exists in any form, so a symlinked or
+  // unreadable action.yml never falls through to action.yaml.
   for (const name of ['action.yml', 'action.yaml']) {
     const st = lstatSync(join(at, name), { throwIfNoEntry: false });
-    if (st?.isFile()) return readFileSync(join(at, name), 'utf8');
+    if (st) return st.isFile() ? readFileSync(join(at, name), 'utf8') : undefined;
   }
   return undefined;
 }
@@ -301,10 +301,10 @@ export function loadRepo(root: string): Repo {
     for (const d of readdirSync(actDir, { withFileTypes: true })) {
       if (!d.isDirectory()) continue;
       const text = readLocalAction(root, `${ACTIONS_DIR}/${d.name}`);
-      if (text !== undefined) actions[d.name] = text;
+      if (text !== undefined) actions[`${ACTIONS_DIR}/${d.name}`] = text;
     }
   }
-  const seen = new Set(Object.keys(actions).map(actionKey));
+  const seen = new Set(Object.keys(actions));
   const pending = [...Object.values(workflows), ...Object.values(actions)];
   for (let text = pending.pop(); text !== undefined; text = pending.pop()) {
     for (const uses of usesIn(load(text))) {
@@ -328,7 +328,11 @@ export function loadRepo(root: string): Repo {
  * (issue #1347).
  */
 export function analyze(repo: Repo): Findings {
-  const actions = new Map(Object.entries(repo.actions).map(([name, text]) => [actionKey(name), load(text) as Action]));
+  // Keys are whole repository-relative paths, so `./foo` and
+  // `./.github/actions/foo` never share an entry.
+  const actions = new Map(
+    Object.entries(repo.actions).map(([path, text]) => [localActionPath(`./${path}`) ?? path, load(text) as Action]),
+  );
   const wfs = Object.entries(repo.workflows).map(([file, text]) => ({ file, wf: load(text) as Workflow }));
   const findings: Findings = {
     nodeModules: [],

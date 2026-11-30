@@ -28,7 +28,7 @@ const repo = loadRepo(ROOT);
 const findings = analyze(repo);
 
 type Step = { uses?: string; if?: string; with?: Record<string, unknown> };
-const setupEnv = load(repo.actions['setup-env']) as {
+const setupEnv = load(repo.actions['.github/actions/setup-env']) as {
   inputs: Record<string, { default?: string }>;
   runs: { steps: Step[] };
 };
@@ -129,7 +129,7 @@ describe('job classification (issue #1473)', () => {
     expect(findings.defaultPermissions).toEqual([]);
   });
 
-  test("every publishing job's dependencies can be traced", () => {
+  test('no job has dependencies or local actions the detector cannot read', () => {
     expect(findings.unanalysable).toEqual([]);
   });
 });
