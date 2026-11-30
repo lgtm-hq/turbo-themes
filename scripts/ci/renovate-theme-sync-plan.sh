@@ -69,8 +69,9 @@ if [[ "$current_head" != "$HEAD_SHA" ]]; then
   exit 0
 fi
 
-# Map of path -> blob SHA at the head commit. Only regular files count; any
-# other entry type at an allowlisted path is replaced by the regular file.
+# Map of path -> blob SHA at the head commit. Only regular files count; a
+# path that is missing, or is any other entry type (a symlink, say), is not
+# in the map and is refused below.
 head_listing="$(gh api "repos/${REPOSITORY}/contents/${PACKS_DIR}?ref=${HEAD_SHA}" \
   --jq '.[] | select(.type == "file") | [.path, .sha] | @tsv')"
 declare -A head_blobs=()
@@ -87,7 +88,7 @@ while IFS= read -r path; do
     # A sync only rewrites files that already exist. A new pack file is added
     # by a person together with its importer, never by a dependency bump, so
     # a path missing at the head is refused rather than signed and committed.
-    echo "::error::${path} does not exist at ${HEAD_SHA}; refusing to add new files" >&2
+    echo "::error::${path} is not a regular file at ${HEAD_SHA}; refusing to add new files" >&2
     exit 1
   fi
   local_sha="$(git hash-object --no-filters -- "$path")"
