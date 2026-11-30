@@ -28,6 +28,29 @@ describe('gha-expression helper', () => {
     expect(evaluate(expression, ctx)).toBe(expected);
   });
 
+  test('! binds tighter than == (GitHub operator precedence)', () => {
+    // (!'labeled') == 'opened' -> false == 'opened'; GitHub coerces, this
+    // helper refuses the mixed comparison rather than guess.
+    expect(() => evaluate("!github.event.action == 'opened'", ctx)).toThrow(/mixed types/);
+    expect(evaluate('!github.event.missing == true', ctx)).toBe(true);
+    expect(evaluate('!github.event.action == false', ctx)).toBe(true);
+    expect(evaluate("!(github.event.action == 'opened')", ctx)).toBe(true);
+  });
+
+  test.each([
+    ['7 == ' + "'7'"],
+    ["github.event.pull_request.number == '7'"],
+    ["true == 'true'"],
+    ["contains(github.event.pull_request.labels.*.name, 7)"],
+  ])('refuses a mixed-type comparison instead of answering wrongly: %s', (expression) => {
+    expect(() => evaluate(expression, ctx)).toThrow(/mixed types/);
+  });
+
+  test('null and a missing property still compare equal', () => {
+    expect(evaluate('github.event.nothing == null', ctx)).toBe(true);
+    expect(evaluate('github.event.nothing != null', ctx)).toBe(false);
+  });
+
   test('an absent condition runs the job', () => {
     expect(jobRuns(undefined, ctx)).toBe(true);
     expect(jobRuns("''", ctx)).toBe(false);

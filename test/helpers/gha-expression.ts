@@ -79,9 +79,25 @@ function truthy(value: Value): boolean {
   return !(value === null || value === undefined || value === false || value === 0 || value === '');
 }
 
+function kind(value: Value): string {
+  if (value === null || value === undefined) return 'null';
+  if (Array.isArray(value)) return 'array';
+  return typeof value;
+}
+
+/**
+ * GitHub's `==`: strings compare case-insensitively, objects and arrays only
+ * by identity. Operands of different types are coerced to numbers by GitHub
+ * (`7 == '7'`, `null == ''` and `false == 0` are all true); this helper does
+ * not reimplement that coercion and throws instead, so a condition that
+ * relies on it fails the test rather than getting a silently wrong answer.
+ */
 function equal(a: Value, b: Value): boolean {
-  if (typeof a === 'string' && typeof b === 'string') return a.toLowerCase() === b.toLowerCase();
-  if ((a === null || a === undefined) && (b === null || b === undefined)) return true;
+  const ka = kind(a);
+  const kb = kind(b);
+  if (ka !== kb) throw new Error(`unsupported comparison of mixed types (${ka} == ${kb})`);
+  if (ka === 'null') return true;
+  if (ka === 'string') return (a as string).toLowerCase() === (b as string).toLowerCase();
   return a === b;
 }
 
@@ -130,12 +146,25 @@ export function evaluate(expression: string, context: Record<string, Value>): Va
     return left;
   }
 
+  // Precedence, tightest first, as in GitHub: `!`, then `==`/`!=`, then
+  // `&&`, then `||`. So `!a == b` is `(!a) == b`.
   function parseAnd(): Value {
-    let left = parseUnary();
+    let left = parseComparison();
     while (isOp('&&')) {
       pos += 1;
-      const right = parseUnary();
+      const right = parseComparison();
       left = truthy(left) ? right : left;
+    }
+    return left;
+  }
+
+  function parseComparison(): Value {
+    const left = parseUnary();
+    if (isOp('==') || isOp('!=')) {
+      const op = (peek() as Token).value;
+      pos += 1;
+      const right = parseUnary();
+      return op === '==' ? equal(left, right) : !equal(left, right);
     }
     return left;
   }
@@ -145,18 +174,7 @@ export function evaluate(expression: string, context: Record<string, Value>): Va
       pos += 1;
       return !truthy(parseUnary());
     }
-    return parseComparison();
-  }
-
-  function parseComparison(): Value {
-    const left = parsePrimary();
-    if (isOp('==') || isOp('!=')) {
-      const op = (peek() as Token).value;
-      pos += 1;
-      const right = parsePrimary();
-      return op === '==' ? equal(left, right) : !equal(left, right);
-    }
-    return left;
+    return parsePrimary();
   }
 
   function parsePrimary(): Value {

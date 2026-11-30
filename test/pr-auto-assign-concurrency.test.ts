@@ -69,17 +69,18 @@ type Run = { event: Event; triggered: boolean; jobRuns: boolean; cancelled: bool
  * in-progress run when cancel-in-progress is true, and always cancels an
  * older pending run (a group holds one running and one pending run).
  */
-function replay(events: Event[]): Run[] {
+function replay(events: Event[], wf: Workflow = workflow): Run[] {
+  const [, wfJob] = Object.entries(wf.jobs)[0];
   const runs: Run[] = [];
   const groups = new Map<string, Run[]>();
   events.forEach((event, i) => {
     const ctx = context(event, 1000 + i);
-    const triggered = workflow.on.pull_request_target.types.includes(event.action);
+    const triggered = wf.on.pull_request_target.types.includes(event.action);
     const run: Run = { event, triggered, jobRuns: false, cancelled: false };
     runs.push(run);
     if (!triggered) return;
-    run.jobRuns = jobRuns(job.if, ctx);
-    for (const level of [settings(workflow.concurrency, ctx), run.jobRuns ? settings(job.concurrency, ctx) : null]) {
+    run.jobRuns = jobRuns(wfJob.if, ctx);
+    for (const level of [settings(wf.concurrency, ctx), run.jobRuns ? settings(wfJob.concurrency, ctx) : null]) {
       if (level === null) continue;
       const members = (groups.get(level.group) ?? []).filter((r) => !r.cancelled);
       const [running, ...pending] = members;
@@ -97,6 +98,34 @@ describe(`${WORKFLOW} (issue #1352)`, () => {
   test('still assigns on opened and re-checks on labeled', () => {
     expect(workflow.on.pull_request_target.types).toEqual(['opened', 'labeled']);
     expect(job.uses).toMatch(/^lgtm-hq\/lgtm-ci\/\.github\/workflows\/reusable-pr-auto-assign\.yml@[0-9a-f]{40}$/);
+  });
+
+  // What guards the behaviour: the workflow declares no concurrency group at
+  // either level (asserted directly below) and the job condition skips a
+  // `labeled` event on an assigned PR. The burst replays below can only fail
+  // if a group comes back; the next test proves the replay does catch that.
+  test('declares no concurrency group at workflow or job level', () => {
+    expect(workflow).not.toHaveProperty('concurrency');
+    expect(job).not.toHaveProperty('concurrency');
+  });
+
+  test.each([
+    ['cancel-in-progress true (the old workflow)', true, [true, true, false]],
+    ['cancel-in-progress false (pending runs are still replaced)', false, [false, true, false]],
+  ])('the replay detects cancellation under a per-PR group with %s', (_, cancel, expected) => {
+    const grouped: Workflow = {
+      ...workflow,
+      concurrency: { group: 'pr-auto-assign-${{ github.event.pull_request.number }}', 'cancel-in-progress': cancel },
+    };
+    const runs = replay(
+      [
+        { action: 'opened', pr: pr() },
+        { action: 'labeled', pr: pr(['dependencies']) },
+        { action: 'labeled', pr: pr(['dependencies', 'renovate']) },
+      ],
+      grouped,
+    );
+    expect(runs.map((r) => r.cancelled)).toEqual(expected);
   });
 
   test('a Renovate burst (opened, then two labels) cancels no run', () => {
