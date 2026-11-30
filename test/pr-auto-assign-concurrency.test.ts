@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { load } from 'js-yaml';
 import { describe, expect, test } from 'vitest';
-import { evaluate, jobRuns } from './helpers/gha-expression';
+import { jobRuns, render } from './helpers/gha-expression';
 
 // Issue #1352: opened/labeled bursts on one PR must not cancel an admitted
 // assignment run. With a per-PR concurrency group and cancel-in-progress, the
@@ -45,10 +45,6 @@ function context(event: Event, runId: number): Record<string, unknown> {
       },
     },
   };
-}
-
-function render(template: string, ctx: Record<string, unknown>): string {
-  return template.replace(/\$\{\{([\s\S]*?)\}\}/g, (_, expr: string) => String(evaluate(expr, ctx)));
 }
 
 function settings(c: Concurrency, ctx: Record<string, unknown>): { group: string; cancel: boolean } | null {

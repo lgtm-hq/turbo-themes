@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { evaluate, jobRuns } from './helpers/gha-expression';
+import { evaluate, jobRuns, render } from './helpers/gha-expression';
 
 const ctx = {
   github: {
@@ -58,5 +58,46 @@ describe('gha-expression helper', () => {
 
   test.each(['format(1)', "github.event.action > 'a'", "'open", 'a b', '('])('rejects %s', (expression) => {
     expect(() => evaluate(expression, ctx)).toThrow();
+  });
+});
+
+describe('gha-expression helper: step outputs with missing as empty string', () => {
+  const steps = { steps: { a: { outcome: 'failure', outputs: { n: '7' } }, b: { outcome: 'skipped', outputs: {} } } };
+  const asEmpty = { missing: '' };
+
+  test.each([
+    ["steps.b.outputs.n != 'true'", true],
+    ["steps.b.outputs.n == ''", true],
+    ["steps.nothing.outputs.n == ''", true],
+    ['steps.b.outputs.n || steps.a.outputs.n', '7'],
+    ['steps.b.outputs.n || steps.nothing.outputs.n', ''],
+    ["steps.a.outcome == 'failure' || steps.b.outcome == 'failure'", true],
+  ])('%s', (expression, expected) => {
+    expect(evaluate(expression, steps, asEmpty)).toBe(expected);
+  });
+
+  test('without the option a missing output stays null and a string comparison is refused', () => {
+    expect(evaluate('steps.b.outputs.n', steps)).toBeUndefined();
+    expect(() => evaluate("steps.b.outputs.n != 'true'", steps)).toThrow(/mixed types/);
+  });
+
+  test('jobRuns accepts the same option', () => {
+    expect(jobRuns("steps.b.outputs.n != 'true'", steps, asEmpty)).toBe(true);
+  });
+});
+
+describe('gha-expression helper: render', () => {
+  test.each([
+    ['release/version-${{ steps.a.outputs.n }}', 'release/version-7'],
+    ['${{ steps.b.outputs.n || steps.a.outputs.n }}', '7'],
+    ['plain', 'plain'],
+    ['${{ steps.b.outputs.n }}', ''],
+  ])('%s', (template, expected) => {
+    const steps = { steps: { a: { outputs: { n: '7' } }, b: { outputs: {} } } };
+    expect(render(template, steps, { missing: '' })).toBe(expected);
+  });
+
+  test('renders a null result as an empty string, as Actions does', () => {
+    expect(render('x${{ github.nothing }}y', { github: {} })).toBe('xy');
   });
 });
