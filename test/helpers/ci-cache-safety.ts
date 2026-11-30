@@ -147,10 +147,11 @@ export function loadRepo(root: string): Repo {
 }
 
 /**
- * @param exceptions `<workflow file>#<job>` -> setup-env `cache` value allowed
- *   in that publishing job (its cache step is then not flagged).
+ * Apply the cache rules. Publishing jobs get no exceptions: the last one, the
+ * PyPI publish job's Bun package cache, ended with the build/publish split
+ * (issue #1347).
  */
-export function analyze(repo: Repo, exceptions: Record<string, string> = {}): Findings {
+export function analyze(repo: Repo): Findings {
   const actions = new Map(Object.entries(repo.actions).map(([name, text]) => [name, load(text) as Action]));
   const wfs = Object.entries(repo.workflows).map(([file, text]) => ({ file, wf: load(text) as Workflow }));
   const findings: Findings = {
@@ -231,7 +232,6 @@ export function analyze(repo: Repo, exceptions: Record<string, string> = {}): Fi
       if (isCredential) findings.credentialJobs.push(key);
 
       const steps = expandSteps(job.steps ?? [], actions);
-      const allowed = Object.prototype.hasOwnProperty.call(exceptions, key) ? exceptions[key] : undefined;
       for (const s of steps) {
         const w = s.with ?? {};
         const where = `${key}: ${[...s.origin, s.name ?? usesOf(s)].join(' > ')}`;
@@ -247,8 +247,7 @@ export function analyze(repo: Repo, exceptions: Record<string, string> = {}): Fi
           findings.publishingCache.push(`${where}: ${why}`);
         };
         const u = usesOf(s);
-        const fromAllowedSetupEnv = allowed !== undefined && s.origin[0] === 'setup-env';
-        if (isCacheStep(s) && !(fromAllowedSetupEnv && u === 'actions/cache')) flag(`uses ${u}`);
+        if (isCacheStep(s)) flag(`uses ${u}`);
         else if (u === 'oven-sh/setup-bun') {
           if (!definitelyOn(w['no-cache'])) flag('needs no-cache: true');
         } else if (u === 'actions/setup-node') {
@@ -264,7 +263,7 @@ export function analyze(repo: Repo, exceptions: Record<string, string> = {}): Fi
           if (!definitelyOff(w['enable-cache'])) flag('needs enable-cache: false');
         } else if (u === './.github/actions/setup-env') {
           const mode = String(w.cache ?? 'false');
-          if (mode !== 'false' && allowed !== mode) flag(`has cache: ${mode}`);
+          if (mode !== 'false') flag(`has cache: ${mode}`);
         } else if (w.cache !== undefined && !definitelyOff(w.cache) && !LOCAL_ACTION.test(s.uses ?? '')) {
           flag('sets a cache input');
         }

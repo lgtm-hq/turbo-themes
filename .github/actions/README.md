@@ -23,8 +23,6 @@ setup.
   restores and saves the Bun binary, the Bun package download cache, uv and Bundler;
   opt in only in a job that holds no registry, Pages or App credential and whose output
   is not published, with a one-line comment above the input saying why.
-  `bun-packages` restores only the Bun package download cache and is an exception
-  that must be justified next to the step (see `publish-python.yml`).
 
 **Cache safety (issue #1473):** an Actions cache entry is trusted by key alone, and
 anything that can write the default branch's cache scope can plant one. `node_modules`
@@ -51,7 +49,7 @@ these rules over every workflow, local action and the Pages manifest.
 2. Sets up Node.js and, unless `skip-ruby` is set, Ruby (bundler cache only when
    `cache: true`)
 3. Installs uv and Python, then the CI dependencies
-4. Restores the Bun package download cache when `cache` is `true` or `bun-packages`
+4. Restores the Bun package download cache when `cache` is `true`
 5. Installs Node.js dependencies with `bun install --frozen-lockfile` (with retry)
 
 ### `setup-bun`

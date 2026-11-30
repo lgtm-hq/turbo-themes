@@ -1,6 +1,12 @@
 ---
 name: Publish Python Package
 
+# PyPI trusted publishing is registered for this workflow file name: keep the
+# name. Building and publishing are separate jobs (issue #1347): the build job
+# runs every install, build and package hook with no publishing identity and
+# no cache, and the publish job holds the OIDC identity and runs only the
+# upload of the verified artifact.
+
 on:
   workflow_dispatch:
   push:
@@ -10,14 +16,20 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: publish-python-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  publish-python:
-    name: 📦 Publish to PyPI
+  build:
+    name: 🔨 Build Python Package
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: read
-      id-token: write
+    outputs:
+      version: ${{ steps.seal.outputs.version }}
+      sums-sha256: ${{ steps.seal.outputs.sums-sha256 }}
     steps:
       - name: Harden Runner
         if: ${{ !env.ACT }}
@@ -38,12 +50,20 @@ jobs:
             pipelines.actions.githubusercontent.com:443
             pypi.org:443
             raw.githubusercontent.com:443
+            registry.npmjs.org:443
             release-assets.githubusercontent.com:443
-            upload.pypi.org:443
-            uploads.github.com:443
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve release version from tag
+        id: release
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: echo "version=$(./scripts/ci/python-release-version.sh "$REF_TYPE" "$REF_NAME")" >> "$GITHUB_OUTPUT"
 
       - name: Validate version sync
         run: ./scripts/ci/validate-version-sync.sh
@@ -53,13 +73,7 @@ jobs:
         with:
           node-version: 22
           skip-ruby: true
-          # Exception to cache: 'false' (issue #1473). This job's allowlist has
-          # no npm registry: bun install runs offline from the Bun package
-          # download cache, restored by exact bun.lock key with no restore-keys
-          # and without node_modules. Bun does not re-verify cached packages,
-          # so the job still trusts that entry. Removing the exception needs
-          # registry.npmjs.org:443 here, or a build job without id-token.
-          cache: bun-packages
+          cache: 'false'
 
       - name: Build JS + generate types
         run: bun run build && bun run generate:all
@@ -70,6 +84,96 @@ jobs:
       - name: Build Python package
         run: ./scripts/ci/build-python-package.sh
 
+      # Stages exactly the wheel and sdist (uv build also writes a .gitignore
+      # into dist/) and their checksums.
+      - name: Check release files and write checksums
+        id: seal
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          OUT_DIR: ${{ runner.temp }}/python-release
+        run: ./scripts/ci/seal-python-dist.sh python/dist "$OUT_DIR" "$VERSION"
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-dist-${{ steps.seal.outputs.version }}
+          path: ${{ runner.temp }}/python-release/
+          retention-days: 90
+          if-no-files-found: error
+
+  publish:
+    name: 📦 Publish to PyPI
+    needs: [build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Harden Runner
+        if: ${{ !env.ACT }}
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          # Default-branch cache scope (issue #1473): without sudo, code in
+          # this job cannot read the runner's Actions runtime token.
+          disable-sudo-and-containers: true
+          # Checkout and the uv download (github.com and its release asset
+          # hosts, raw.githubusercontent.com for setup-uv's version manifest),
+          # the OIDC token request and the PyPI token exchange and upload.
+          # No package registry: nothing is installed here.
+          allowed-endpoints: >
+            github.com:443
+            objects.githubusercontent.com:443
+            pipelines.actions.githubusercontent.com:443
+            pypi.org:443
+            raw.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            upload.pypi.org:443
+
+      # Only the scripts this job runs; no package sources, lock files or
+      # build configuration.
+      - name: Checkout release scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/publish-python.sh
+            scripts/ci/python-dist-lib.sh
+            scripts/ci/python-release-version.sh
+            scripts/ci/verify-python-dist.sh
+            scripts/utils/utils.sh
+          sparse-checkout-cone-mode: false
+
+      # The version comes from this run's tag, not from the build job.
+      - name: Resolve release version from tag
+        id: release
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: echo "version=$(./scripts/ci/python-release-version.sh "$REF_TYPE" "$REF_NAME")" >> "$GITHUB_OUTPUT"
+
+      - name: Download release artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-dist-${{ steps.release.outputs.version }}
+          path: release/dist
+
+      - name: Verify release artifact
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          SUMS_SHA256: ${{ needs.build.outputs.sums-sha256 }}
+        run: ./scripts/ci/verify-python-dist.sh release/dist "$VERSION" "$SUMS_SHA256"
+
+      # uv is the only tool installed here: a pinned release checked against
+      # the checksum bundled in setup-uv, with no Actions cache.
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.13.9'
+          require-checksums: true
+          enable-cache: false
+          download-from-astral-mirror: false
+
       - name: Publish to PyPI (trusted publishing)
-        working-directory: python
-        run: uv publish
+        run: ./scripts/ci/publish-python.sh --working-dir release
