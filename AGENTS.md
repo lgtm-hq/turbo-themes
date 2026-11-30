@@ -35,6 +35,12 @@ the source of truth. Notes below are non-obvious caveats for this environment.
   heavy `bun run e2e:prep` build only when `apps/site/dist/index.html` is missing (set
   `SKIP_PREP=1` to skip the prep build unconditionally). Set `PLAYWRIGHT_SKIP_SERVER=1`
   to use an externally managed server, or `SKIP_E2E=1` to disable E2E entirely.
+- `PORT` moves both the server and the Playwright configs, e.g.
+  `PORT=<free port> bun run e2e:smoke`. Outside CI Playwright reuses whatever already
+  listens on the port, so check `lsof -i :4173` first: another checkout may have left a
+  server there.
+- Astro 7 backgrounds `astro preview` when it detects an AI agent; `e2e:start` passes
+  `--ignore-lock` so the server stays in the foreground (#1512). Do not drop that flag.
 
 ### Gotchas
 

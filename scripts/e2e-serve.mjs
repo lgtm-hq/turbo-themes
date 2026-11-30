@@ -2,19 +2,28 @@
 
 /**
  * Cross-platform script to prepare and serve the Astro site for E2E tests.
- * This script runs the build prep and then starts astro preview.
+ * This script runs the build prep and then starts astro preview in the
+ * foreground: it lives as long as the server does and exits with its code.
+ *
+ * Environment:
+ *   SKIP_PREP=1    never run `bun run e2e:prep`
+ *   HOST, PORT     address to listen on (default 127.0.0.1:4173)
+ *   E2E_DIST_DIR   serve this prebuilt directory instead of apps/site/dist
+ *                  (implies SKIP_PREP; used by test/e2e-serve.test.ts)
  */
 
 import { execSync, spawn } from 'child_process';
 import { existsSync } from 'fs';
-import { dirname, join } from 'path';
+import { constants } from 'os';
+import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const rootDir = join(__dirname, '..');
 const siteDir = join(rootDir, 'apps', 'site');
-const distDir = join(siteDir, 'dist');
+const customDistDir = process.env.E2E_DIST_DIR ? resolve(process.env.E2E_DIST_DIR) : undefined;
+const distDir = customDistDir ?? join(siteDir, 'dist');
 
 /**
  * Check if dist is already built (has index.html).
@@ -24,15 +33,13 @@ function isSiteBuilt() {
 }
 
 try {
-  // Step 1: Run the prep command (skip if already built or SKIP_PREP=1)
-  const skipPrep = process.env.SKIP_PREP === '1' || isSiteBuilt();
-
-  if (skipPrep) {
-    console.log(
-      process.env.SKIP_PREP === '1'
-        ? 'Skipping e2e prep (SKIP_PREP=1)...'
-        : 'Skipping e2e prep (dist already exists)...'
-    );
+  // Step 1: Run the prep command (skip if already built, SKIP_PREP=1 or E2E_DIST_DIR)
+  if (process.env.SKIP_PREP === '1') {
+    console.log('Skipping e2e prep (SKIP_PREP=1)...');
+  } else if (customDistDir) {
+    console.log('Skipping e2e prep (E2E_DIST_DIR is set)...');
+  } else if (isSiteBuilt()) {
+    console.log('Skipping e2e prep (dist already exists)...');
   } else {
     console.log('Running e2e prep (build + Astro build)...');
     execSync('bun run e2e:prep', {
@@ -61,7 +68,16 @@ try {
     String(port),
     '--host',
     host,
+    // Astro 7 detaches `astro preview` into a background daemon and returns
+    // when it detects an AI agent (am-i-vibing, e.g. CLAUDECODE=1) on
+    // non-Windows platforms. Playwright then reports "webServer exited early"
+    // and the daemon is orphaned on the port (#1512). `--ignore-lock` keeps
+    // the server in the foreground and untracked by `.astro/preview.json`.
+    '--ignore-lock',
   ];
+  if (customDistDir) {
+    serverArgs.push('--outDir', customDistDir);
+  }
   const serverProcess = spawn(bunxCmd, serverArgs, {
     cwd: siteDir,
     stdio: 'inherit',
@@ -72,29 +88,35 @@ try {
     process.exit(1);
   });
 
-  // Handle server process exit
+  // The server is meant to run until it is stopped, so any exit ends this
+  // script with the server's status (128 + signal number when signalled).
+  let stopping = false;
   serverProcess.on('exit', (code, signal) => {
     if (signal) {
       console.log(`astro preview terminated by signal: ${signal}`);
-    } else if (code !== null && code !== 0) {
-      console.error(`astro preview exited with code: ${code}`);
-      process.exit(code);
+      process.exit(128 + (constants.signals[signal] ?? 0));
     }
+    if (code === 0 && !stopping) {
+      console.error('astro preview exited with code 0; it must stay in the foreground.');
+    } else if (code !== 0) {
+      console.error(`astro preview exited with code: ${code}`);
+    }
+    process.exit(code ?? 1);
   });
 
-  // Shutdown handling: kill server on process termination
+  // Shutdown handling: forward the signal and exit once the server has.
   const shutdown = (signal) => {
     console.log(`\nReceived ${signal}, shutting down astro preview...`);
-    if (serverProcess && !serverProcess.killed) {
+    stopping = true;
+    if (serverProcess.exitCode === null && serverProcess.signalCode === null) {
       serverProcess.kill(signal);
     }
-    process.exit(0);
   };
 
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('exit', () => {
-    if (serverProcess && !serverProcess.killed) {
+    if (serverProcess.exitCode === null && serverProcess.signalCode === null) {
       serverProcess.kill();
     }
   });

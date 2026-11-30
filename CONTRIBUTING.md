@@ -92,6 +92,26 @@ bun run format:write # Auto-fix formatting
 
 All commands work with both `bun run` and `npm run`.
 
+### Browser tests: the local server
+
+`bun run e2e` (and `e2e:smoke`, `e2e:a11y`, `examples:test`) start their own server with
+`bun run e2e:start`, which serves `apps/site/dist` with `astro preview` in the
+foreground and exits with the server's status. It runs `bun run e2e:prep` first only
+when `apps/site/dist/index.html` is missing.
+
+- `SKIP_PREP=1`: never run the prep build.
+- `HOST` / `PORT`: where the server listens (default `127.0.0.1:4173`). The Playwright
+  configs read the same `PORT`, so `PORT=<free port> bun run e2e:smoke` avoids a server
+  another checkout left on 4173. Outside CI an existing server on the port is reused as
+  is.
+- `PLAYWRIGHT_SKIP_SERVER=1`: use a server you started yourself.
+- `E2E_DIST_DIR`: serve another prebuilt directory (implies `SKIP_PREP`; used by
+  `test/e2e-serve.test.ts`).
+
+Astro 7 moves `astro preview` into the background when it detects an AI agent
+(`CLAUDECODE=1` and similar), which made the command exit at once (#1512).
+`scripts/e2e-serve.mjs` passes `--ignore-lock` to keep it in the foreground.
+
 ### Browser tests and third-party hosts
 
 CI blocks third-party hosts, and a blocked host can hang instead of failing. Every
