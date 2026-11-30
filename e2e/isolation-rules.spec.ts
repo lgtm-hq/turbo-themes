@@ -109,6 +109,15 @@ test.describe('Isolation rules @smoke @a11y', () => {
       { suites: [{ specs: [{ title: 'x', tests: [{ results: [null] }] }] }] },
       { stats: { expected: '1', unexpected: 0, flaky: 0, skipped: 0 } },
       { suites: [{ suites: [{ specs: [{ title: 1, tests: [] }] }] }] },
+      // An array where an object belongs: it has none of the fields, so it
+      // must not pass as an empty suite, spec, result or error.
+      [],
+      { suites: [[]] },
+      { suites: [{ suites: [[]] }] },
+      { suites: [{ specs: [[]] }] },
+      { suites: [{ specs: [{ title: 'x', tests: [{ results: [[]] }] }] }] },
+      { errors: [[]] },
+      { stats: [] },
     ];
     for (const report of malformed) expect(isChildReport(report), JSON.stringify(report)).toBe(false);
     const valid = {
