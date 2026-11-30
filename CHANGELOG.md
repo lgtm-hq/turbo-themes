@@ -10,6 +10,12 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 - TBD
 
+## [0.44.119] - 2026-11-30
+
+### 🐛 Fixed
+
+- Publish to PyPI from the protected pypi environment (#1531)
+
 ## [0.44.118] - 2026-11-30
 
 ### 🤖 Internal
