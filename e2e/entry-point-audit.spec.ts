@@ -38,6 +38,6 @@ test.describe('Entry-point audit @smoke @a11y', () => {
     // Comments, string text and template text are not.
     expect(code).not.toContain('newPage');
     expect(code).not.toContain('launch');
-    expect(code.split('\n')).toHaveLength(5);
+    expect(code.split('\n')).toHaveLength(CODE_ONLY_SAMPLE.split('\n').length);
   });
 });

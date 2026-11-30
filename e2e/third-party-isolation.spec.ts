@@ -18,10 +18,13 @@ import {
   SOURCE_FILE,
   TEXT_FILE,
 } from './helpers/entry-points';
+import { NETWORK_OPTIONS, SAFE_OPTIONS } from './helpers/option-classes';
+import { OPTIONS_DECLARATIONS, optionKeys } from './helpers/option-keys';
 import {
   RUNTIME_BYPASS_GROUPS,
   RUNTIME_PROBE,
   runtimeBypassTests,
+  SHUTDOWN_HANG_SPECS,
 } from './helpers/runtime-bypass-samples';
 import { BASELINE_SPECS, EXTERNAL_PROJECT, EXTERNAL_SPECS } from './helpers/unisolated-projects';
 import { BLOCKED_BY_FIXTURE, probeThirdPartyRequest } from './helpers/third-party-probe';
@@ -142,6 +145,33 @@ const PLAYWRIGHT_CLI = createRequire(join(repoRoot, 'package.json')).resolve(
 );
 
 /**
+ * Playwright's type definitions at the installed version, found through
+ * the packages the repository depends on.
+ */
+const PLAYWRIGHT_TYPES = ((): string => {
+  const fromRepo = createRequire(join(repoRoot, 'package.json'));
+  const fromTest = createRequire(fromRepo.resolve('@playwright/test/package.json'));
+  const fromPlaywright = createRequire(fromTest.resolve('playwright/package.json'));
+  return join(dirname(fromPlaywright.resolve('playwright-core/package.json')), 'types', 'types.d.ts');
+})();
+
+/**
+ * Records a child run's timing and warnings on the running test.
+ *
+ * @param report - The child run's report.
+ */
+function annotate(report: ChildReport): void {
+  const { timing, warnings = [] } = report;
+  if (timing !== undefined) {
+    test.info().annotations.push({
+      type: 'child run',
+      description: `tests finished ${timing.finishedMs ?? '?'} ms, process exited ${timing.exitedMs} ms`,
+    });
+  }
+  for (const warning of warnings) test.info().annotations.push({ type: 'warning', description: warning });
+}
+
+/**
  * One child run of a runtime group: in projects added to an isolated
  * config, or in a copy of the site config.
  *
@@ -231,9 +261,38 @@ test.describe('Third-party isolation @smoke @a11y', () => {
 
         expect(report.errors ?? [], 'run errors').toEqual([]);
         expect(failures(report.suites), 'specs that reached out or were not refused').toEqual([]);
+        annotate(report);
         expect(report.stats?.expected).toBe(runtimeBypassTests(group));
       });
     }
+  });
+
+  test('a child run that hangs at shutdown fails although its test passed', async () => {
+    const report = await runAddedProject(
+      { repoRoot, cli: PLAYWRIGHT_CLI, specs: SHUTDOWN_HANG_SPECS },
+      'playwright.config.ts'
+    );
+    annotate(report);
+
+    expect(report.stats?.expected).toBe(1);
+    expect(report.errors?.map(({ message }) => message).join('\n')).toMatch(
+      /did not exit by itself within .* \(a hang at shutdown\)/
+    );
+  });
+
+  test('every option Playwright accepts for the guarded calls is classified', () => {
+    const types = readFileSync(PLAYWRIGHT_TYPES, 'utf8');
+    const keys = Object.entries(OPTIONS_DECLARATIONS).map(([call, declaration]) => ({
+      call,
+      names: optionKeys(types, declaration),
+    }));
+    const unclassified = keys.flatMap(({ call, names }) =>
+      names.filter((name) => !SAFE_OPTIONS.has(name) && !(name in NETWORK_OPTIONS)).map((name) => `${call}.${name}`)
+    );
+
+    // The declarations were found and read, so the check is not vacuous.
+    for (const { call, names } of keys) expect(names.length, call).toBeGreaterThan(0);
+    expect(unclassified, 'classify these in e2e/helpers/option-classes.ts').toEqual([]);
   });
 
   test('the external project exists only for RUN_EXTERNAL=1', async () => {

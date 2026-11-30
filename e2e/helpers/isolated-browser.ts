@@ -211,17 +211,22 @@ export function isolatedLaunchOptions<T extends LaunchOptionsWithArgs>(
   return { ...options, args: isolatingArgs(options?.args ?? [], mappings) };
 }
 
+/** A fixed local base: what a relative URL resolves to keeps its host. */
+const LOCAL_BASE = 'http://localhost/';
+
 /**
- * Whether a URL stays on the test server's hosts. A path-relative URL
- * counts as local: it resolves against a base URL that is checked on its
- * own. A protocol-relative URL (`//host/...`) does not.
+ * Whether a URL stays on the test server's hosts. Every candidate is
+ * resolved the way the URL parser does (tabs and line breaks removed, `\`
+ * read as `/`) against a fixed local base, and judged by the result, so
+ * a relative reference stays local only if it really keeps the host; the
+ * real base URL is checked on its own. A string the parser rejects is not
+ * trusted.
  *
  * @param url - Absolute or relative URL.
  * @returns True when the URL cannot leave the machine.
  */
 export function isLocalUrl(url: string): boolean {
-  if (/^\s*[\\/]{2}/.test(url)) return false;
-  if (!URL.canParse(url)) return true;
-  const { protocol, hostname } = new URL(url);
+  if (!URL.canParse(url, LOCAL_BASE)) return false;
+  const { protocol, hostname } = new URL(url, LOCAL_BASE);
   return /^(?:https?|wss?):$/.test(protocol) && TEST_SERVER_HOSTS.includes(hostname);
 }

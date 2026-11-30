@@ -88,6 +88,24 @@ test.describe('Isolation rules @smoke @a11y', () => {
     expect(isLocalUrl('file:///etc/hosts')).toBe(false);
   });
 
+  test('a relative URL the parser turns into another host is not local', () => {
+    // The URL parser removes tabs and line breaks and reads `\\` as `/`.
+    for (const url of [
+      '/\t/203.0.113.1/',
+      '/\n/203.0.113.1/',
+      '/\r/203.0.113.1/',
+      '\\\\203.0.113.1/',
+      '/\\203.0.113.1/',
+      '\\/203.0.113.1/',
+      '\t/\r\n/203.0.113.1/',
+    ]) {
+      expect(isLocalUrl(url), JSON.stringify(url)).toBe(false);
+    }
+    for (const url of ['/path', 'path/to', './a', '../b', '?query=1', '#fragment', '']) {
+      expect(isLocalUrl(url), JSON.stringify(url)).toBe(true);
+    }
+  });
+
   test('RUN_EXTERNAL opts in only with exactly 1', () => {
     expect(isExternalRun({ RUN_EXTERNAL: '1' })).toBe(true);
     for (const value of ['0', 'true', 'yes', '', undefined]) {

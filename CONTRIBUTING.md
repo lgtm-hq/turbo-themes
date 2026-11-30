@@ -142,17 +142,24 @@ Playwright suite therefore runs isolated, on three levels:
      - Firefox, WebKit, Electron, Android and remote browsers (`connect`,
        `connectOverCDP`);
      - launching outside a test;
-     - a `proxy` option or `--proxy*` switch;
-     - `ignoreDefaultArgs` in any form, and an `executablePath` other than Playwright's
-       own (both change the real browser without changing its recorded arguments),
-       including values inherited from the project or `test.use`;
-     - a context or page `proxy`, and a CDP `Target.createBrowserContext` with a proxy;
-     - a non-local `baseURL`;
+     - a `--proxy*` switch, and a CDP `Target.createBrowserContext` with a proxy;
      - a new context, page or CDP session on an unisolated browser from a test or hook
-       without an exception.
+       without an exception;
+     - any launch, persistent-context, context, page or request-context option that can
+       change where traffic goes, or that is not classified. Options are judged as
+       Playwright will use them, after it merged in the project and `test.use` defaults.
+       `e2e/helpers/option-classes.ts` lists the network-affecting options with their
+       reasons (`proxy`, `clientCertificates`, `ignoreDefaultArgs`, `executablePath`,
+       `channel`, `env`, `firefoxUserPrefs`, a non-local `baseURL`) and the safe ones.
+       To use an option that is on neither list, classify it there.
+       `third-party-isolation.spec.ts` reads the options Playwright's type definitions
+       declare for these calls and fails when one is not classified, so a Playwright
+       upgrade cannot add an unchecked option.
    - Node-side requests through Playwright are refused before any connection when they
      go to a non-local URL. This covers the `request` fixture, contexts made with
-     `request.newContext`, `page.request`, `context.request` and `route.fetch()`.
+     `request.newContext`, `page.request`, `context.request` and `route.fetch()`. A
+     relative URL counts as local only when, resolved the way the URL parser does (tabs
+     and line breaks removed, `\` read as `/`), it keeps the test server's host.
      Redirects are followed by the guard, one checked hop at a time, by the Fetch
      standard's rules (method, body, body headers, `Authorization` across origins).
    - The guard reads Playwright internals (`_defaultLaunchOptions`, `Browser._options`

@@ -1,6 +1,5 @@
 import {
   type Around,
-  checkContextOptions,
   currentInfo,
   drift,
   exempt,
@@ -9,8 +8,10 @@ import {
   patchPrototypeOf,
   refusal,
   setRuntime,
+  withDefaults,
   wrap,
 } from './guard-core';
+import { checkOptions } from './option-classes';
 import { hasProxySwitch, isolatingArgs } from './isolated-browser';
 import { guardApiRequest, guardRequestContext } from './request-guard';
 
@@ -21,12 +22,13 @@ import { guardApiRequest, guardRequestContext } from './request-guard';
  *   the isolating arguments last, after every resolver, proxy and WebRTC
  *   IP-handling switch the caller passed is dropped;
  * - refused at once: Firefox, WebKit, Electron, Android, remote browsers
- *   (`connect`, `connectOverCDP`), launching outside a test, a `proxy`
- *   option or `--proxy*` switch, `ignoreDefaultArgs` in any form, an
- *   `executablePath` other than Playwright's own, a context or page `proxy`,
- *   a CDP `Target.createBrowserContext` with a proxy, a non-local `baseURL`,
- *   and any new context or CDP session on an unisolated browser for a test
- *   or hook without an exception;
+ *   (`connect`, `connectOverCDP`), launching outside a test, a `--proxy*`
+ *   switch, a CDP `Target.createBrowserContext` with a proxy, any new
+ *   context or CDP session on an unisolated browser for a test or hook
+ *   without an exception, and any launch, persistent-context or context
+ *   option that can change where traffic goes or is not classified
+ *   (`option-classes.ts`), judged after Playwright merged the project and
+ *   `test.use` defaults in;
  * - Node-side requests are guarded by `request-guard.ts`.
  *
  * Only a test with an exception (`unisolated-projects.ts`, decided from
@@ -89,7 +91,7 @@ function ask(browserType: object, method: string): unknown {
  * @param where - Method name, for messages.
  * @returns Options to pass on, or the caller's for an exception.
  */
-function launchOptionsFor(browserType: object, options: unknown, where: string): unknown {
+async function launchOptionsFor(browserType: object, options: unknown, where: string): Promise<unknown> {
   if (currentInfo() === undefined) throw refusal(`${where} outside a running test`);
   // Checked in every project, so drift is loud even where isolation is off.
   const defaults = defaultLaunchOptions(browserType);
@@ -97,15 +99,13 @@ function launchOptionsFor(browserType: object, options: unknown, where: string):
   const name = ask(browserType, 'name');
   if (name !== 'chromium') throw refusal(`${String(name)}.${where}`);
   const own = isObject(options) ? options : {};
-  const merged = { ...defaults, ...own };
-  if (merged.proxy !== undefined) throw refusal(`${where} with a proxy`);
-  if (merged.ignoreDefaultArgs !== undefined && merged.ignoreDefaultArgs !== false) {
-    throw refusal(`${where} with ignoreDefaultArgs`);
-  }
-  if (merged.executablePath !== undefined && merged.executablePath !== ask(browserType, 'executablePath')) {
-    throw refusal(`${where} with executablePath ${String(merged.executablePath)}`);
-  }
-  checkContextOptions(own, where);
+  // A persistent context also takes the context defaults of `test.use`.
+  const merged =
+    where === 'launchPersistentContext'
+      ? await withDefaults(browserType, 'runBeforeCreateBrowserContext', { ...defaults, ...own })
+      : { ...defaults, ...own };
+  const executablePath = ask(browserType, 'executablePath');
+  checkOptions(merged, where, { executablePath: typeof executablePath === 'string' ? executablePath : undefined });
   const args = merged.args ?? [];
   if (!isStringArray(args)) throw refusal(`${where} with args that are not strings`);
   if (hasProxySwitch(args)) throw refusal(`${where} with a --proxy switch`);
@@ -180,7 +180,9 @@ function guardBrowser(browser: unknown): void {
   patchPrototypeOf(browser, 'Browser', (proto) => {
     const newContext: Around = async (self, args, original) => {
       checkNotBorrowed(self, 'newContext');
-      if (!exempt()) checkContextOptions(args[0], 'newContext');
+      if (!exempt()) {
+        checkOptions(await withDefaults(self, 'runBeforeCreateBrowserContext', args[0]), 'newContext');
+      }
       const context = await original(...args);
       guardContext(context);
       return context;
@@ -202,7 +204,7 @@ function launcher(where: string, guard: (result: unknown) => void): Around {
   return async (self, args, original) => {
     const at = where === 'launchPersistentContext' ? 1 : 0;
     const launchArgs = [...args];
-    launchArgs[at] = launchOptionsFor(self, args[at], where);
+    launchArgs[at] = await launchOptionsFor(self, args[at], where);
     const free = exempt();
     const result = await original(...launchArgs);
     guard(result);

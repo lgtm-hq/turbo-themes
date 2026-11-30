@@ -1,4 +1,3 @@
-import { isLocalUrl } from './isolated-browser';
 import { exceptionOf } from './unisolated-projects';
 
 /**
@@ -146,15 +145,25 @@ export function patchPrototypeOf(
 }
 
 /**
- * Refuses context options that leave the machine.
+ * The options Playwright will really use: a copy of the caller's options
+ * after Playwright's own client hook merged the defaults of the project and
+ * `test.use` into it (`runBeforeCreateBrowserContext`,
+ * `runBeforeCreateRequestContext`). The hook only fills in missing keys.
  *
- * @param options - Context, persistent-context or request-context options.
- * @param where - Method name, for the message.
+ * @param owner - Object whose `_instrumentation` runs the hook.
+ * @param hook - Hook name.
+ * @param options - Caller's options.
+ * @returns The merged copy.
  */
-export function checkContextOptions(options: unknown, where: string): void {
-  if (!isObject(options)) return;
-  if (options.proxy !== undefined) throw refusal(`${where} with a proxy`);
-  if (options.baseURL !== undefined && !isLocalUrl(String(options.baseURL))) {
-    throw refusal(`${where} with baseURL ${String(options.baseURL)}`);
-  }
+export async function withDefaults(
+  owner: object,
+  hook: 'runBeforeCreateBrowserContext' | 'runBeforeCreateRequestContext',
+  options: unknown
+): Promise<Record<string | symbol, unknown>> {
+  const instrumentation: unknown = Reflect.get(owner, '_instrumentation');
+  const run: unknown = isObject(instrumentation) ? instrumentation[hook] : undefined;
+  if (typeof run !== 'function') throw drift(`_instrumentation.${hook}() is missing`);
+  const copy = { ...(isObject(options) ? options : {}) };
+  await Reflect.apply(run, instrumentation, [copy]);
+  return copy;
 }

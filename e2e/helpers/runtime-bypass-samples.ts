@@ -320,6 +320,49 @@ export const RUNTIME_BYPASS_GROUPS: Readonly<Record<string, RuntimeGroup>> = {
       ].join('\n'),
     },
   },
+  // Review of #1529 round 4, items 1 and 2: options that change the network path.
+  options: {
+    run: 'added-projects',
+    specs: {
+      'added/client-certificates.spec.ts': [
+        header('chromium, request as apiRequest, test'),
+        "const certificates = [{ origin: 'https://127.0.0.1:1', cert: Buffer.from('x'), key: Buffer.from('x') }];",
+        "test('context clientCertificates', async ({ browser }) => {",
+        '  await expectRefused(() => browser.newContext({ clientCertificates: certificates }));',
+        '});',
+        "test('page clientCertificates', async ({ browser }) => {",
+        '  await expectRefused(() => browser.newPage({ clientCertificates: certificates }));',
+        '});',
+        "test('persistent context clientCertificates', async () => {",
+        "  await expectRefused(() => chromium.launchPersistentContext('', { clientCertificates: certificates }));",
+        '});',
+        "test('request context clientCertificates', async () => {",
+        '  await expectRefused(() => apiRequest.newContext({ clientCertificates: certificates }));',
+        '});',
+        "test('an installed browser channel', async () => {",
+        "  await expectRefused(() => chromium.launch({ channel: 'chrome' }));",
+        '});',
+        "test('an environment for the browser', async () => {",
+        '  await expectRefused(() => chromium.launch({ env: {} }));',
+        '});',
+        "test('an option that is not classified', async ({ browser }) => {",
+        '  // @ts-expect-error: not a Playwright option',
+        '  await expectRefused(() => browser.newContext({ notAnOption: true }));',
+        '});',
+      ].join('\n'),
+      'added/inherited-client-certificates.spec.ts': [
+        header('expect, test'),
+        "test.use({ clientCertificates: [{ origin: 'https://127.0.0.1:1', cert: Buffer.from('x'), key: Buffer.from('x') }] });",
+        "let outcome = 'not run';",
+        'test.beforeAll(async ({ browser }) => {',
+        "  outcome = await browser.newPage().then(() => 'opened', (error: Error) => error.message);",
+        '});',
+        "test('test.use clientCertificates reach a page opened in beforeAll', () => {",
+        '  expect(outcome).toMatch(REFUSED);',
+        '});',
+      ].join('\n'),
+    },
+  },
   // Review of #1529 round 3, item 4: STUN to an IP address skips the resolver.
   webrtc: {
     run: 'added-projects',
@@ -424,6 +467,10 @@ export const RUNTIME_BYPASS_GROUPS: Readonly<Record<string, RuntimeGroup>> = {
       '  expect(response.status()).toBe(200);',
       "  expect(await response.text()).toBe('ok');",
       '});',
+      // Review of #1529 round 4, item 3.
+      "test('a relative URL with a tab that the parser turns into another host', async ({ request }) => {",
+      "  await expectRefused(() => request.get('/\\t/203.0.113.1/', { timeout: 2000 }));",
+      '});',
     ].join('\n'),
       // Review of #1529 round 3, item 5.
       'added/redirects.spec.ts': [
@@ -512,3 +559,18 @@ export function runtimeBypassTests(group: string): number {
     0
   );
 }
+
+/**
+ * A child spec that passes and then blocks its worker in an exit handler
+ * for 12 s (without using CPU), for the test that a hang at shutdown fails
+ * the child run (review of #1529 round 4, item 4).
+ */
+export const SHUTDOWN_HANG_SPECS: Readonly<Record<string, string>> = {
+  'added/exit-hang.spec.ts': [
+    "import { test } from '@playwright/test';",
+    "process.on('exit', () => {",
+    '  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 12_000);',
+    '});',
+    "test('passes, then its worker blocks while exiting', () => {});",
+  ].join('\n'),
+};

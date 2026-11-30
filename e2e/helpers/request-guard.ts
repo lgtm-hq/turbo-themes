@@ -1,14 +1,15 @@
 import {
   type Call,
-  checkContextOptions,
   drift,
   exempt,
   isObject,
   patchPrototypeOf,
   refusal,
+  withDefaults,
   wrap,
 } from './guard-core';
 import { isLocalUrl } from './isolated-browser';
+import { checkOptions } from './option-classes';
 
 /**
  * Node-side request isolation (#1516). Requests from the `request`
@@ -187,8 +188,15 @@ export function guardRequestContext(requestContext: unknown): void {
  */
 export function guardApiRequest(request: object): void {
   patchPrototypeOf(request, 'APIRequest', (proto) => {
-    wrap(proto, 'newContext', async (_self, args, original) => {
-      if (!exempt()) checkContextOptions(args[0], 'request.newContext');
+    wrap(proto, 'newContext', async (self, args, original) => {
+      if (!exempt()) {
+        const playwright: unknown = Reflect.get(self, '_playwright');
+        if (!isObject(playwright)) throw drift('APIRequest._playwright is missing');
+        checkOptions(
+          await withDefaults(playwright, 'runBeforeCreateRequestContext', args[0]),
+          'request.newContext'
+        );
+      }
       const requestContext = await original(...args);
       guardRequestContext(requestContext);
       return requestContext;
