@@ -10,6 +10,21 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 - TBD
 
+## [0.44.102] - 2026-11-30
+
+### 🐛 Fixed
+
+- Isolate browser tests and Lighthouse from third-party hosts (#1481)
+
+### 🔧 Changed
+
+- Update dependency postcss to 8.5.33 (patch) (#1480)
+- Update dependency @types/react to 19.3.3 (patch) (#1479)
+
+### 🤖 Internal
+
+- Split Renovate theme sync into untrusted generate and trusted publish jobs (#1472)
+
 ## [0.44.101] - 2026-11-30
 
 ### 🔧 Changed
