@@ -109,6 +109,10 @@ jobs:
     name: 📦 Publish to PyPI
     needs: [build]
     runs-on: ubuntu-26.04
+    # Protected environment, as in lgtm-hq/py-lintro and lgtm-hq/winnow: the
+    # job waits for a required reviewer and a 5-minute timer before it gets a
+    # runner, so the timeout below starts only after approval (issue #1347).
+    environment: pypi
     timeout-minutes: 10
     permissions:
       contents: read

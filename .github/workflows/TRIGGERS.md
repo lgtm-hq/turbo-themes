@@ -22,6 +22,7 @@ turbo-themes, their triggers, and purposes.
 | deploy-pages                    |             |             |              |           | ✅     | ✅           |
 | release-version-pr              | ✅          |             |              |           | ✅     |              |
 | release-publish-pr              |             | ✅ v*.*.\*  |              |           | ✅     |              |
+| publish-python                  |             | ✅ v*.*.\*  |              |           | ✅     |              |
 | publish-npm-test                |             |             |              |           | ✅     |              |
 | release-auto-tag                |             |             |              |           | ✅     |              |
 | maintenance-auto-bump-refs      |             |             |              | ✅ Weekly |        |              |
@@ -297,6 +298,34 @@ Build:** Ensures published package matches exact tagged code
 - Valid npm credentials for @lgtm-hq/turbo-themes
 
 **Example:** Tag `v1.2.3` triggers full publish and release
+
+#### publish-python.yml
+
+**Triggers:** Push tags matching `v*.*.*`, Manual (workflow_dispatch) **Purpose:**
+Publish the Python package to PyPI with trusted publishing
+
+**What it does:**
+
+- `build` builds and tests the wheel and sdist with no publishing identity and no
+  cache, then uploads them as an artifact with their checksums
+- `publish` holds `id-token: write`, verifies the artifact against those checksums
+  and uploads it to PyPI. It runs in the protected `pypi` environment
+
+**Approval:** before the `publish` job starts, every PyPI publish needs approval by
+a required reviewer of the `pypi` environment and a 5-minute wait timer. The timer
+runs from the moment the job is triggered, not from the approval. To approve, open
+the run in the Actions tab (it shows "Waiting for review"), choose **Review
+deployments**, select `pypi` and **Approve and deploy**. Until then nothing reaches
+PyPI. npm and the GitHub release are separate workflows and are not held back.
+
+A rejection fails the job at once. Without an answer, GitHub fails the waiting job
+after 30 days, its limit for an environment approval. To publish that version:
+
+- within 30 days of the original run (for example after a rejection), re-run the
+  `publish` job ("Re-run failed jobs"); it reuses the sealed build artifact and asks
+  for approval again
+- after that, which includes every run that expired waiting, run the workflow
+  manually on the tag; it rebuilds and asks for approval again
 
 #### publish-npm-test.yml
 

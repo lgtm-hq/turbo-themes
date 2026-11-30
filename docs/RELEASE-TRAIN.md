@@ -290,6 +290,29 @@ Creates a git tag (for example, `v0.4.0`) from the approved version PR when
 Tag-triggered publish workflow that re-runs quality and build checks, generates SBOMs,
 publishes to npm, and creates the GitHub release.
 
+### `.github/workflows/publish-python.yml`
+
+Tag-triggered PyPI publish. The `build` job builds the wheel and sdist without a
+publishing identity; the `publish` job verifies them and uploads them with trusted
+publishing from the protected `pypi` environment.
+
+Each PyPI publish needs two things before the `publish` job starts: approval by a
+required reviewer of that environment, and a 5-minute wait timer. The timer runs from
+the moment the job is triggered, not from the approval, so an approval given after five
+minutes starts the job at once. To approve, open the run in the Actions tab, choose
+**Review deployments**, select `pypi` and **Approve and deploy**. Until someone
+approves, nothing is uploaded to PyPI; the npm publish and GitHub release run in
+`release-publish-pr.yml` and do not wait for it.
+
+A rejection fails the job at once. Without an answer, GitHub fails the waiting job after
+30 days, its limit for an environment approval. Recovery depends on when you come back:
+
+- Within 30 days of the original run (for example after a rejection): re-run the
+  `publish` job ("Re-run failed jobs"). It reuses the sealed build artifact and asks for
+  approval again.
+- After that, which includes every run that expired waiting: run `publish-python.yml`
+  manually on the tag. It rebuilds and asks for approval again.
+
 ### `.github/workflows/publish-npm-test.yml`
 
 Manual publish workflow for pushing test/beta builds to npm under a non-`latest`
