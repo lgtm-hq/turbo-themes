@@ -1,5 +1,11 @@
-import { defineConfig, devices } from '@playwright/test';
+import { chromium, defineConfig, devices, firefox, webkit } from '@playwright/test';
 import * as os from 'os';
+import { enforceIsolatedLaunch, isolatedLaunchOptions } from '../e2e/helpers/isolated-browser';
+
+// Every browser this config's runner and workers launch can resolve only
+// the test server, however a spec launches it (#1516). See
+// `e2e/helpers/isolated-browser.ts`.
+enforceIsolatedLaunch([chromium, firefox, webkit]);
 
 /**
  * Playwright configuration for examples E2E tests.
@@ -73,6 +79,10 @@ export default defineConfig({
 
     // Maximum time for actions like click/typing (ms)
     actionTimeout: 10000,
+
+    // Chromium resolves no host but the test server, so every context and
+    // page fails third-party requests at once, whoever opened it (#1516).
+    launchOptions: isolatedLaunchOptions(),
   },
 
   // Web server configuration - serves the site with examples

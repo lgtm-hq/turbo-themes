@@ -1,43 +1,57 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BASELINE_SPECS, expect, test } from './fixtures';
+import examplesConfig from '../examples/playwright.config';
+import siteConfig from '../playwright.config';
+import { expect, test } from './fixtures';
+import { failures, runAddedProject } from './helpers/added-project-run';
 import {
   auditEntryPoints,
   type EntryPointAllowlist,
   SOURCE_FILE,
   TEXT_FILE,
 } from './helpers/entry-points';
-import { BYPASSES, SAMPLE_ALLOWLIST, SAMPLE_REPO } from './helpers/entry-point-samples';
+import {
+  BYPASSES,
+  RUNTIME_BYPASS_SPECS,
+  RUNTIME_BYPASS_TESTS,
+  SAMPLE_ALLOWLIST,
+  SAMPLE_REPO,
+} from './helpers/entry-point-samples';
+import { isIsolatingLaunch } from './helpers/isolated-browser';
+import {
+  BASELINE_PROJECT,
+  BASELINE_SPECS,
+  BASELINES_KEEP_NETWORK,
+  EXTERNAL_PROJECT,
+  EXTERNAL_SPECS,
+  RUN_EXTERNAL,
+} from './helpers/unisolated-projects';
 import { BLOCKED_BY_FIXTURE, probeThirdPartyRequest } from './helpers/third-party-probe';
 
 /**
- * Third-party isolation (#1478, #1509).
+ * Third-party isolation (#1478, #1509, #1516).
  *
  * CI runs browser tests under an egress block that does not always refuse
  * blocked requests quickly. When the Google Fonts hosts hang, page `load`
- * never fires and every test that navigates times out. The shared fixtures
- * abort every request that is not to the test server; these tests prove it
- * and keep every browser-automation entry point in the repository on those
- * fixtures or on the documented external list.
+ * never fires and every test that navigates times out. The Playwright
+ * configs launch Chromium so it resolves no host but the test server, and
+ * the shared fixtures also abort every request that is not to the test
+ * server. These tests prove both, and keep every browser-automation entry
+ * point in the repository on those configs and fixtures or on the
+ * documented external list.
  *
- * Rule for specs in an isolated suite: use the `page` / `context` fixtures.
- * Do not open a browser, context or page yourself (`browser.newContext()`,
- * `browser.newPage()`, `launch()`), because only the fixture's context
- * carries the isolating route. The audit rejects those calls.
+ * Rule for specs in an isolated suite: use the `page` / `context` fixtures
+ * and do not open a browser, context or page yourself. The browser-level
+ * block still holds if you do, but the audit rejects those calls.
  */
 
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
 
 const e2eDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(e2eDir, '..');
-
-/**
- * Specs that may use `@playwright/test` directly. Only the opt-in external
- * suite, which exists to reach third-party hosts.
- */
-const EXTERNAL_SPECS = new Set(['stackblitz.spec.ts']);
 
 /**
  * Every file that names a browser-automation package, with its role
@@ -67,9 +81,9 @@ const ENTRY_POINTS: EntryPointAllowlist = {
     reason: 'loads StackBlitz templates; skipped unless RUN_EXTERNAL=1',
   },
 
-  // This audit, which names the packages as data.
+  // This audit, which names the packages as data, and its sample code.
   'e2e/helpers/entry-points.ts': { role: 'guard' },
-  'e2e/helpers/entry-point-samples.ts': { role: 'guard' },
+  'e2e/helpers/entry-point-samples.ts': { role: 'samples' },
   'e2e/third-party-isolation.spec.ts': { role: 'guard' },
 
   // Helpers: types and `expect` only.
@@ -120,6 +134,26 @@ function readRepository(): Map<string, string> {
   );
 }
 
+/** The isolated configs, by repository-relative path. */
+const ISOLATED_CONFIGS = {
+  'playwright.config.ts': siteConfig,
+  'examples/playwright.config.ts': examplesConfig,
+};
+
+/** Playwright CLI script, for the added-project runs. */
+const PLAYWRIGHT_CLI = createRequire(join(repoRoot, 'package.json')).resolve(
+  '@playwright/test/cli'
+);
+
+/**
+ * Projects allowed to launch unisolated, with the condition under which
+ * each may exist. Only the site config has any.
+ */
+const UNISOLATED_PROJECTS: Readonly<Record<string, boolean>> = {
+  [BASELINE_PROJECT]: BASELINES_KEEP_NETWORK,
+  [EXTERNAL_PROJECT]: RUN_EXTERNAL,
+};
+
 /**
  * Lists every spec file under the E2E directory.
  *
@@ -157,6 +191,57 @@ test.describe('Third-party isolation @smoke @a11y', () => {
     await page.goto('/');
 
     expect(await probeThirdPartyRequest(page)).toMatch(BLOCKED_BY_FIXTURE);
+  });
+
+  test('the browser resolves no third-party host without the fixture route', async ({
+    context,
+    page,
+  }) => {
+    await page.goto('/');
+    await context.unrouteAll();
+
+    const started = Date.now();
+    expect(await probeThirdPartyRequest(page)).toMatch(/^net::ERR_NAME_NOT_RESOLVED\b/);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  test.describe('a project added to an isolated config', () => {
+    // One after the other: each run starts its own browsers.
+    test.describe.configure({ mode: 'default' });
+
+    for (const config of Object.keys(ISOLATED_CONFIGS)) {
+      test(`is isolated however its specs open a page (${config})`, async () => {
+        const report = await runAddedProject({
+          repoRoot,
+          config,
+          cli: PLAYWRIGHT_CLI,
+          specs: RUNTIME_BYPASS_SPECS,
+        });
+
+        expect(report.errors ?? [], 'run errors').toEqual([]);
+        expect(failures(report.suites), 'specs that reached a host or were not refused').toEqual(
+          []
+        );
+        expect(report.stats?.expected).toBe(RUNTIME_BYPASS_TESTS);
+      });
+    }
+  });
+
+  test('every project of an isolated config launches isolated Chromium', () => {
+    for (const [file, config] of Object.entries(ISOLATED_CONFIGS)) {
+      // A project added later inherits this.
+      expect(isIsolatingLaunch(config.use?.launchOptions), `${file} use.launchOptions`).toBe(true);
+      for (const project of config.projects ?? []) {
+        const use = { ...config.use, ...project.use };
+        const where = `${file} project ${project.name}`;
+        expect(use.defaultBrowserType ?? use.browserName ?? 'chromium', where).toBe('chromium');
+        if (isIsolatingLaunch(use.launchOptions)) continue;
+        // An unisolated project is one of the documented exceptions, in
+        // the site config, and exists only under its condition.
+        expect(file, where).toBe('playwright.config.ts');
+        expect(UNISOLATED_PROJECTS[project.name ?? ''], where).toBe(true);
+      }
+    }
   });
 
   test('every spec uses the isolating fixture', () => {

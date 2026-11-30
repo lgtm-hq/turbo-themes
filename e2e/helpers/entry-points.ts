@@ -1,19 +1,20 @@
 import { posix } from 'node:path';
 
 /**
- * Browser-automation entry-point audit (#1478, #1509).
+ * Browser-automation entry-point audit (#1478, #1509, #1516).
  *
- * Every Playwright suite must run on a fixture that isolates it from
- * third-party hosts, because CI blocks those hosts and a blocked host can
- * hang instead of failing. Rather than recognising each way of getting
- * around that, the audit closes the class: any source file that names a
- * browser-automation package in a string literal (static import,
- * re-export, `require`, dynamic import, any subpath) must be on an explicit
- * allowlist that states its role, and each role is then checked.
+ * The isolation itself is enforced in the browser: the Playwright configs
+ * launch Chromium so it resolves no host but the test server, however a
+ * test opens its page (`helpers/isolated-browser.ts`). This audit is the
+ * second line. It keeps every Playwright config on the list and on the
+ * isolating launch options, keeps external suites opt-in, and flags code
+ * that opens a browser outside the fixtures.
  *
- * A specifier built at runtime (for example an interpolated template
- * literal) is not seen; that is the one gap left open on purpose, because
- * closing it would mean evaluating the code.
+ * Any source file that names a browser-automation package in a string
+ * literal (static import, re-export, `require`, dynamic import, any
+ * subpath) must be on an explicit allowlist that states its role, and each
+ * role is then checked. A specifier built at runtime is not seen here;
+ * inside a Playwright run the launch-level block still covers it.
  */
 
 /** Role of a file on the entry-point allowlist. */
@@ -32,8 +33,13 @@ export type EntryPointRole =
   | { readonly role: 'runner'; readonly config: string }
   /** Exists to reach third-party hosts; must be opt-in (`RUN_EXTERNAL`). */
   | { readonly role: 'external'; readonly reason: string }
-  /** This audit and its tests, which name the packages as data. */
-  | { readonly role: 'guard' };
+  /** This audit and its tests; they may name the packages. */
+  | { readonly role: 'guard' }
+  /**
+   * Sample code for the audit's own tests. The only role exempt from the
+   * command and own-browser scans, because its content is the bypasses.
+   */
+  | { readonly role: 'samples' };
 
 export type EntryPointAllowlist = Readonly<Record<string, EntryPointRole>>;
 
@@ -43,6 +49,14 @@ export const SOURCE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro)$/;
 /** Text files scanned for Playwright CLI invocations. */
 export const TEXT_FILE =
   /(?:\.(?:[cm]?[jt]sx?|json|ya?ml|sh|bash|md|toml|mk)|(?:^|\/)(?:Makefile|Dockerfile|Rakefile))$/;
+
+/**
+ * Text files that run commands (workflows, package scripts, shell, make,
+ * Docker) but are not source files. Code inlined there, such as
+ * `node -e "..."`, is not seen by the source-file checks.
+ */
+const COMMAND_FILE =
+  /(?:\.(?:json|ya?ml|sh|bash|toml|mk)|(?:^|\/)(?:Makefile|Dockerfile|Rakefile))$/;
 
 /** A string literal naming a browser-automation package or one of its subpaths. */
 const PACKAGE_REFERENCE =
@@ -62,18 +76,32 @@ const PLAYWRIGHT_CONFIG_NAME = /(?:^|\/)playwright[^/]*\.config\.[cm]?[jt]s$/;
  */
 const CLI_INVOCATION = /playwright['"]?\s*,?\s*['"]?test\b(.*)$/;
 
-/** A `--config` / `-c` argument. */
-const CLI_CONFIG_ARG = /(?:--config(?:=|\s+)|(?:^|\s|['"])-c\s+)['"]?([^\s'",)\]]+)/g;
+/**
+ * A `--config` / `-c` argument, in a shell line (`--config x`,
+ * `--config=x`) or an argument array (`'--config', 'x'`).
+ */
+const CLI_CONFIG_ARG =
+  /(?:--config|(?:^|[\s'"])-c)(?:=|['"]?\s*,\s*['"]?|\s+)['"]?([^\s'",)\]]+)/g;
+
+/**
+ * A Playwright CLI command that opens a browser outside the test runner,
+ * and so outside every config's isolating launch options.
+ */
+const BROWSER_CLI = /playwright['"]?\s*,?\s*['"]?(?:screenshot|pdf|open|codegen|cr|ff|wk)\b/;
 
 /** Files Playwright's default `testMatch` runs. */
 const SPEC_FILE = /\.(?:spec|test)\.[cm]?[jt]sx?$/;
 
 /**
- * A spec that opens its own context or page bypasses the isolating
- * `context` fixture's route, so it is not allowed in an isolated suite.
+ * Code that opens its own browser, context or page, under any receiver
+ * name, bypasses the isolating `context` fixture's route. Only a page of
+ * the fixture's own `context` is allowed.
  */
 const OWN_CONTEXT =
-  /\.\s*newContext\s*\(|\bbrowser\s*\.\s*newPage\s*\(|\blaunchPersistentContext\s*\(|\.\s*launch\s*\(/;
+  /\.\s*newContext\s*\(|(?<!\bcontext\s*)\.\s*newPage\s*\(|\blaunchPersistentContext\s*\(|\.\s*launch(?:Server)?\s*\(|\.\s*connect(?:OverCDP)?\s*\(/;
+
+/** A `testDir` in a config, anywhere (top level or in a project). */
+const TEST_DIR = /\btestDir\s*:\s*(['"`])([^'"`]+)\1/g;
 
 /**
  * Lists the bindings of a named import or export clause.
@@ -176,13 +204,29 @@ export function auditEntryPoints(
       problems.push(`${file}: Playwright config name but not on the allowlist as a config`);
     }
 
-    if (TEXT_FILE.test(file) && role?.role !== 'guard') {
+    if (TEXT_FILE.test(file) && role?.role !== 'samples') {
       for (const line of source.split('\n')) {
         const args = CLI_INVOCATION.exec(line)?.[1] ?? '';
         for (const [, config = ''] of args.matchAll(CLI_CONFIG_ARG)) {
           const known = configs.some((path) => path === config || path.endsWith(`/${config}`));
           if (!known) problems.push(`${file}: runs Playwright with unlisted config ${config}`);
         }
+        if (BROWSER_CLI.test(line) && !file.endsWith('.md')) {
+          problems.push(`${file}: runs a Playwright browser command outside the test runner`);
+        }
+      }
+    }
+
+    if (COMMAND_FILE.test(file) && OWN_CONTEXT.test(source)) {
+      problems.push(`${file}: opens a browser, context or page in an inline command`);
+    }
+
+    // Every listed file but external suites and sample data is held to the
+    // fixtures, whatever its role (runner, helper, config, the audit
+    // itself); unlisted files under a config's testDir are checked below.
+    if (role && role.role !== 'external' && role.role !== 'samples' && SOURCE_FILE.test(file)) {
+      if (OWN_CONTEXT.test(source)) {
+        problems.push(`${file}: opens its own browser, context or page outside the fixture`);
       }
     }
   }
@@ -207,10 +251,19 @@ export function auditEntryPoints(
         }
         break;
       case 'config': {
-        const declared = /\btestDir\s*:\s*(['"])([^'"]+)\1/.exec(source)?.[2];
+        const declared = [...source.matchAll(TEST_DIR)].map(([, , dir = '']) => dir);
         const testDir = posix.normalize(posix.join(posix.dirname(file), role.testDir));
-        if (declared === undefined || posix.normalize(declared) !== posix.normalize(role.testDir)) {
-          problems.push(`${file}: testDir is not ${role.testDir}`);
+        if (
+          declared.length === 0 ||
+          declared.some((dir) => posix.normalize(dir) !== posix.normalize(role.testDir))
+        ) {
+          problems.push(`${file}: every testDir must be ${role.testDir}`);
+        }
+        if (!/\bisolatedLaunchOptions\s*\(/.test(source)) {
+          problems.push(`${file}: does not launch with isolatedLaunchOptions`);
+        }
+        if (!/\benforceIsolatedLaunch\s*\(/.test(source)) {
+          problems.push(`${file}: does not call enforceIsolatedLaunch`);
         }
         for (const module of role.fixtures) {
           const viaFixture =
@@ -228,9 +281,7 @@ export function auditEntryPoints(
             problems.push(`${spec}: does not take test from an isolating fixture of ${file}`);
           }
         }
-        for (const path of inDir.filter((p) => SOURCE_FILE.test(p))) {
-          const kind = allowlist[path]?.role;
-          if (kind === 'external' || kind === 'guard') continue;
+        for (const path of inDir.filter((p) => SOURCE_FILE.test(p) && !allowlist[p])) {
           if (OWN_CONTEXT.test(files.get(path) ?? '')) {
             problems.push(`${path}: opens its own browser, context or page outside the fixture`);
           }

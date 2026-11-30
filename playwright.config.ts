@@ -1,5 +1,21 @@
-import { defineConfig, devices } from '@playwright/test';
+import { chromium, defineConfig, devices, firefox, webkit } from '@playwright/test';
 import * as os from 'os';
+import { enforceIsolatedLaunch, isolatedLaunchOptions } from './e2e/helpers/isolated-browser';
+import {
+  BASELINE_PROJECT,
+  BASELINE_SPECS,
+  BASELINE_TEST,
+  BASELINES_KEEP_NETWORK,
+  EXTERNAL_PROJECT,
+  EXTERNAL_SPECS,
+  NOT_BASELINE_TAG,
+  RUN_EXTERNAL,
+} from './e2e/helpers/unisolated-projects';
+
+// Every browser this config's runner and workers launch can resolve only
+// the test server, however a spec launches it (#1516). See
+// `e2e/helpers/isolated-browser.ts`.
+enforceIsolatedLaunch([chromium, firefox, webkit]);
 
 /**
  * Get optimal worker count based on available CPUs.
@@ -69,6 +85,44 @@ const port = Number(process.env.PORT ?? 4173);
 const testTagsFilter = process.env.TEST_TAGS ? new RegExp(process.env.TEST_TAGS) : undefined;
 const skipTagsFilter = process.env.SKIP_TAGS ? new RegExp(process.env.SKIP_TAGS) : undefined;
 
+const desktopChrome = {
+  ...devices['Desktop Chrome'],
+  viewport: { width: 1280, height: 800 },
+};
+
+/**
+ * Baseline-screenshot tests that keep live third-party requests (macOS and
+ * Windows; see `BASELINES_KEEP_NETWORK`). They run in their own unisolated
+ * project and nowhere else; on Linux they run isolated like every test.
+ */
+const baselineProjects = BASELINES_KEEP_NETWORK
+  ? [
+      {
+        name: BASELINE_PROJECT,
+        use: { ...desktopChrome, launchOptions: {} },
+        testMatch: [...BASELINE_SPECS].map((spec) => `**/${spec}`),
+        // A project's grepInvert replaces the config's, so keep SKIP_TAGS.
+        grepInvert: [NOT_BASELINE_TAG, ...(skipTagsFilter ? [skipTagsFilter] : [])],
+      },
+    ]
+  : [];
+
+/**
+ * The opt-in external suites (`RUN_EXTERNAL=1`), which exist to reach
+ * third-party hosts, run unisolated in their own project. Without the
+ * opt-in they stay in the isolated project, where they skip themselves.
+ */
+const externalSpecs = [...EXTERNAL_SPECS].map((spec) => `**/${spec}`);
+const externalProjects = RUN_EXTERNAL
+  ? [
+      {
+        name: EXTERNAL_PROJECT,
+        use: { ...desktopChrome, launchOptions: {} },
+        testMatch: externalSpecs,
+      },
+    ]
+  : [];
+
 // Allow skipping E2E via SKIP_E2E=1 (e.g., sandbox without Jekyll/http-server)
 /**
  * Playwright configuration for E2E tests.
@@ -116,13 +170,17 @@ const config = defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: {
-        ...devices['Desktop Chrome'],
-        viewport: { width: 1280, height: 800 },
-      },
-      // Run all tests except mobile-specific ones
-      testIgnore: '**/mobile-*.spec.ts',
+      use: desktopChrome,
+      // Run all tests except mobile-specific ones (and, when opted in, the
+      // external suites, which then run in their own project)
+      testIgnore: ['**/mobile-*.spec.ts', ...(RUN_EXTERNAL ? externalSpecs : [])],
+      // A project's grepInvert replaces the config's, so keep SKIP_TAGS.
+      ...(BASELINES_KEEP_NETWORK && {
+        grepInvert: [BASELINE_TEST, ...(skipTagsFilter ? [skipTagsFilter] : [])],
+      }),
     },
+    ...baselineProjects,
+    ...externalProjects,
     // Firefox disabled - install issues in CI and redundant with Chromium coverage
     // {
     //   name: 'firefox',
@@ -175,6 +233,11 @@ const config = defineConfig({
 
     // Maximum time for actions like click/typing (ms)
     actionTimeout: 10000,
+
+    // Chromium resolves no host but the test server, so every context and
+    // page fails third-party requests at once, whoever opened it (#1516).
+    // Only the baseline and external projects above override this.
+    launchOptions: isolatedLaunchOptions(),
   },
 
   // Web server configuration - builds and serves the Jekyll site

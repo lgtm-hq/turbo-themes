@@ -118,23 +118,52 @@ to keep it in the foreground. It also refuses to start when the port is already 
 ### Browser tests and third-party hosts
 
 CI blocks third-party hosts, and a blocked host can hang instead of failing. Every
-Playwright suite therefore runs isolated: its test fixture aborts any request that is
-not to the test server and fails the test if a third-party response still arrives.
+Playwright suite therefore runs isolated, on two levels:
+
+1. **The browser** (#1516). Both Playwright configs launch Chromium with
+   `isolatedLaunchOptions()` from `e2e/helpers/isolated-browser.ts`: host-resolver rules
+   under which no host name or IP address resolves except `localhost` and `127.0.0.1`.
+   Every context and page in that browser, however a test opens it, fails a third-party
+   request at once with `net::ERR_NAME_NOT_RESOLVED`. The configs also call
+   `enforceIsolatedLaunch()`, so a browser a spec launches itself (its own `args`,
+   `launchPersistentContext`, a package name built at runtime) gets the same rules, and
+   Firefox, WebKit, a `proxy` and remote browsers (`connect`, `connectOverCDP`) are
+   refused, because the rules cannot isolate them. Restoring Firefox or WebKit projects
+   (#1341) needs a launch-level block for those browsers first.
+2. **The fixture.** The test fixture aborts any request that is not to the test server
+   and fails the test if a third-party response still arrives.
 
 - Site E2E (`playwright.config.ts`): import `test` from `e2e/fixtures.ts`.
 - Examples (`examples/playwright.config.ts`): import `test` from `examples/test-utils`.
+- A test that needs a host to reach a local port (for example the font-host blackhole)
+  passes it as a loopback mapping to `isolatedLaunchOptions`; never add your own
+  `--host-resolver-rules`.
+
+Only two projects launch unisolated, and the fixtures and
+`e2e/third-party-isolation.spec.ts` fail any other project that does:
+
+- `chromium-baselines`, off Linux only: the `@visual` tests of the baseline-screenshot
+  specs (`visual-regression.spec.ts`, `playground-visual.spec.ts`), whose macOS
+  baselines were captured with the web fonts loaded (#839). On Linux they run isolated.
+- `external`, only with `RUN_EXTERNAL=1`: `e2e/stackblitz.spec.ts`.
 
 Specs use the `page` / `context` fixtures and do not open their own browser, context or
-page (`browser.newContext()`, `browser.newPage()`, `launch()`).
+page (`newContext()`, `newPage()` on anything but the fixture's `context`, `launch()`,
+`connect()`).
 
 Every file that names `@playwright/*`, `playwright`, `playwright-core`, `puppeteer` or
 `puppeteer-core` in any form (import, re-export, `require`, dynamic import, subpath)
 must be listed in `ENTRY_POINTS` in `e2e/third-party-isolation.spec.ts` with its role:
-isolating fixture, config, runner, helper (types and `expect` only), external, or the
-audit itself. `e2e/helpers/entry-points.ts` checks each role, and the spec fails for an
-unlisted file or a listed file that no longer exists. A suite that exists to reach
-third-party hosts must be opt-in and listed as external with the reason. Today that is
-only `e2e/stackblitz.spec.ts` (StackBlitz, `RUN_EXTERNAL=1`).
+isolating fixture, config, runner, helper (types and `expect` only), external, the audit
+itself, or its sample code. `e2e/helpers/entry-points.ts` checks each role, and the spec
+fails for an unlisted file or a listed file that no longer exists. It also fails a
+config that does not use the isolating launch options or declares another `testDir`, a
+listed file (other than external suites and sample code) that opens its own browser,
+context or page, and a workflow, package script or shell file that runs a Playwright
+browser command (`playwright screenshot`, `open`, `codegen`, ...) or launches a browser
+inline. A suite that exists to reach third-party hosts must be opt-in and listed as
+external with the reason. Today that is only `e2e/stackblitz.spec.ts` (StackBlitz,
+`RUN_EXTERNAL=1`).
 
 ## Commits and PRs
 

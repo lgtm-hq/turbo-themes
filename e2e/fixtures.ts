@@ -2,6 +2,7 @@ import { type BrowserContext, type Page, test as base, expect } from '@playwrigh
 import { BasePage } from './pages/BasePage';
 import { HomePage } from './pages/HomePage';
 import { ThemeDropdown } from './pages/components/ThemeDropdown';
+import { assertProjectIsolation, keepsThirdPartyNetwork } from './helpers/unisolated-projects';
 
 /**
  * Extended test fixtures with page objects.
@@ -31,39 +32,11 @@ async function cleanupLocalStorage(page: Page): Promise<void> {
 }
 
 /**
- * Whether a test keeps live third-party requests.
- *
- * macOS visual baselines were captured locally with the web fonts loaded
- * (#839), so tests that compare against a baseline screenshot keep the
- * network off Linux to keep matching them. Linux baselines were captured
- * with third-party hosts blocked (harden-runner egress policy), so
- * isolation does not change them.
- *
- * The exception is by spec file, not by the `@visual` tag alone: some
- * `@visual` tests take no screenshot and must stay isolated everywhere.
- *
- * @param tags - The running test's tags.
- * @param file - Path of the running spec file.
- * @returns True when isolation is skipped for this test.
- */
-export function keepsThirdPartyNetwork(tags: readonly string[], file: string): boolean {
-  return (
-    process.platform !== 'linux' &&
-    tags.includes('@visual') &&
-    BASELINE_SPECS.has(file.split(/[\\/]/).pop() ?? '')
-  );
-}
-
-/** Spec files whose tests compare against baseline screenshots. */
-export const BASELINE_SPECS: ReadonlySet<string> = new Set([
-  'visual-regression.spec.ts',
-  'playground-visual.spec.ts',
-]);
-
-/**
  * Makes a browser context independent of third-party hosts.
  *
- * Aborts every request whose origin is not the test server, so no test
+ * The second line of isolation: the Playwright configs already launch
+ * Chromium so it resolves no host but the test server (#1516). This
+ * aborts every request whose origin is not the test server, so no test
  * waits on a host that CI blocks but does not refuse (#1478), and records
  * any third-party response that still arrives (a page-level route that
  * calls `route.continue()` bypasses this handler) so the caller can fail
@@ -92,13 +65,15 @@ export async function isolateFromThirdPartyHosts(
 }
 
 export const test = base.extend<TestFixtures>({
-  context: async ({ context, baseURL }, use, testInfo) => {
+  context: async ({ context, baseURL, launchOptions }, use, testInfo) => {
     if (!baseURL) {
       // Without a test-server origin nothing can be told apart from a
       // third party, so fail rather than run unisolated.
       throw new Error('baseURL is not set; cannot isolate the test from third-party hosts');
     }
-    if (keepsThirdPartyNetwork(testInfo.tags, testInfo.file)) {
+    const keepsNetwork = keepsThirdPartyNetwork(testInfo.tags, testInfo.file);
+    assertProjectIsolation(launchOptions, testInfo.project.name, keepsNetwork);
+    if (keepsNetwork) {
       await use(context);
       return;
     }
