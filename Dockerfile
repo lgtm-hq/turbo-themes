@@ -84,9 +84,10 @@ SHELL ["/bin/sh", "-c"]
 # both in the grouped "bun" PR. Do not add another oven/bun or /bun: reference.
 COPY --from=oven/bun:1.4.5-debian@sha256:3dddea58e1f8f2240eca906b023fedb944f9a8352515a35309fd0c879fe00aaa /usr/local/bin/bun /usr/local/bin/bun
 
-# Add the bunx alias and ensure Bundler version matches Gemfile.lock (2.3.26)
+# Add the bunx alias and ensure Bundler version matches Gemfile.lock
+# (BUNDLED WITH 4.1.1)
 RUN ln -s /usr/local/bin/bun /usr/local/bin/bunx \
-  && gem install bundler:2.3.26
+  && gem install bundler:4.1.1
 
 WORKDIR /work
 
@@ -108,7 +109,7 @@ ENV UV_PYTHON="/usr/local/bin/python3.13"
 
 # Install Ruby deps using Gemfile / Gemfile.lock
 COPY Gemfile Gemfile.lock ./
-RUN bundle _2.3.26_ install
+RUN bundle _4.1.1_ install
 
 # Copy the rest of the repo
 COPY . .
