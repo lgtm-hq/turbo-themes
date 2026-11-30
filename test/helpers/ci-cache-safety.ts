@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import { load } from 'js-yaml';
 
 // Detector for issue #1473: an Actions cache entry is trusted by key alone,
@@ -16,11 +16,15 @@ import { load } from 'js-yaml';
 //   not resolve to an explicit job- or workflow-level declaration (issue
 //   #1499: the repository default may grant writes); or if a publishing job
 //   consumes its artifacts or outputs.
-// - Consumption is traced through local composite actions and through
-//   `needs.<job>`, `needs['<job>']` and `needs["<job>"]` in any expression.
-//   A publishing job whose dependencies cannot be read that way (`toJSON(needs)`,
-//   `needs[<expression>]`, a local action that cannot be expanded) is taken to
-//   consume every job it needs, and is listed in `unanalysable` (issue #1499).
+// - Consumption is traced through local composite actions, wherever they live
+//   in the repository, and through `needs.<job>` and `needs['<job>']` in any
+//   expression (`.result` alone reads no output). A publishing job whose
+//   dependencies cannot be read that way (`toJSON(needs)`, `needs[<expression>]`,
+//   an expression with no end) is taken to consume every job it needs, and is
+//   listed in `unanalysable` (issue #1499). So is any job with a local action
+//   that cannot be expanded: one outside the repository, behind a symlink, not
+//   a composite, in a cycle or nested too deep.
+// - Action names are compared case-insensitively, as GitHub resolves them.
 //
 // Jobs that call a reusable workflow are configured in that workflow (lgtm-ci)
 // and are out of scope here.
@@ -30,7 +34,11 @@ export type Manifest = { bundles: Array<{ id?: string; workflow: string; artifac
 export type Repo = {
   /** Workflow file name -> YAML text. */
   workflows: Record<string, string>;
-  /** Composite action directory name -> YAML text of action.yml or action.yaml. */
+  /**
+   * Local action -> YAML text of its action.yml or action.yaml. A bare name
+   * is the directory under .github/actions; a key containing `/` is the
+   * action's directory relative to the repository root.
+   */
   actions: Record<string, string>;
   /** Parsed .github/pages-bundle-manifest.json, if any. */
   manifest?: Manifest;
@@ -47,7 +55,7 @@ export type Findings = {
   unresolvedBundles: string[];
   /** Jobs, including reusable-workflow callers, with no permissions at job or workflow level. */
   defaultPermissions: string[];
-  /** Publishing-chain jobs whose use of `needs` could not be traced, with the reason. */
+  /** Jobs the detector cannot fully read, with the reason. */
   unanalysable: string[];
 };
 
@@ -61,19 +69,41 @@ type Job = {
   steps?: Step[];
 };
 type Workflow = { name?: string; permissions?: unknown; env?: unknown; defaults?: unknown; jobs?: Record<string, Job> };
-type Action = { inputs?: Record<string, { default?: unknown }>; runs?: { steps?: Step[] } };
+type Action = { inputs?: Record<string, { default?: unknown }>; runs?: { using?: string; steps?: Step[] } };
 
-/** A step after local composites are expanded; `origin` is the composite chain. */
-type FlatStep = Step & { origin: string[] };
+/**
+ * A step after local composites are expanded; `origin` is the composite chain.
+ * `unresolved` says why a local action step could not be expanded.
+ */
+type FlatStep = Step & { origin: string[]; unresolved?: string };
 
 /** Write scopes that let a job publish, deploy, push, mint tokens or write caches/artifacts. */
 const PUBLISHING_SCOPES = ['actions', 'attestations', 'contents', 'deployments', 'id-token', 'packages', 'pages'];
-const LOCAL_ACTION = /^\.\/\.github\/actions\/([^/]+)\/?$/;
+const ACTIONS_DIR = '.github/actions';
+/** Composites nested deeper than this are not expanded, and the job is unanalysable. */
+const MAX_DEPTH = 6;
 
-const usesOf = (step: Step): string => (step.uses ?? '').split('@')[0];
+/** Lower-cased `owner/repo[/path]` of a step's action; GitHub matches these case-insensitively. */
+const usesOf = (step: Step): string => (step.uses ?? '').split('@')[0].toLowerCase();
+const isLocal = (uses: string | undefined): boolean => (uses ?? '').startsWith('./');
 const CACHE_ACTIONS = new Set(['actions/cache', 'actions/cache/restore', 'actions/cache/save']);
 const isCacheStep = (step: Step): boolean => CACHE_ACTIONS.has(usesOf(step));
 const restoresCache = (step: Step): boolean => isCacheStep(step) && usesOf(step) !== 'actions/cache/save';
+/** actions/download-artifact, or a third-party action of the same name. */
+const downloadsArtifact = (step: Step): boolean => /(^|[/-])download-artifact$/.test(usesOf(step));
+
+/**
+ * The repository-relative directory a local `uses:` names, normalised
+ * (`././a/./b/` is `a/b`), or undefined when it leaves the repository.
+ */
+export function localActionPath(uses: string): string | undefined {
+  if (!isLocal(uses)) return undefined;
+  const p = posix.normalize(uses).replace(/\/+$/, '') || '.';
+  return p === '..' || p.startsWith('../') || p.startsWith('/') ? undefined : p;
+}
+
+/** The map key for a `Repo.actions` entry. */
+const actionKey = (k: string): string => (k.includes('/') || k === '.' ? (localActionPath(`./${k}`) ?? k) : `${ACTIONS_DIR}/${k}`);
 
 const isExpr = (v: unknown): boolean => typeof v === 'string' && v.includes('${{');
 /** On, or an expression that could evaluate to on. */
@@ -115,10 +145,21 @@ function resolveValue(v: unknown, inputs: Record<string, string | undefined>): u
 function expandSteps(steps: Step[], actions: Map<string, Action>, origin: string[] = []): FlatStep[] {
   const out: FlatStep[] = [];
   for (const step of steps) {
-    out.push({ ...step, origin });
-    const local = (step.uses ?? '').match(LOCAL_ACTION);
-    const action = local ? actions.get(local[1]) : undefined;
-    if (!local || !action || origin.includes(local[1]) || origin.length > 5) continue;
+    const flat: FlatStep = { ...step, origin };
+    out.push(flat);
+    if (!isLocal(step.uses)) continue;
+    const path = localActionPath(step.uses ?? '');
+    const action = path === undefined ? undefined : actions.get(path);
+    if (path === undefined || !action) {
+      flat.unresolved = 'cannot be resolved to a local action in the repository';
+    } else if (action.runs?.using !== 'composite') {
+      flat.unresolved = 'is not a composite action';
+    } else if (origin.includes(path)) {
+      flat.unresolved = 'is part of a composite cycle';
+    } else if (origin.length >= MAX_DEPTH) {
+      flat.unresolved = `is nested more than ${MAX_DEPTH} composites deep`;
+    }
+    if (flat.unresolved || !action || path === undefined) continue;
     const inputs: Record<string, string | undefined> = {};
     for (const [name, spec] of Object.entries(action.inputs ?? {})) {
       const given = step.with?.[name];
@@ -131,57 +172,126 @@ function expandSteps(steps: Step[], actions: Map<string, Action>, origin: string
         ...s,
         with: s.with && Object.fromEntries(Object.entries(s.with).map(([k, v]) => [k, resolveValue(v, inputs)])),
       }));
-    out.push(...expandSteps(inner, actions, [...origin, local[1]]));
+    out.push(...expandSteps(inner, actions, [...origin, path]));
+  }
+  return out;
+}
+
+/** An expression and whether its end was found. */
+type Expression = { text: string; terminated: boolean };
+
+/**
+ * The `${{ ... }}` bodies of a string. Each ends at the first `}}` outside a
+ * single-quoted literal (`''` escapes a quote inside one); one with no end
+ * runs to the end of the string and is marked unterminated.
+ */
+export function wrappedExpressions(s: string): Expression[] {
+  const out: Expression[] = [];
+  let start = s.indexOf('${{');
+  while (start !== -1) {
+    let inString = false;
+    let end = -1;
+    for (let j = start + 3; j < s.length; j++) {
+      const c = s[j];
+      if (inString) {
+        if (c === "'" && s[j + 1] === "'") j++;
+        else if (c === "'") inString = false;
+      } else if (c === "'") {
+        inString = true;
+      } else if (c === '}' && s[j + 1] === '}') {
+        end = j;
+        break;
+      }
+    }
+    if (end === -1) {
+      out.push({ text: s.slice(start + 3), terminated: false });
+      break;
+    }
+    out.push({ text: s.slice(start + 3, end), terminated: true });
+    start = s.indexOf('${{', end + 2);
   }
   return out;
 }
 
 /** Every expression in a job: `${{ ... }}` bodies, and `if:` values, which may omit the braces. */
-function expressionsOf(value: unknown, key = ''): string[] {
+function expressionsOf(value: unknown, key = ''): Expression[] {
   if (typeof value === 'string') {
-    const wrapped = [...value.matchAll(/\$\{\{([\s\S]*?)\}\}/g)].map((m) => m[1]);
-    return wrapped.length === 0 && key === 'if' ? [value] : wrapped;
+    const wrapped = wrappedExpressions(value);
+    return wrapped.length === 0 && key === 'if' ? [{ text: value, terminated: true }] : wrapped;
   }
   if (Array.isArray(value)) return value.flatMap((v) => expressionsOf(v));
   if (value && typeof value === 'object') return Object.entries(value).flatMap(([k, v]) => expressionsOf(v, k));
   return [];
 }
 
-// Context names are case-insensitive. `needs.<id>.result` reads only the
-// job's conclusion; every other named form may carry its outputs.
-const NEEDS_DOT = /^needs\s*\.\s*([A-Za-z_][\w-]*)(\s*\.\s*result\b)?/i;
-const NEEDS_BRACKET = /^needs\s*\[\s*(['"])([^'"]*)\1\s*\]/i;
+// Context names are case-insensitive. `.result` after a job reads only its
+// conclusion; every other named form may carry its outputs.
+const NEEDS_DOT = /^needs\s*\.\s*([A-Za-z_][\w-]*)/i;
+const NEEDS_BRACKET = /^needs\s*\[\s*'((?:[^']|'')*)'\s*\]/i;
+const NEEDS_ALL = /^needs\s*\.\s*\*/i;
+const RESULT_ONLY = /^\s*\.\s*result(?![\w-])/i;
 const STRING_LITERAL = /'(?:[^']|'')*'/g;
 
 /**
  * The jobs whose outputs a job may read, by lower-cased id, and the forms
- * that name no job (`toJSON(needs)`, `needs.*`, `needs[matrix.job]`).
+ * that name no job (`toJSON(needs)`, `needs.*.outputs`, `needs[matrix.job]`,
+ * an unterminated expression), each written as `${{ ... }}`.
  */
 export function needsReferences(job: unknown): { ids: Set<string>; dynamic: string[] } {
   const ids = new Set<string>();
   const dynamic: string[] = [];
-  for (const expr of expressionsOf(job)) {
+  for (const { text: expr, terminated } of expressionsOf(job)) {
+    if (!terminated) {
+      dynamic.push(`\${{ ${expr.trim()} (no closing }})`);
+      continue;
+    }
     // Blank out string literals, keeping offsets, so `'needs'` is not a reference.
     const code = expr.replace(STRING_LITERAL, (s) => `'${' '.repeat(s.length - 2)}'`);
     for (const m of code.matchAll(/(?<![\w.-])needs\b/gi)) {
-      const dot = code.slice(m.index).match(NEEDS_DOT);
+      const at = code.slice(m.index);
+      const dot = at.match(NEEDS_DOT);
+      const all = at.match(NEEDS_ALL);
       const bracket = expr.slice(m.index).match(NEEDS_BRACKET);
-      if (dot) {
-        if (!dot[2]) ids.add(dot[1].toLowerCase());
-      } else if (bracket) {
-        ids.add(bracket[2].toLowerCase());
-      } else {
-        dynamic.push(expr.trim());
-      }
+      const match = dot ?? all ?? bracket;
+      if (match && RESULT_ONLY.test(at.slice(match[0].length))) continue;
+      if (dot) ids.add(dot[1].toLowerCase());
+      else if (bracket) ids.add(bracket[1].replace(/''/g, "'").toLowerCase());
+      else dynamic.push(`\${{ ${expr.trim()} }}`);
     }
   }
   return { ids, dynamic };
 }
 
-/** Read the workflows, local composite actions and Pages manifest of a checkout. */
+/** Every `uses:` string in a parsed YAML document. */
+function usesIn(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(usesIn);
+  if (!value || typeof value !== 'object') return [];
+  return Object.entries(value).flatMap(([k, v]) => (k === 'uses' && typeof v === 'string' ? [v] : usesIn(v)));
+}
+
+/** The action.yml or action.yaml of a repository directory, if no path component is a symlink. */
+function readLocalAction(root: string, dir: string): string | undefined {
+  let at = root;
+  for (const part of dir === '.' ? [] : dir.split('/')) {
+    at = join(at, part);
+    const st = lstatSync(at, { throwIfNoEntry: false });
+    if (!st || st.isSymbolicLink() || !st.isDirectory()) return undefined;
+  }
+  for (const name of ['action.yml', 'action.yaml']) {
+    const st = lstatSync(join(at, name), { throwIfNoEntry: false });
+    if (st?.isFile()) return readFileSync(join(at, name), 'utf8');
+  }
+  return undefined;
+}
+
+/**
+ * Read the workflows, local actions and Pages manifest of a checkout: every
+ * action under .github/actions, plus any other local action a workflow or
+ * action uses, followed transitively.
+ */
 export function loadRepo(root: string): Repo {
   const wfDir = join(root, '.github/workflows');
-  const actDir = join(root, '.github/actions');
+  const actDir = join(root, ACTIONS_DIR);
   const workflows: Record<string, string> = {};
   for (const f of readdirSync(wfDir).sort()) {
     if (/\.ya?ml$/.test(f)) workflows[f] = readFileSync(join(wfDir, f), 'utf8');
@@ -190,8 +300,21 @@ export function loadRepo(root: string): Repo {
   if (existsSync(actDir)) {
     for (const d of readdirSync(actDir, { withFileTypes: true })) {
       if (!d.isDirectory()) continue;
-      const file = ['action.yml', 'action.yaml'].map((n) => join(actDir, d.name, n)).find(existsSync);
-      if (file) actions[d.name] = readFileSync(file, 'utf8');
+      const text = readLocalAction(root, `${ACTIONS_DIR}/${d.name}`);
+      if (text !== undefined) actions[d.name] = text;
+    }
+  }
+  const seen = new Set(Object.keys(actions).map(actionKey));
+  const pending = [...Object.values(workflows), ...Object.values(actions)];
+  for (let text = pending.pop(); text !== undefined; text = pending.pop()) {
+    for (const uses of usesIn(load(text))) {
+      const path = localActionPath(uses);
+      if (path === undefined || seen.has(path)) continue;
+      seen.add(path);
+      const found = readLocalAction(root, path);
+      if (found === undefined) continue;
+      actions[path] = found;
+      pending.push(found);
     }
   }
   const manifestPath = join(root, '.github/pages-bundle-manifest.json');
@@ -205,7 +328,7 @@ export function loadRepo(root: string): Repo {
  * (issue #1347).
  */
 export function analyze(repo: Repo): Findings {
-  const actions = new Map(Object.entries(repo.actions).map(([name, text]) => [name, load(text) as Action]));
+  const actions = new Map(Object.entries(repo.actions).map(([name, text]) => [actionKey(name), load(text) as Action]));
   const wfs = Object.entries(repo.workflows).map(([file, text]) => ({ file, wf: load(text) as Workflow }));
   const findings: Findings = {
     nodeModules: [],
@@ -224,8 +347,8 @@ export function analyze(repo: Repo): Findings {
   const ALL_WRITE = [...PUBLISHING_SCOPES, 'issues', 'pull-requests'];
   /**
    * Write scopes of a permissions value. Anything that is not `read-all`, `{}`
-   * or a map of read/none levels is read as write: an absent block (the
-   * repository default), `write-all`, an expression, or an unknown level.
+   * or a map of read/none levels is read as write: an absent or empty block
+   * (the repository default), `write-all`, an expression, or an unknown level.
    */
   const writeScopes = (perms: unknown): string[] => {
     if (perms === 'read-all') return [];
@@ -234,15 +357,13 @@ export function analyze(repo: Repo): Findings {
       .filter(([, v]) => v !== 'read' && v !== 'none')
       .map(([k]) => k);
   };
-  /** Local action references a job's steps make that cannot be expanded. */
+  /** Why each local action step in a job could not be expanded. */
   const unexpandable = (steps: FlatStep[]): string[] =>
-    steps
-      .map((s) => s.uses ?? '')
-      .filter((u) => u.startsWith('./') && !actions.has(u.match(LOCAL_ACTION)?.[1] ?? ''));
+    steps.filter((s) => s.unresolved).map((s) => `uses ${s.uses}, which ${s.unresolved}`);
 
   for (const { file, wf } of wfs) {
     for (const [id, job] of Object.entries(wf.jobs ?? {})) {
-      if (job.permissions === undefined && wf.permissions === undefined) findings.defaultPermissions.push(`${file}#${id}`);
+      if (job.permissions == null && wf.permissions == null) findings.defaultPermissions.push(`${file}#${id}`);
     }
   }
 
@@ -266,6 +387,7 @@ export function analyze(repo: Repo): Findings {
     keys.forEach((k) => producerKeys.add(k));
   }
 
+  const unanalysable = new Set<string>();
   // Publishing jobs, plus the local jobs whose artifacts or outputs they consume.
   const publishing = new Set<string>();
   for (const { file, wf } of wfs) {
@@ -277,15 +399,11 @@ export function analyze(repo: Repo): Findings {
       publishing.add(key);
       const needs = Array.isArray(job.needs) ? job.needs : job.needs ? [job.needs] : [];
       const steps = expandSteps(job.steps ?? [], actions);
-      // actions/download-artifact, or a third-party action of the same name.
-      const downloads = steps.some((s) => /(^|[/-])download-artifact$/.test(usesOf(s)));
       const refs = needsReferences(job);
-      const unread = [
-        ...refs.dynamic.map((e) => `\${{ ${e} }}`),
-        ...unexpandable(steps).map((u) => `uses ${u}, which cannot be expanded`),
-      ];
-      if (needs.length > 0) unread.forEach((why) => findings.unanalysable.push(`${key}: ${why}`));
-      needs.filter((n) => downloads || unread.length > 0 || refs.ids.has(String(n).toLowerCase())).forEach(visit);
+      const unread = [...refs.dynamic, ...unexpandable(steps)];
+      if (needs.length > 0) refs.dynamic.forEach((why) => unanalysable.add(`${key}: ${why}`));
+      const consumesAll = unread.length > 0 || steps.some(downloadsArtifact);
+      needs.filter((n) => consumesAll || refs.ids.has(String(n).toLowerCase())).forEach(visit);
     };
     for (const [id, job] of Object.entries(jobs)) {
       if (job.uses) continue;
@@ -314,6 +432,7 @@ export function analyze(repo: Repo): Findings {
       if (isCredential) findings.credentialJobs.push(key);
 
       const steps = expandSteps(job.steps ?? [], actions);
+      unexpandable(steps).forEach((why) => unanalysable.add(`${key}: ${why}`));
       for (const s of steps) {
         const w = s.with ?? {};
         const where = `${key}: ${[...s.origin, s.name ?? usesOf(s)].join(' > ')}`;
@@ -343,21 +462,22 @@ export function analyze(repo: Repo): Findings {
           if (maybeOn(w['bundler-cache'])) flag('must not enable bundler-cache');
         } else if (u === 'astral-sh/setup-uv') {
           if (!definitelyOff(w['enable-cache'])) flag('needs enable-cache: false');
-        } else if (u === './.github/actions/setup-env') {
+        } else if (localActionPath(s.uses ?? '') === `${ACTIONS_DIR}/setup-env`) {
           const mode = String(w.cache ?? 'false');
           if (mode !== 'false') flag(`has cache: ${mode}`);
-        } else if (w.cache !== undefined && !definitelyOff(w.cache) && !LOCAL_ACTION.test(s.uses ?? '')) {
+        } else if (w.cache !== undefined && !definitelyOff(w.cache) && !isLocal(s.uses)) {
           flag('sets a cache input');
         }
       }
     }
   }
+  findings.unanalysable = [...unanalysable];
 
-  for (const [name, action] of actions) {
+  for (const [path, action] of actions) {
     for (const s of action.runs?.steps ?? []) {
       if (!isCacheStep(s)) continue;
-      if (String(s.with?.path ?? '').includes('node_modules')) findings.nodeModules.push(`.github/actions/${name}: ${s.name}`);
-      if (s.with?.['restore-keys'] !== undefined) findings.prefixRestore.push(`.github/actions/${name}: ${s.name} (restore-keys)`);
+      if (String(s.with?.path ?? '').includes('node_modules')) findings.nodeModules.push(`${path}: ${s.name}`);
+      if (s.with?.['restore-keys'] !== undefined) findings.prefixRestore.push(`${path}: ${s.name} (restore-keys)`);
     }
   }
   return findings;

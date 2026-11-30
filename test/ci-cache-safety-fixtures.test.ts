@@ -1,8 +1,17 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { load } from 'js-yaml';
 import { describe, expect, test } from 'vitest';
-import { analyze, loadRepo, needsReferences, type Findings, type Repo } from './helpers/ci-cache-safety';
+import {
+  analyze,
+  loadRepo,
+  localActionPath,
+  needsReferences,
+  wrappedExpressions,
+  type Findings,
+  type Repo,
+} from './helpers/ci-cache-safety';
 
 // Fixture repositories for the issue #1473 detector. Each `unsafe` fixture is
 // a gap a reviewer found in the first version of the detector: it must be
@@ -12,7 +21,12 @@ const SETUP_ENV = readFileSync(join(__dirname, '../.github/actions/setup-env/act
 const SHA = 'a'.repeat(40);
 
 /** All offender lists flattened, for "reported somewhere" assertions. */
-const offenders = (f: Findings): string[] => [...f.nodeModules, ...f.prefixRestore, ...f.publishingCache];
+const offenders = (f: Findings): string[] => [
+  ...f.nodeModules,
+  ...f.prefixRestore,
+  ...f.publishingCache,
+  ...f.unanalysable,
+];
 
 function wf(body: string, head = ''): string {
   return `name: Fixture\non: push\n${head}jobs:\n${body}`;
@@ -139,6 +153,50 @@ const bypasses1499: Array<[string, Repo]> = [
   ],
 ];
 
+// Review round 1 of #1527: shapes that got past the first #1499 change.
+const useLocal = (path: string): string => `      - uses: ${path}\n`;
+/** n0 .. n5 each call the next composite; n6, seven deep, downloads the artifact. */
+const NESTED: Record<string, string> = Object.fromEntries([
+  ...[0, 1, 2, 3, 4, 5].map((i) => [`n${i}`, composite(useLocal(`./.github/actions/n${i + 1}`))]),
+  ['n6', composite(step('actions/download-artifact', { name: 'dist' }))],
+]);
+const CACHE_ACTION = composite(EXACT_CACHE);
+
+const round2: Array<[string, Repo]> = [
+  [
+    "a needs read after '}}' inside a string literal",
+    { workflows: { 'w.yml': chain(RUN("${{ format('}}{0}', needs.build.outputs.file) }}")) }, actions: {} },
+  ],
+  ["toJSON(needs) after '}}' inside a string literal", { workflows: { 'w.yml': chain(RUN("${{ format('}}', toJSON(needs)) }}")) }, actions: {} }],
+  ['an expression with no closing braces', { workflows: { 'w.yml': chain(RUN('${{ needs.build.outputs.file')) }, actions: {} }],
+  ['a download seven composites deep', { workflows: { 'w.yml': chain(useLocal('./.github/actions/n0')) }, actions: NESTED }],
+  [
+    'a composite that calls itself',
+    { workflows: { 'w.yml': chain(useLocal('./.github/actions/loop')) }, actions: { loop: composite(useLocal('./.github/actions/loop')) } },
+  ],
+  [
+    'a cache composite named ./.github/actions/./cache',
+    { workflows: { 'w.yml': wf(job(PERMS_OIDC, useLocal('./.github/actions/./cache'))) }, actions: { cache: CACHE_ACTION } },
+  ],
+  [
+    'a cache composite named ././.github/actions/cache',
+    { workflows: { 'w.yml': wf(job(PERMS_OIDC, useLocal('././.github/actions/cache'))) }, actions: { cache: CACHE_ACTION } },
+  ],
+  [
+    'a cache composite outside .github/actions',
+    { workflows: { 'w.yml': wf(job(PERMS_OIDC, useLocal('./tools/cache'))) }, actions: { 'tools/cache': CACHE_ACTION } },
+  ],
+  ['a local action outside the repository', { workflows: { 'w.yml': wf(job(PERMS_OIDC, useLocal('./../elsewhere/cache'))) }, actions: {} }],
+  [
+    'ACTIONS/CACHE in a publishing job',
+    { workflows: { 'w.yml': wf(job(PERMS_OIDC, EXACT_CACHE.replace(/actions\/cache/g, 'ACTIONS/CACHE'))) }, actions: {} },
+  ],
+  [
+    'Actions/Download-Artifact feeding a publishing job',
+    { workflows: { 'w.yml': chain(step('Actions/Download-Artifact', { name: 'dist' })) }, actions: {} },
+  ],
+];
+
 // Further forms #1499 asks to treat conservatively.
 const conservative1499: Array<[string, Repo]> = [
   ['a publishing job reading needs[matrix.dep]', { workflows: { 'w.yml': chain(RUN('${{ needs[matrix.dep].outputs.file }}')) }, actions: {} }],
@@ -165,6 +223,15 @@ const safe: Array<[string, Repo]> = [
       workflows: { 'w.yml': chain('      - uses: ./.github/actions/noop\n') },
       actions: { noop: composite(RUN('hi')) },
     },
+  ],
+  ["a publishing job that reads only needs['build'].result", { workflows: { 'w.yml': chain(RUN("${{ needs['build'].result }}")) }, actions: {} }],
+  [
+    'a publishing job that reads only needs.*.result',
+    { workflows: { 'w.yml': chain(RUN("${{ contains(needs.*.result, 'failure') }}")) }, actions: {} },
+  ],
+  [
+    'a publishing job calling ./.github/actions/./noop',
+    { workflows: { 'w.yml': chain(useLocal('./.github/actions/./noop')) }, actions: { noop: composite(RUN('hi')) } },
   ],
   ['a job with workflow-level read permissions and an exact-key cache', { workflows: { 'w.yml': wf(job('', EXACT_CACHE), 'permissions:\n  contents: read\n') }, actions: {} }],
   ['a read-only job with an exact-key cache', { workflows: { 'w.yml': wf(job(PERMS_READ, EXACT_CACHE)) }, actions: {} }],
@@ -225,7 +292,9 @@ describe('issue #1499 bypass fixtures', () => {
 
   test('forms that name no job are listed as unanalysable', () => {
     expect(analyze(bypasses1499[2][1]).unanalysable).toEqual(['w.yml#pub: ${{ toJSON(needs) }}']);
-    expect(analyze(conservative1499[3][1]).unanalysable).toEqual(['w.yml#pub: uses ./tools/fetch, which cannot be expanded']);
+    expect(analyze(conservative1499[3][1]).unanalysable).toEqual([
+      'w.yml#pub: uses ./tools/fetch, which cannot be resolved to a local action in the repository',
+    ]);
     expect(analyze(bypasses1499[1][1]).unanalysable).toEqual([]);
   });
 
@@ -240,8 +309,85 @@ describe('issue #1499 bypass fixtures', () => {
     expect([...refs("${{ needs.a.outputs.x }} ${{ needs['B-1'].outputs.y }} ${{ needs.c }}").ids].sort()).toEqual(['a', 'b-1', 'c']);
     expect([...refs('${{ needs.a.result }}').ids]).toEqual([]);
     expect(refs("${{ format('{0}', 'needs.a.outputs') }}")).toEqual({ ids: new Set(), dynamic: [] });
-    expect(refs('${{ toJSON(needs) }}').dynamic).toEqual(['toJSON(needs)']);
+    expect(refs('${{ toJSON(needs) }}').dynamic).toEqual(['${{ toJSON(needs) }}']);
+    expect(refs("${{ needs['a'].result }} ${{ needs.*.result }} ${{ needs.a.RESULT }}")).toEqual({ ids: new Set(), dynamic: [] });
+    expect([...refs("${{ needs['a'].outputs }} ${{ needs.a.result-x }}").ids]).toEqual(['a']);
+    expect(refs('${{ needs.*.outputs.x }}').dynamic).toEqual(['${{ needs.*.outputs.x }}']);
     expect(refs('needs.a.outputs.x outside an expression').ids.size).toBe(0);
     expect([...needsReferences({ if: 'needs.a.outputs.ok' }).ids]).toEqual(['a']);
+  });
+});
+
+describe('issue #1499 review round 1 (PR #1527)', () => {
+  test.each(round2)('reports %s', (_name, repo) => {
+    expect(offenders(analyze(repo))).not.toEqual([]);
+  });
+
+  test('expressions end at the first }} outside a string literal', () => {
+    expect(wrappedExpressions("a ${{ format('}}{0}', x) }} b ${{ 'it''s }}' }}")).toEqual([
+      { text: " format('}}{0}', x) ", terminated: true },
+      { text: " 'it''s }}' ", terminated: true },
+    ]);
+    expect(wrappedExpressions('${{ x')).toEqual([{ text: ' x', terminated: false }]);
+  });
+
+  test('cut-short expansion and unresolvable paths are unanalysable', () => {
+    const why = (repo: Repo): string[] => analyze(repo).unanalysable;
+    expect(why(round2[3][1])).toEqual(['w.yml#pub: uses ./.github/actions/n6, which is nested more than 6 composites deep']);
+    expect(why(round2[4][1])).toEqual(['w.yml#pub: uses ./.github/actions/loop, which is part of a composite cycle']);
+    expect(why(round2[8][1])).toEqual([
+      'w.yml#j: uses ./../elsewhere/cache, which cannot be resolved to a local action in the repository',
+    ]);
+    expect(localActionPath('././.github/actions/./x/')).toBe('.github/actions/x');
+    expect(localActionPath('./a/../../b')).toBeUndefined();
+  });
+
+  test('a bare permissions: key at both levels counts as the repository default', () => {
+    const f = analyze({ workflows: { 'w.yml': wf(job('    permissions:\n', EXACT_CACHE), 'permissions:\n') }, actions: {} });
+    expect(f.defaultPermissions).toEqual(['w.yml#j']);
+    expect(f.publishingJobs).toEqual(['w.yml#j']);
+  });
+
+  test('loadRepo expands local actions outside .github/actions and refuses symlinked ones', () => {
+    const root = mkdtempSync(join(tmpdir(), 'ci-cache-safety-'));
+    try {
+      mkdirSync(join(root, '.github/workflows'), { recursive: true });
+      mkdirSync(join(root, '.github/actions'), { recursive: true });
+      mkdirSync(join(root, 'tools/cache'), { recursive: true });
+      mkdirSync(join(root, 'outside'), { recursive: true });
+      writeFileSync(join(root, 'tools/cache/action.yml'), CACHE_ACTION);
+      writeFileSync(join(root, 'outside/action.yml'), CACHE_ACTION);
+      symlinkSync(join(root, 'outside'), join(root, '.github/actions/link'));
+      writeFileSync(join(root, '.github/workflows/a.yml'), wf(job(PERMS_OIDC, useLocal('./tools/cache'))));
+      writeFileSync(join(root, '.github/workflows/b.yml'), wf(job(PERMS_OIDC, useLocal('./.github/actions/link'))));
+      const f = analyze(loadRepo(root));
+      expect(f.publishingCache.some((s) => s.startsWith('a.yml#j: tools/cache > '))).toBe(true);
+      expect(f.unanalysable).toEqual([
+        'b.yml#j: uses ./.github/actions/link, which cannot be resolved to a local action in the repository',
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  // main's tracer searched the whole job text for `needs.<job>.outputs`; every
+  // shape it caught must still put the cached build job in the publishing chain.
+  test.each([
+    ['in run', RUN('${{ needs.build.outputs.file }}')],
+    ['after a quoted }}', RUN("${{ format('}}{0}', needs.build.outputs.file) }}")],
+    ['after an escaped quote and }}', RUN("${{ format('it''s }}', needs.build.outputs.file) }}")],
+    ['after another expression', RUN("${{ 'a' }}${{ needs.build.outputs.file }}")],
+    ['with no closing braces', RUN('${{ needs.build.outputs.file')],
+    ['inside fromJSON', RUN('${{ fromJSON(needs.build.outputs.list)[0] }}')],
+    ['as a bracket property', RUN("${{ needs.build.outputs['file'] }}")],
+    ['in a bare if:', "      - if: needs.build.outputs.ok == 'true'\n        run: echo x\n"],
+    ['in with:', step('some/action', { value: '${{ needs.build.outputs.file }}' })],
+  ])('no regression from main: needs.build.outputs %s', (_name, pubSteps) => {
+    const text = chain(pubSteps);
+    const pub = (load(text) as { jobs: Record<string, unknown> }).jobs.pub;
+    expect(JSON.stringify(pub).includes('needs.build.outputs'), 'main caught this shape').toBe(true);
+    const f = analyze({ workflows: { 'w.yml': text }, actions: {} });
+    expect(f.publishingJobs).toContain('w.yml#build');
+    expect(f.publishingCache.some((s) => s.startsWith('w.yml#build:'))).toBe(true);
   });
 });
