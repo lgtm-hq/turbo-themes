@@ -19,9 +19,10 @@ setup.
 - `node-version` (optional): Node.js version to use (default: `22`)
 - `ruby-version` (optional): Ruby version to use (default: `3.4.12`)
 - `skip-ruby` (optional): Skip Ruby setup (default: `false`)
-- `cache` (optional): which Actions caches to use (default: `true`). `true` restores
-  and saves the Bun binary, the Bun package download cache, uv and Bundler. `false`
-  uses none; set it in every job that holds a registry, Pages or App credential.
+- `cache` (optional): which Actions caches to use (default: `false`, none). `true`
+  restores and saves the Bun binary, the Bun package download cache, uv and Bundler;
+  opt in only in a job that holds no registry, Pages or App credential and whose output
+  is not published, with a one-line comment above the input saying why.
   `bun-packages` restores only the Bun package download cache and is an exception
   that must be justified next to the step (see `publish-python.yml`).
 
@@ -29,9 +30,10 @@ setup.
 anything that can write the default branch's cache scope can plant one. `node_modules`
 is never cached. The Bun package download cache is keyed by the exact `bun.lock` hash
 with no `restore-keys`. Bun does not re-verify cached packages against `bun.lock`, so
-a restored download cache is still executable code; that is why credential-holding
-jobs use `cache: false`. `test/ci-cache-safety.test.ts` enforces these rules over
-every workflow and action.
+a restored download cache is still executable code. Publishing jobs, the jobs whose
+artifacts the Pages bundle (`.github/pages-bundle-manifest.json`) deploys, and the
+build jobs they consume restore no cache. `test/ci-cache-safety.test.ts` enforces
+these rules over every workflow, local action and the Pages manifest.
 
 **Usage:**
 

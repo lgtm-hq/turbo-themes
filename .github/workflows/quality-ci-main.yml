@@ -131,6 +131,8 @@ jobs:
         with:
           node-version: '22'
           skip-ruby: 'true'
+          # Pages report producer (issue #1473): its output is deployed, so no cache.
+          cache: 'false'
 
       - name: Validate commit messages
         if: github.event_name == 'pull_request'
@@ -257,6 +259,8 @@ jobs:
         with:
           node-version: '22'
           skip-ruby: 'true'
+          # Opt-in (issue #1473): read-only token; output not published.
+          cache: 'true'
 
       - name: Verify committed artifacts match regeneration
         run: ./scripts/ci/check-generated-drift.sh
@@ -305,6 +309,8 @@ jobs:
         with:
           node-version: '22'
           skip-ruby: 'true'
+          # Opt-in (issue #1473): read-only token; output not published.
+          cache: 'true'
 
       - name: Download built JS artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

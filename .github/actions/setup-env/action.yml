@@ -23,16 +23,18 @@ inputs:
     default: 'false'
   cache:
     description: >-
-      Which Actions caches to restore and save (issue #1473). 'true' (default):
-      the Bun binary, the Bun package download cache, uv and Bundler. 'false':
-      none; required in every job that holds a registry, Pages or App
-      credential, because a cache entry is trusted by key alone and anything
-      that can write the default branch's cache scope can plant one.
-      'bun-packages': only the Bun package download cache, by exact lock file
-      key; an exception that must be justified next to the step that uses it.
+      Which Actions caches to restore and save (issue #1473). 'false'
+      (default): none. A cache entry is trusted by key alone and anything that
+      can write the default branch's cache scope can plant one, so a job that
+      forgets this input gets no executable cache. 'true': the Bun binary, the
+      Bun package download cache, uv and Bundler; opt in only in jobs that
+      hold no registry, Pages or App credential and whose output is not
+      published, with a one-line reason next to the input. 'bun-packages':
+      only the Bun package download cache, by exact lock file key; an
+      exception that must be justified next to the step that uses it.
       node_modules is never cached.
     required: false
-    default: 'true'
+    default: 'false'
 
 runs:
   using: composite

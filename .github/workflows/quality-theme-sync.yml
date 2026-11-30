@@ -52,6 +52,8 @@ jobs:
         with:
           node-version: '22'
           skip-ruby: 'true'
+          # Opt-in (issue #1473): read-only token; output not published.
+          cache: 'true'
       - name: Build TypeScript
         run: bun run build
       - name: Run theme sync determinism check

@@ -213,8 +213,8 @@ jobs:
 
 Reusable actions in `.github/actions/`:
 
-- **setup-env** - Bun, Node, Ruby and uv setup; `cache: false` in credential-holding
-  jobs (issue #1473)
+- **setup-env** - Bun, Node, Ruby and uv setup; caches nothing unless a job opts in
+  (issue #1473)
 - **post-pr-comment** - PR comment management
 
 See [Actions README](../actions/README.md) for details.

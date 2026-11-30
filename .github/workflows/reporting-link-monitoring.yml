@@ -37,6 +37,8 @@ jobs:
         with:
           node-version: '22.23.5' # Astro 7.4+ requires Node >=22.23.4
           skip-ruby: 'true'
+          # Opt-in (issue #1473): only the default token (issues: write); output not published.
+          cache: 'true'
 
       - name: Build Astro site
         run: bun run build:ci:site

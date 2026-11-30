@@ -106,6 +106,8 @@ jobs:
         uses: ./.github/actions/setup-env
         with:
           skip-ruby: 'true'
+          # Opt-in (issue #1473): read-only token; output not published.
+          cache: 'true'
 
       - name: Build core packages
         run: bun run build
@@ -154,6 +156,8 @@ jobs:
         uses: ./.github/actions/setup-env
         with:
           skip-ruby: 'false'
+          # Opt-in (issue #1473): read-only token; output not published.
+          cache: 'true'
 
       - name: Build core packages
         run: bun run build
@@ -197,6 +201,8 @@ jobs:
         with:
           node-version: '22.23.5' # Astro 7.4+ requires Node >=22.23.4 (e2e:prep builds the site)
           skip-ruby: 'false'
+          # Pages report producer (issue #1473): its output is deployed, so no cache.
+          cache: 'false'
 
       - name: Install Playwright browsers
         run: bunx playwright install chromium firefox
