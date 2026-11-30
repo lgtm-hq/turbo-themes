@@ -1171,8 +1171,7 @@ var TurboThemeSelector = (function(exports) {
 		return path.replace(/\/$/, "") || "/";
 	}
 	function initNavbar(documentObj) {
-		const currentPath = documentObj.location.pathname;
-		const normalizedCurrentPath = normalizePath(currentPath);
+		const normalizedCurrentPath = normalizePath(documentObj.location.pathname);
 		const navbarItems = documentObj.querySelectorAll(DOM_SELECTORS.NAVBAR_ITEM);
 		let matchingItem = null;
 		const itemsToDeactivate = [];
