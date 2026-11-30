@@ -10,6 +10,12 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 - TBD
 
+## [0.44.106] - 2026-11-30
+
+### 🔧 Changed
+
+- Pause Renovate while the combined dependency upgrade lands (#1491)
+
 ## [0.44.105] - 2026-11-30
 
 ### 🔧 Changed
