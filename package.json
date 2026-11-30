@@ -1,6 +1,6 @@
 {
   "name": "@lgtm-hq/turbo-themes",
-  "version": "0.44.119",
+  "version": "0.44.120",
   "description": "Universal theme packs and an accessible theme selector.",
   "license": "MIT",
   "type": "module",

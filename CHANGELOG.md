@@ -10,6 +10,12 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 - TBD
 
+## [0.44.120] - 2026-11-30
+
+### 🔧 Changed
+
+- Enforce third-party isolation in the browser (#1529)
+
 ## [0.44.119] - 2026-11-30
 
 ### 🐛 Fixed
