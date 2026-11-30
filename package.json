@@ -263,7 +263,7 @@
     "smol-toml": "1.9.1",
     "path-to-regexp": "9.0.0",
     "@isaacs/brace-expansion": "5.0.1",
-    "minimatch": "11.0.5",
+    "minimatch": "11.0.9",
     "@bundled-es-modules/glob": {
       "glob": "14.0.6"
     },
