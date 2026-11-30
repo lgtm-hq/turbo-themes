@@ -157,11 +157,13 @@ Playwright suite therefore runs isolated, on three levels:
        upgrade cannot add an unchecked option.
    - Node-side requests through Playwright are refused before any connection when they
      go to a non-local URL. This covers the `request` fixture, contexts made with
-     `request.newContext`, `page.request`, `context.request` and `route.fetch()`. A
-     relative URL counts as local only when, resolved the way the URL parser does (tabs
-     and line breaks removed, `\` read as `/`), it keeps the test server's host.
-     Redirects are followed by the guard, one checked hop at a time, by the Fetch
-     standard's rules (method, body, body headers, `Authorization` across origins).
+     `request.newContext`, `page.request`, `context.request` and `route.fetch()`. A URL
+     is judged the way the URL parser will read it (tabs and line breaks removed, `\`
+     read as `/`): one that starts with a scheme (`http:host`, `https:/host`) is the
+     absolute URL the parser makes of it, and any other is local only if it keeps a
+     test-server host against a base of every scheme. Redirects are followed by the
+     guard, one checked hop at a time, by the Fetch standard's rules (method, body, body
+     headers, `Authorization` across origins).
    - The guard reads Playwright internals (`_defaultLaunchOptions`, `Browser._options`
      and the client prototypes it patches). If a Playwright upgrade changes them, every
      project fails with a message that names the Playwright version.

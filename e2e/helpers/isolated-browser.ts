@@ -211,22 +211,47 @@ export function isolatedLaunchOptions<T extends LaunchOptionsWithArgs>(
   return { ...options, args: isolatingArgs(options?.args ?? [], mappings) };
 }
 
-/** A fixed local base: what a relative URL resolves to keeps its host. */
-const LOCAL_BASE = 'http://localhost/';
+/** Local bases of each scheme a request can use, for relative URLs. */
+const LOCAL_BASES = ['http://localhost/', 'https://localhost/', 'ws://localhost/', 'wss://localhost/'];
+
+/** A scheme at the start of a URL, as the URL parser recognises it. */
+const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 
 /**
- * Whether a URL stays on the test server's hosts. Every candidate is
- * resolved the way the URL parser does (tabs and line breaks removed, `\`
- * read as `/`) against a fixed local base, and judged by the result, so
- * a relative reference stays local only if it really keeps the host; the
- * real base URL is checked on its own. A string the parser rejects is not
- * trusted.
+ * Whether a parsed URL is on the test server's hosts.
+ *
+ * @param url - A parsed URL.
+ * @returns True for http(s) or ws(s) to a test-server host.
+ */
+function isLocal(url: URL): boolean {
+  return /^(?:https?|wss?):$/.test(url.protocol) && TEST_SERVER_HOSTS.includes(url.hostname);
+}
+
+/**
+ * Whether a URL stays on the test server's hosts, judged the way the
+ * caller's URL parser will resolve it:
+ *
+ * - leading and trailing spaces and control characters are trimmed and
+ *   tabs and line breaks removed, as the parser does;
+ * - a string that then starts with a scheme (`http:host`, `HTTP:/host`,
+ *   `https:host`) is absolute and judged on its own, because the parser
+ *   ignores the base for it;
+ * - anything else is relative, and must stay on a test-server host against
+ *   a local base of every scheme, because the context's real base is either
+ *   local (a non-local `baseURL` is refused) or absent.
+ *
+ * A string the parser rejects is not local.
  *
  * @param url - Absolute or relative URL.
  * @returns True when the URL cannot leave the machine.
  */
 export function isLocalUrl(url: string): boolean {
-  if (!URL.canParse(url, LOCAL_BASE)) return false;
-  const { protocol, hostname } = new URL(url, LOCAL_BASE);
-  return /^(?:https?|wss?):$/.test(protocol) && TEST_SERVER_HOSTS.includes(hostname);
+  // Trim C0 controls and spaces (code points up to U+0020) at both ends.
+  let first = 0;
+  let last = url.length;
+  while (first < last && url.charCodeAt(first) <= 0x20) first += 1;
+  while (last > first && url.charCodeAt(last - 1) <= 0x20) last -= 1;
+  const normalised = url.slice(first, last).replace(/[\t\n\r]/g, '');
+  if (SCHEME.test(normalised)) return URL.canParse(normalised) && isLocal(new URL(normalised));
+  return LOCAL_BASES.every((base) => URL.canParse(url, base) && isLocal(new URL(url, base)));
 }

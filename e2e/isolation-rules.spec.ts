@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from './fixtures';
-import { resolveRepoImports } from './helpers/added-project-run';
+import { isChildReport, resolveRepoImports } from './helpers/added-project-run';
 import { assertTestIsolation } from './helpers/browser-isolation-check';
 import { REPO_IMPORT_SAMPLE } from './helpers/runtime-bypass-samples';
 import {
@@ -86,6 +86,37 @@ test.describe('Isolation rules @smoke @a11y', () => {
     expect(isLocalUrl('//203.0.113.1/')).toBe(false);
     expect(isLocalUrl('http://localhost.example/')).toBe(false);
     expect(isLocalUrl('file:///etc/hosts')).toBe(false);
+  });
+
+  test('a scheme without slashes is judged as the absolute URL it becomes', () => {
+    for (const url of [
+      'http:203.0.113.1/',
+      'http:/203.0.113.1',
+      'HTTP:203.0.113.1',
+      'https:203.0.113.1',
+      ' http:203.0.113.1',
+      'ht\ttp:203.0.113.1',
+      'http:\\\\203.0.113.1',
+    ]) {
+      expect(isLocalUrl(url), JSON.stringify(url)).toBe(false);
+    }
+    expect(isLocalUrl('http:localhost:4173/a')).toBe(true);
+  });
+
+  test('a malformed child report is rejected, not thrown on', () => {
+    const malformed = [
+      { suites: [null], errors: [7] },
+      { suites: [{ specs: [{ title: 'x', tests: [{ results: [null] }] }] }] },
+      { stats: { expected: '1', unexpected: 0, flaky: 0, skipped: 0 } },
+      { suites: [{ suites: [{ specs: [{ title: 1, tests: [] }] }] }] },
+    ];
+    for (const report of malformed) expect(isChildReport(report), JSON.stringify(report)).toBe(false);
+    const valid = {
+      stats: { expected: 1, unexpected: 0, flaky: 0, skipped: 0 },
+      suites: [{ specs: [{ title: 'x', tests: [{ results: [{ status: 'passed' }] }] }] }],
+      errors: [{ message: 'm' }],
+    };
+    expect(isChildReport(valid)).toBe(true);
   });
 
   test('a relative URL the parser turns into another host is not local', () => {

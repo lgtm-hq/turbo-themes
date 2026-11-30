@@ -270,6 +270,13 @@ export const RUNTIME_BYPASS_GROUPS: Readonly<Record<string, RuntimeGroup>> = {
       '  await expectRefused(() => _android.devices());',
       '});',
     ].join('\n'),
+    },
+  },
+  // Launch options and Playwright internals; split from `launch` so neither
+  // child run starts too many browsers on a loaded machine.
+  'launch-options': {
+    run: 'added-projects',
+    specs: {
     // Review of #1529, item 5.
     'added/drift.spec.ts': [
       header('chromium, expect, test'),
@@ -467,6 +474,17 @@ export const RUNTIME_BYPASS_GROUPS: Readonly<Record<string, RuntimeGroup>> = {
       '  expect(response.status()).toBe(200);',
       "  expect(await response.text()).toBe('ok');",
       '});',
+      // Review of #1529 round 5, item 1: a scheme without slashes.
+      "test('a scheme without slashes and no base URL', async () => {",
+      '  const api = await apiRequest.newContext({ baseURL: undefined });',
+      "  await expectRefused(() => api.get('http:203.0.113.1/', { timeout: 2000 }));",
+      "  await expectRefused(() => api.get('HTTP:/203.0.113.1/', { timeout: 2000 }));",
+      '  await api.dispose();',
+      '});',
+      "test('a scheme without slashes against the http base URL', async ({ request }) => {",
+      "  await expectRefused(() => request.get('https:203.0.113.1/', { timeout: 2000 }));",
+      "  await expectRefused(() => request.get('http:203.0.113.1/', { timeout: 2000 }));",
+      '});',
       // Review of #1529 round 4, item 3.
       "test('a relative URL with a tab that the parser turns into another host', async ({ request }) => {",
       "  await expectRefused(() => request.get('/\\t/203.0.113.1/', { timeout: 2000 }));",
@@ -572,5 +590,38 @@ export const SHUTDOWN_HANG_SPECS: Readonly<Record<string, string>> = {
     '  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 12_000);',
     '});',
     "test('passes, then its worker blocks while exiting', () => {});",
+  ].join('\n'),
+};
+
+/**
+ * A child spec that finishes its tests at about 21 s and then blocks its
+ * worker in an exit handler, inside the window where an earlier hard stop
+ * could cut the exit budget short (review of #1529 round 5, item 3).
+ */
+export const SLOW_THEN_EXIT_HANG_SPECS: Readonly<Record<string, string>> = {
+  'added/slow-exit-hang.spec.ts': [
+    "import { test } from '@playwright/test';",
+    "process.on('exit', () => {",
+    '  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 12_000);',
+    '});',
+    "test('passes after 19 s, then its worker blocks while exiting', async () => {",
+    '  test.setTimeout(30_000);',
+    '  await new Promise((resolve) => setTimeout(resolve, 19_000));',
+    '});',
+  ].join('\n'),
+};
+
+/**
+ * A child spec that finishes cleanly at about 32 s and exits at once: slow
+ * but within the finish budget, so it must pass (review of #1529 round 5,
+ * item 3).
+ */
+export const SLOW_CLEAN_SPECS: Readonly<Record<string, string>> = {
+  'added/slow-clean.spec.ts': [
+    "import { test } from '@playwright/test';",
+    "test('passes after 30 s and exits at once', async () => {",
+    '  test.setTimeout(40_000);',
+    '  await new Promise((resolve) => setTimeout(resolve, 30_000));',
+    '});',
   ].join('\n'),
 };

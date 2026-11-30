@@ -34,25 +34,41 @@ const ADDED_PROJECTS = [
   { name: 'external', dir: 'forged-external', use: '{ launchOptions: {} }' },
 ];
 
-/** Per-test timeout in the child run; a probe that hangs fails here. */
-const CHILD_TEST_TIMEOUT_MS = 10_000;
+/**
+ * Per-test timeout in the child run. A probe that hangs already fails at
+ * its own 2 s timeout and its sub-second assertion; this bounds a child
+ * test that launches its own browsers on a loaded machine (10 s was
+ * exceeded at a load average of about 200).
+ */
+const CHILD_TEST_TIMEOUT_MS = 20_000;
 
 /**
  * Budgets of a child run, measured separately:
  * - its tests must finish (the JSON report is written) within
- *   `FINISH_BUDGET_MS`; a probe that hangs inside a test fails there;
+ *   `FINISH_BUDGET_MS`. A probe that hangs inside a test already fails at
+ *   the child's per-test timeout, and each refusal is asserted to take
+ *   under a second, so this budget only bounds a whole run on a slow
+ *   machine: 40 s, about twice the slowest group measured under load
+ *   (22 s);
  * - its process must then exit by itself within `EXIT_BUDGET_MS` of the
- *   report; a process that does not (a worker blocked in an exit handler,
- *   a socket that keeps it alive) has a hang at shutdown, which fails the
- *   run whatever its tests reported.
- * Measuring exit time from the report, not from the start, keeps a slow
- * but finished run under machine load from being blamed for a hang.
- * Nothing runs past `HARD_STOP_MS`, below the caller's test timeout; a run
- * stopped there before its exit budget ran out is reported as a warning.
+ *   report: 8 s, against about 100 ms measured for a normal exit.
+ * Measuring exit time from the report keeps a slow but finished run from
+ * being blamed for a hang, and the exit budget is always fully available.
+ * A child that has to be stopped for either reason fails the run, with
+ * both measured times, whatever its tests reported.
  */
-const FINISH_BUDGET_MS = 22_000;
+const FINISH_BUDGET_MS = 40_000;
 const EXIT_BUDGET_MS = 8_000;
-const HARD_STOP_MS = 28_000;
+
+/** Time a stopped child gets to exit after SIGINT, before SIGKILL. */
+const KILL_GRACE_MS = 2_000;
+
+/**
+ * Test timeout for a test that starts one child run: the longest a child
+ * run can take (finish, exit and kill budgets) plus margin. Applied with
+ * `test.setTimeout` by the tests that start child runs only.
+ */
+export const CHILD_RUN_TEST_TIMEOUT_MS = FINISH_BUDGET_MS + EXIT_BUDGET_MS + KILL_GRACE_MS + 10_000;
 
 /** How often the runner looks for the report. */
 const POLL_MS = 100;
@@ -72,8 +88,6 @@ export interface ChildReport {
   stats?: { expected: number; unexpected: number; flaky: number; skipped: number };
   suites?: JsonSuite[];
   errors?: { message?: string }[];
-  /** Notes that do not fail the run, such as timing under load. */
-  warnings?: string[];
   /** When the tests finished (report written) and the process exited, in ms. */
   timing?: { finishedMs?: number; exitedMs: number };
 }
@@ -89,23 +103,60 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Narrows a parsed JSON report to the shape the caller reads.
+ * Whether a value is undefined or an array whose every element passes.
+ *
+ * @param value - Any value.
+ * @param each - Check for one element.
+ * @returns True when valid.
+ */
+function optionalArrayOf(value: unknown, each: (item: unknown) => boolean): boolean {
+  return value === undefined || (Array.isArray(value) && value.every(each));
+}
+
+/**
+ * Whether a value is an error entry: an object with an optional string message.
+ *
+ * @param value - Any value.
+ * @returns True for an error entry.
+ */
+function isErrorEntry(value: unknown): boolean {
+  return isRecord(value) && (value.message === undefined || typeof value.message === 'string');
+}
+
+/**
+ * Whether a value is a suite of the JSON report, all the way down.
+ *
+ * @param value - Any value.
+ * @returns True for a suite.
+ */
+function isSuite(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const isResult = (result: unknown): boolean =>
+    isRecord(result) &&
+    typeof result.status === 'string' &&
+    (result.error === undefined || isErrorEntry(result.error));
+  const isTest = (test: unknown): boolean =>
+    isRecord(test) && Array.isArray(test.results) && test.results.every(isResult);
+  const isSpec = (spec: unknown): boolean =>
+    isRecord(spec) && typeof spec.title === 'string' && Array.isArray(spec.tests) && spec.tests.every(isTest);
+  return optionalArrayOf(value.suites, isSuite) && optionalArrayOf(value.specs, isSpec);
+}
+
+/**
+ * Narrows a parsed JSON report to the shape the caller reads, checking
+ * every nested suite, spec, test, result and error.
  *
  * @param value - Parsed JSON.
  * @returns True for a report.
  */
-function isChildReport(value: unknown): value is ChildReport {
+export function isChildReport(value: unknown): value is ChildReport {
   if (!isRecord(value)) return false;
-  const { stats, suites, errors } = value;
+  const { stats } = value;
   const statsOk =
     stats === undefined ||
     (isRecord(stats) &&
       ['expected', 'unexpected', 'flaky', 'skipped'].every((key) => typeof stats[key] === 'number'));
-  return (
-    statsOk &&
-    (suites === undefined || Array.isArray(suites)) &&
-    (errors === undefined || Array.isArray(errors))
-  );
+  return statsOk && optionalArrayOf(value.suites, isSuite) && optionalArrayOf(value.errors, isErrorEntry);
 }
 
 /** What to run and where Playwright and the repository are. */
@@ -233,11 +284,11 @@ async function runChild(run: ChildRun, dir: string, args: readonly string[]): Pr
   child.stdout.setEncoding('utf8').on('data', collect);
   child.stderr.setEncoding('utf8').on('data', collect);
   let finishedMs: number | undefined;
-  let stopped: 'unfinished' | 'no-exit' | 'hard-stop' | undefined;
+  let stopped: 'unfinished' | 'no-exit' | undefined;
   const stop = (why: typeof stopped): void => {
     stopped = why;
     child.kill('SIGINT');
-    setTimeout(() => child.kill('SIGKILL'), 2_000).unref();
+    setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS).unref();
   };
   const watch = setInterval(() => {
     const elapsed = Date.now() - started;
@@ -245,41 +296,35 @@ async function runChild(run: ChildRun, dir: string, args: readonly string[]): Pr
     if (stopped !== undefined) return;
     if (finishedMs === undefined && elapsed >= FINISH_BUDGET_MS) stop('unfinished');
     else if (finishedMs !== undefined && elapsed - finishedMs >= EXIT_BUDGET_MS) stop('no-exit');
-    else if (elapsed >= HARD_STOP_MS) stop('hard-stop');
   }, POLL_MS);
   await once(child, 'close');
   clearInterval(watch);
   const exitedMs = Date.now() - started;
   const timing = { finishedMs, exitedMs };
   const seconds = (ms: number | undefined): string => `${((ms ?? 0) / 1000).toFixed(1)} s`;
+  const times = `tests finished ${finishedMs === undefined ? 'never' : `at ${seconds(finishedMs)}`}, process stopped at ${seconds(exitedMs)}`;
+  // A child that had to be stopped always fails the run.
+  const forced =
+    stopped === 'unfinished'
+      ? `child run did not finish within ${seconds(FINISH_BUDGET_MS)} and was stopped (${times})`
+      : stopped === 'no-exit'
+        ? `child run did not exit by itself within ${seconds(EXIT_BUDGET_MS)} of finishing its tests (a hang at shutdown; ${times})`
+        : undefined;
+  const failure = (message: string): ChildReport => ({
+    errors: [{ message: `${forced === undefined ? '' : `${forced}. `}${message}` }],
+    timing,
+  });
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(reportFile, 'utf8'));
   } catch (err: unknown) {
     const reason = err instanceof Error ? err.message : String(err);
-    const why =
-      stopped === 'unfinished' || stopped === 'hard-stop'
-        ? `did not finish within ${seconds(FINISH_BUDGET_MS)} (a probe hung or the machine is overloaded)`
-        : `gave no report (${reason})`;
-    return { errors: [{ message: `child run ${why}. Output: ${output}` }], timing };
+    return failure(`child run gave no report (${reason}). Output: ${output}`);
   }
-  if (!isChildReport(parsed)) {
-    return { errors: [{ message: `child run report has an unexpected shape. Output: ${output}` }], timing };
-  }
+  if (!isChildReport(parsed)) return failure(`child run report has an unexpected shape. Output: ${output}`);
   const report: ChildReport = { ...parsed, timing };
-  if (stopped === 'no-exit') {
-    const hang =
-      `child run finished its tests after ${seconds(finishedMs)} but its process did not exit ` +
-      `by itself within ${seconds(EXIT_BUDGET_MS)} (a hang at shutdown)`;
-    return { ...report, errors: [...(report.errors ?? []), { message: hang }] };
-  }
-  if (stopped === 'hard-stop') {
-    const note =
-      `child run finished its tests after ${seconds(finishedMs)} and was stopped at ` +
-      `${seconds(HARD_STOP_MS)} before its exit budget ran out (machine load)`;
-    return { ...report, warnings: [note] };
-  }
-  return report;
+  if (forced === undefined) return report;
+  return { ...report, errors: [...(report.errors ?? []), { message: forced }] };
 }
 
 /**

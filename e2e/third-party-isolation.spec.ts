@@ -5,6 +5,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from './fixtures';
 import {
+  CHILD_RUN_TEST_TIMEOUT_MS,
   type ChildReport,
   failures,
   listProjects,
@@ -25,6 +26,8 @@ import {
   RUNTIME_PROBE,
   runtimeBypassTests,
   SHUTDOWN_HANG_SPECS,
+  SLOW_CLEAN_SPECS,
+  SLOW_THEN_EXIT_HANG_SPECS,
 } from './helpers/runtime-bypass-samples';
 import { BASELINE_SPECS, EXTERNAL_PROJECT, EXTERNAL_SPECS } from './helpers/unisolated-projects';
 import { BLOCKED_BY_FIXTURE, probeThirdPartyRequest } from './helpers/third-party-probe';
@@ -156,19 +159,31 @@ const PLAYWRIGHT_TYPES = ((): string => {
 })();
 
 /**
- * Records a child run's timing and warnings on the running test.
+ * Records a child run's timing on the running test.
  *
  * @param report - The child run's report.
  */
 function annotate(report: ChildReport): void {
-  const { timing, warnings = [] } = report;
-  if (timing !== undefined) {
-    test.info().annotations.push({
-      type: 'child run',
-      description: `tests finished ${timing.finishedMs ?? '?'} ms, process exited ${timing.exitedMs} ms`,
-    });
-  }
-  for (const warning of warnings) test.info().annotations.push({ type: 'warning', description: warning });
+  const { timing } = report;
+  if (timing === undefined) return;
+  test.info().annotations.push({
+    type: 'child run',
+    description: `tests finished ${timing.finishedMs ?? '?'} ms, process exited ${timing.exitedMs} ms`,
+  });
+}
+
+/**
+ * Runs specs in projects added to the site config, with the test timeout a
+ * child run needs.
+ *
+ * @param specs - Specs by path under `test/`.
+ * @returns The child run's report.
+ */
+async function runSpecs(specs: Readonly<Record<string, string>>): Promise<ChildReport> {
+  test.setTimeout(CHILD_RUN_TEST_TIMEOUT_MS);
+  const report = await runAddedProject({ repoRoot, cli: PLAYWRIGHT_CLI, specs }, 'playwright.config.ts');
+  annotate(report);
+  return report;
 }
 
 /**
@@ -257,6 +272,7 @@ test.describe('Third-party isolation @smoke @a11y', () => {
 
     for (const { group, config } of CHILD_RUNS) {
       test(`${group}: isolated however a spec reaches out (${config})`, async () => {
+        test.setTimeout(CHILD_RUN_TEST_TIMEOUT_MS);
         const report = await runGroup(group, config);
 
         expect(report.errors ?? [], 'run errors').toEqual([]);
@@ -267,17 +283,31 @@ test.describe('Third-party isolation @smoke @a11y', () => {
     }
   });
 
-  test('a child run that hangs at shutdown fails although its test passed', async () => {
-    const report = await runAddedProject(
-      { repoRoot, cli: PLAYWRIGHT_CLI, specs: SHUTDOWN_HANG_SPECS },
-      'playwright.config.ts'
-    );
-    annotate(report);
+  test.describe('child-run budgets', () => {
+    test('a child run that hangs at shutdown fails although its test passed', async () => {
+      const report = await runSpecs(SHUTDOWN_HANG_SPECS);
 
-    expect(report.stats?.expected).toBe(1);
-    expect(report.errors?.map(({ message }) => message).join('\n')).toMatch(
-      /did not exit by itself within .* \(a hang at shutdown\)/
-    );
+      expect(report.stats?.expected).toBe(1);
+      expect(report.errors?.map(({ message }) => message).join('\n')).toMatch(
+        /did not exit by itself within .* \(a hang at shutdown/
+      );
+    });
+
+    test('a hang at shutdown after slow tests fails with both times', async () => {
+      const report = await runSpecs(SLOW_THEN_EXIT_HANG_SPECS);
+
+      expect(report.stats?.expected).toBe(1);
+      expect(report.errors?.map(({ message }) => message).join('\n')).toMatch(
+        /a hang at shutdown; tests finished at \d+\.\d s, process stopped at \d+\.\d s/
+      );
+    });
+
+    test('slow tests that finish within the budget and exit at once pass', async () => {
+      const report = await runSpecs(SLOW_CLEAN_SPECS);
+
+      expect(report.errors ?? []).toEqual([]);
+      expect(report.stats?.expected).toBe(1);
+    });
   });
 
   test('every option Playwright accepts for the guarded calls is classified', () => {
@@ -290,9 +320,36 @@ test.describe('Third-party isolation @smoke @a11y', () => {
       names.filter((name) => !SAFE_OPTIONS.has(name) && !(name in NETWORK_OPTIONS)).map((name) => `${call}.${name}`)
     );
 
-    // The declarations were found and read, so the check is not vacuous.
-    for (const { call, names } of keys) expect(names.length, call).toBeGreaterThan(0);
+    // Each declaration read is the right one: it has the options of its contract.
+    for (const { call, names } of keys) {
+      expect(names, call).toEqual(expect.arrayContaining([...(OPTIONS_DECLARATIONS[call]?.contract ?? [])]));
+    }
     expect(unclassified, 'classify these in e2e/helpers/option-classes.ts').toEqual([]);
+  });
+
+  test('composed or renamed option types are read right or fail clearly', () => {
+    const types = readFileSync(PLAYWRIGHT_TYPES, 'utf8');
+    const server = OPTIONS_DECLARATIONS.launchServer ?? { interface: 'BrowserType', contract: [] };
+    const page = OPTIONS_DECLARATIONS.newPage ?? { interface: 'Browser', contract: [] };
+    const context = OPTIONS_DECLARATIONS.newContext ?? { interface: 'BrowserContextOptions', contract: [] };
+    // Replaces a method's inline options with another form; the original
+    // inline type stays behind as a later declaration the parser must not read.
+    const recompose = (method: string, form: string): string =>
+      types.replace(`${method}(options?: {`, `${method}(options?: ${form}): Promise<void>;\n  later(options?: {`);
+
+    expect(() => optionKeys(recompose('launchServer', "Pick<LaunchOptions, 'headless'>"), server)).toThrow(
+      /options type not understood: BrowserType.launchServer/
+    );
+    expect(() => optionKeys(recompose('newPage', 'BrowserContextOptions & { madeUp?: boolean }'), page)).toThrow(
+      /options type not understood: Browser.newPage/
+    );
+    expect(optionKeys(recompose('launchServer', 'LaunchOptions'), server)).toEqual(
+      optionKeys(types, OPTIONS_DECLARATIONS.launch ?? { interface: 'LaunchOptions', contract: [] })
+    );
+    const renamed = types.replace('export interface BrowserContextOptions {', 'export interface ContextOptions {');
+    expect(() => optionKeys(renamed, context)).toThrow(
+      /options declaration not found: interface BrowserContextOptions/
+    );
   });
 
   test('the external project exists only for RUN_EXTERNAL=1', async () => {
