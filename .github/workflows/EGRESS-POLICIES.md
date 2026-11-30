@@ -213,6 +213,48 @@ allowed-endpoints: >
 - cache.ruby-lang.org: Source tarballs when toolcache misses
 - rubygems-downloads.global.ssl.fastly.net: Bundler gem payload download CDN
 
+### Publish Python Workflow
+
+Two jobs (issue #1347), each with its own block-mode allowlist and with sudo and
+containers disabled. The build job holds no publishing identity and restores no cache;
+the publish job holds `id-token: write` and only verifies and uploads the build job's
+artifact.
+
+```yaml
+# publish-python.yml → build (contents: read, no id-token, cache: 'false')
+allowed-endpoints: >
+  api.github.com:443 codeload.github.com:443 files.pythonhosted.org:443
+  github-releases.githubusercontent.com:443 github.com:443
+  objects.githubusercontent.com:443 pkg-containers.githubusercontent.com:443
+  pipelines.actions.githubusercontent.com:443 pypi.org:443
+  raw.githubusercontent.com:443 registry.npmjs.org:443
+  release-assets.githubusercontent.com:443
+
+# publish-python.yml → publish (contents: read, id-token: write)
+allowed-endpoints: >
+  github.com:443 objects.githubusercontent.com:443
+  pipelines.actions.githubusercontent.com:443 pypi.org:443
+  raw.githubusercontent.com:443 release-assets.githubusercontent.com:443
+  upload.pypi.org:443
+```
+
+**Rationale:**
+
+- build: checkout, the Bun, uv, actionlint and hadolint release downloads (GitHub
+  and its release asset hosts, `raw.githubusercontent.com` for setup-uv's version
+  manifest), `uv python install`, `uv sync` and the `uv build` backend (PyPI), and a
+  cold `bun install` (`registry.npmjs.org`, approved for this job only when the Bun
+  package cache was removed). `upload.pypi.org` and `uploads.github.com` were dropped:
+  this job uploads nothing to PyPI or to a release.
+- publish: a sparse checkout of the release scripts (`github.com`); the uv release
+  download (`github.com`, the release asset hosts, `raw.githubusercontent.com` for the
+  version manifest; setup-uv's Astral mirror is turned off); the OIDC token request
+  (`pipelines.actions.githubusercontent.com`); the trusted-publishing token exchange
+  (`pypi.org`) and the upload (`upload.pypi.org`). No package registry: nothing is
+  installed. The artifact download uses GitHub Actions endpoints
+  (`*.actions.githubusercontent.com`, `*.blob.core.windows.net`) that harden-runner
+  allows itself.
+
 ### SBOM Generation Workflow
 
 ```yaml
@@ -304,6 +346,13 @@ allowed-endpoints: >
   the signed-commit GraphQL call (`api.github.com`; artifact storage is a GitHub
   Actions endpoint that harden-runner allows itself). No package registries:
   nothing is installed or run from the PR.
+
+### All Checks Gate Workflow
+
+`quality-all-checks-gate.yml` calls lgtm-ci `reusable-all-checks-gate.yml` with
+`egress-policy: block` and no caller allowlist. The reusable enforces its own
+`github-results` preset (GitHub API, checkout hosts and the Actions results
+storage hosts) inside harden-runner; this repository adds no endpoint.
 
 ### Deploy Pages Workflows
 

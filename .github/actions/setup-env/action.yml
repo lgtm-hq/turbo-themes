@@ -29,10 +29,8 @@ inputs:
       forgets this input gets no executable cache. 'true': the Bun binary, the
       Bun package download cache, uv and Bundler; opt in only in jobs that
       hold no registry, Pages or App credential and whose output is not
-      published, with a one-line reason next to the input. 'bun-packages':
-      only the Bun package download cache, by exact lock file key; an
-      exception that must be justified next to the step that uses it.
-      node_modules is never cached.
+      published, with a one-line reason next to the input. node_modules is
+      never cached.
     required: false
     default: 'false'
 
@@ -91,6 +89,15 @@ runs:
       uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       with:
         enable-cache: ${{ inputs.cache == 'true' }}
+        # Use GitHub for both the version manifest and the binary. Every
+        # caller's egress allowlist already has those hosts. Most callers
+        # block releases.astral.sh, and a blocked mirror attempt that times
+        # out instead of being refused stalls setup for minutes (#1506).
+        # Both inputs are needed: the mirror flag covers only the binary,
+        # and the manifest is fetched from the mirror first unless a
+        # manifest URL is given.
+        manifest-file: https://raw.githubusercontent.com/astral-sh/versions/main/v1/uv.ndjson
+        download-from-astral-mirror: 'false'
 
     - name: Install Python via uv
       shell: bash
@@ -105,7 +112,7 @@ runs:
     # file is never restored. Bun does not re-verify cached packages against
     # bun.lock's integrity hashes, so jobs holding credentials use cache: false.
     - name: Cache Bun package downloads
-      if: inputs.cache == 'true' || inputs.cache == 'bun-packages'
+      if: inputs.cache == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.bun/install/cache
