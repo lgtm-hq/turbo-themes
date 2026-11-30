@@ -10,6 +10,16 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 - TBD
 
+## [0.44.108] - 2026-11-30
+
+### 🐛 Fixed
+
+- Drop the unresolvable host that stopped egress enforcement (#1498)
+
+### 🔧 Changed
+
+- Switch Renovate back on (#1494)
+
 ## [0.44.107] - 2026-11-30
 
 ### 🔧 Changed
