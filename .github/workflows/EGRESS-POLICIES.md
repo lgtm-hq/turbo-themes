@@ -242,6 +242,10 @@ allowed-endpoints: >
 
 - GitHub: Code checkout, release creation
 - npm: Package publishing
+- `publish-npm-test.yml` build job also allows `bun.sh:443` and
+  `release-assets.githubusercontent.com:443`: it installs Bun fresh (no tool
+  cache, #1473), and the Bun release download on `github.com` redirects to
+  that host.
 
 ### Semantic Release Workflow
 
