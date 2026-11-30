@@ -347,6 +347,13 @@ allowed-endpoints: >
   Actions endpoint that harden-runner allows itself). No package registries:
   nothing is installed or run from the PR.
 
+### All Checks Gate Workflow
+
+`quality-all-checks-gate.yml` calls lgtm-ci `reusable-all-checks-gate.yml` with
+`egress-policy: block` and no caller allowlist. The reusable enforces its own
+`github-results` preset (GitHub API, checkout hosts and the Actions results
+storage hosts) inside harden-runner; this repository adds no endpoint.
+
 ### Deploy Pages Workflows
 
 `deploy-pages.yml` is a thin caller of lgtm-ci
