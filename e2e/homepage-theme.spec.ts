@@ -3,6 +3,7 @@ import {
   serveThemeCssWithoutExternalImports,
   takeScreenshotWithHighlight,
   waitForStylesheetLoad,
+  waitForThemeApplied,
 } from './helpers';
 
 /**
@@ -76,13 +77,10 @@ test.describe('Homepage Theme Switching @smoke', () => {
             new RegExp(`${escapedTheme}\\.css(?:\\?.*)?`)
           );
 
-          // Wait for stylesheet network response + load event to avoid timeouts
-          await homePage.page
-            .waitForResponse((resp) => resp.url().includes(`${theme}.css`) && resp.ok(), {
-              timeout: 15000,
-            })
-            .catch(() => {});
+          // The response already arrived during the switch; wait on the
+          // painted theme instead, and fail if it never paints.
           await waitForStylesheetLoad(themeCss);
+          await waitForThemeApplied(homePage.page, theme);
 
           // Take screenshot with theme CSS element highlighted
           await takeScreenshotWithHighlight(homePage.page, themeCss, `${theme}-theme-applied`);
@@ -202,13 +200,9 @@ test.describe('Homepage Theme Switching @smoke', () => {
             'href',
             new RegExp(`${escapedTheme}\\.css(?:\\?.*)?`)
           );
-          // stylesheet loaded (wait for 'load' if not yet loaded)
-          await homePage.page
-            .waitForResponse((resp) => resp.url().includes(`${theme}.css`) && resp.ok(), {
-              timeout: 15000,
-            })
-            .catch(() => {});
+          // Stylesheet loaded and theme painted; both fail rather than continue.
           await waitForStylesheetLoad(themeCss);
+          await waitForThemeApplied(homePage.page, theme);
 
           // Take snapshot of the main content area
           const mainContent = homePage.getMainContent();

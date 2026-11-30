@@ -9,12 +9,24 @@
  * painted result:
  *
  * 1. `data-theme` names the theme.
- * 2. A stylesheet whose own URL is `<theme>.css` is loaded and enabled in
- *    `document.styleSheets` (the URL of the sheet, not of the link).
+ * 2. A stylesheet whose own URL is `<theme>.css` is loaded, enabled and
+ *    has media matching the current environment in `document.styleSheets`
+ *    (the URL of the sheet, not of the link).
  * 3. That sheet's `[data-theme="<theme>"]` rule defines the checked tokens,
  *    and `:root` resolves to those values.
  * 4. An element styled with `var(--turbo-bg-base)` / `var(--turbo-text-primary)`
  *    computes to the sheet's colors.
+ * 5. No colour transition is still running. Under reduced motion `site.css`
+ *    shortens every transition to 0.01ms instead of removing it, so real
+ *    elements keep the previous theme's colour until the next animation
+ *    tick, after the tokens and the probe already match. That is the mixed
+ *    state axe scanned in #1078.
+ * 6. The real homepage elements the accessibility scans read and that
+ *    follow the theme today (`.showcase-headline`, `.showcase-marquee-name`,
+ *    `.showcase-marquee-swatch`) compute to the sheet's colors, when present.
+ *    `body`, `h2` and other headings are not checked: under Noir they do not
+ *    follow the theme yet (#1427). `e2e/theme-readiness.spec.ts` holds an
+ *    expected-failure test for them that fails once #1427 lands.
  *
  * `inspectThemeApplication` is self-contained so Playwright can serialize it
  * into `page.evaluate` without closing over module locals.
@@ -82,6 +94,8 @@ export function inspectThemeApplication(expectedTheme?: string): ThemeApplicatio
   const fileName = `/${expectedTheme}.css`;
   const sheet = Array.from(document.styleSheets).find((candidate) => {
     if (!candidate.href || candidate.disabled) return false;
+    const media = candidate.media?.mediaText?.trim() ?? '';
+    if (media && media !== 'all' && !window.matchMedia(media).matches) return false;
     try {
       return new URL(candidate.href).pathname.endsWith(fileName);
     } catch {
@@ -93,7 +107,7 @@ export function inspectThemeApplication(expectedTheme?: string): ThemeApplicatio
       .map((candidate) => candidate.href)
       .filter((href): href is string => Boolean(href && /\/themes\//.test(href)));
     missing.push(
-      `no loaded stylesheet for ${expectedTheme}.css (loaded theme sheets: ${loaded.join(', ') || 'none'})`
+      `no loaded stylesheet with matching media for ${expectedTheme}.css (loaded theme sheets: ${loaded.join(', ') || 'none'})`
     );
     return { ok: false, missing };
   }
@@ -142,6 +156,41 @@ export function inspectThemeApplication(expectedTheme?: string): ThemeApplicatio
   }
   if (expected['--turbo-text-primary'] && !sameColor(paintedText, expected['--turbo-text-primary'])) {
     missing.push(`painted text is "${paintedText}", expected ${expected['--turbo-text-primary']}`);
+  }
+
+  // Transitions: an element mid-transition still shows the previous colour.
+  if (typeof document.getAnimations === 'function') {
+    const running = new Set<string>();
+    for (const animation of document.getAnimations()) {
+      const property = (animation as Animation & { transitionProperty?: string }).transitionProperty;
+      if (
+        typeof property === 'string' &&
+        /color|background|border|outline|fill|stroke/.test(property) &&
+        animation.playState !== 'finished' &&
+        animation.playState !== 'idle'
+      ) {
+        running.add(property);
+      }
+    }
+    if (running.size > 0) {
+      missing.push(`colour transitions still running: ${Array.from(running).sort().join(', ')}`);
+    }
+  }
+
+  // Real elements the scans read that follow the theme today (see 6 above).
+  const REAL_ELEMENTS: Array<[selector: string, property: 'color' | 'backgroundColor', token: string]> = [
+    ['.showcase-headline', 'color', '--turbo-text-primary'],
+    ['.showcase-marquee-name', 'color', '--turbo-text-primary'],
+    ['.showcase-marquee-swatch', 'backgroundColor', '--turbo-bg-base'],
+  ];
+  for (const [elementSelector, property, token] of REAL_ELEMENTS) {
+    const element = document.querySelector(elementSelector);
+    const want = expected[token];
+    if (!element || !want) continue;
+    const got = getComputedStyle(element)[property];
+    if (!sameColor(got, want)) {
+      missing.push(`${elementSelector} ${property === 'color' ? 'text' : 'background'} is "${got}", expected ${want}`);
+    }
   }
 
   return { ok: missing.length === 0, missing };
