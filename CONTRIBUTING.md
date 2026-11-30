@@ -101,10 +101,17 @@ not to the test server and fails the test if a third-party response still arrive
 - Site E2E (`playwright.config.ts`): import `test` from `e2e/fixtures.ts`.
 - Examples (`examples/playwright.config.ts`): import `test` from `examples/test-utils`.
 
-`e2e/third-party-isolation.spec.ts` fails when a Playwright config, test module or
-browser launch is added outside these fixtures. A suite that exists to reach third-party
-hosts must be opt-in and listed in `EXTERNAL_ENTRY_POINTS` in that spec with the reason.
-Today that is only `e2e/stackblitz.spec.ts` (StackBlitz, `RUN_EXTERNAL=1`).
+Specs use the `page` / `context` fixtures and do not open their own browser, context or
+page (`browser.newContext()`, `browser.newPage()`, `launch()`).
+
+Every file that names `@playwright/*`, `playwright`, `playwright-core`, `puppeteer` or
+`puppeteer-core` in any form (import, re-export, `require`, dynamic import, subpath)
+must be listed in `ENTRY_POINTS` in `e2e/third-party-isolation.spec.ts` with its role:
+isolating fixture, config, runner, helper (types and `expect` only), external, or the
+audit itself. `e2e/helpers/entry-points.ts` checks each role, and the spec fails for an
+unlisted file or a listed file that no longer exists. A suite that exists to reach
+third-party hosts must be opt-in and listed as external with the reason. Today that is
+only `e2e/stackblitz.spec.ts` (StackBlitz, `RUN_EXTERNAL=1`).
 
 ## Commits and PRs
 
