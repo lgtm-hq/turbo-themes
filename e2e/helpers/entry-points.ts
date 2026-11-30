@@ -1,4 +1,5 @@
 import { posix } from 'node:path';
+import { codeOnly } from './code-only';
 
 /**
  * Browser-automation entry-point audit (#1478, #1509, #1516).
@@ -36,14 +37,17 @@ export type EntryPointRole =
   /** This audit and its tests; they may name the packages. */
   | { readonly role: 'guard' }
   /**
-   * Sample code for the audit's own tests. Only `SAMPLES_FILE` may have
-   * this role. Its string literals (the samples) are left out of the
+   * Sample code for the isolation tests. Only the files in `SAMPLES_FILES`
+   * may have this role. Its string literals (the samples) are left out of the
    * command and own-browser scans; its code is scanned like any file.
    */
   | { readonly role: 'samples' };
 
-/** The one file that may hold sample code. */
-export const SAMPLES_FILE = 'e2e/helpers/entry-point-samples.ts';
+/** The only files that may hold sample code (approved 2026-11-30). */
+export const SAMPLES_FILES: readonly string[] = [
+  'e2e/helpers/entry-point-samples.ts',
+  'e2e/helpers/runtime-bypass-samples.ts',
+];
 
 export type EntryPointAllowlist = Readonly<Record<string, EntryPointRole>>;
 
@@ -106,39 +110,6 @@ const OWN_CONTEXT =
 
 /** A `testDir` in a config, anywhere (top level or in a project). */
 const TEST_DIR = /\btestDir\s*:\s*(['"`])([^'"`]+)\1/g;
-
-/**
- * Source with comments removed and every string literal emptied, so only
- * code is left. Regular-expression literals are not recognised.
- *
- * @param source - JavaScript or TypeScript source.
- * @returns The code, with the same line breaks.
- */
-export function codeOnly(source: string): string {
-  let out = '';
-  let i = 0;
-  while (i < source.length) {
-    const char = source[i] ?? '';
-    const next = source[i + 1];
-    if (char === '/' && next === '/') {
-      while (i < source.length && source[i] !== '\n') i += 1;
-    } else if (char === '/' && next === '*') {
-      const end = source.indexOf('*/', i + 2);
-      const stop = end === -1 ? source.length : end + 2;
-      out += source.slice(i, stop).replace(/[^\n]/g, '');
-      i = stop;
-    } else if (char === "'" || char === '"' || char === '`') {
-      let j = i + 1;
-      while (j < source.length && source[j] !== char) j += source[j] === '\\' ? 2 : 1;
-      out += char + source.slice(i + 1, j).replace(/[^\n]/g, '') + char;
-      i = j + 1;
-    } else {
-      out += char;
-      i += 1;
-    }
-  }
-  return out;
-}
 
 /**
  * Lists the bindings of a named import or export clause.
@@ -219,12 +190,13 @@ export function auditEntryPoints(
 
   for (const [file, original] of files) {
     const role = allowlist[file];
-    if (role?.role === 'samples' && file !== SAMPLES_FILE) {
-      problems.push(`${file}: only ${SAMPLES_FILE} may hold sample code`);
+    const sampleFile = SAMPLES_FILES.includes(file);
+    if (role?.role === 'samples' && !sampleFile) {
+      problems.push(`${file}: only ${SAMPLES_FILES.join(' and ')} may hold sample code`);
     }
-    // The sample file's strings are the bypasses it describes; scan the
+    // The sample files' strings are the bypasses they describe; scan the
     // code around them. Every other file is scanned whole.
-    const source = role?.role === 'samples' && file === SAMPLES_FILE ? codeOnly(original) : original;
+    const source = role?.role === 'samples' && sampleFile ? codeOnly(original) : original;
 
     if (SOURCE_FILE.test(file)) {
       const references = [...original.matchAll(PACKAGE_REFERENCE)].map(([, , name]) => name);

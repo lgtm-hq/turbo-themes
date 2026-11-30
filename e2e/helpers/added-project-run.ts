@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import {
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -13,14 +14,16 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 /**
- * Runs specs in projects added to a Playwright config (#1516), the way a
- * config change could add a project with its own `testDir`. The specs and
- * a config that extends the real one go in a temporary directory; a child
- * Playwright run executes them with a scrubbed environment.
+ * Child Playwright runs for the runtime isolation tests (#1516), in a
+ * temporary directory with a scrubbed environment and `RUN_EXTERNAL=1`.
  *
- * Three projects are added, each with its own directory under `test/`:
- * `added`, and two that take the names of the approved unisolated
- * projects with `launchOptions: {}`, which must not get their exception.
+ * - `runAddedProject`: three projects added to an isolated config, each
+ *   with its own directory under `test/`: `added`, and two that take the
+ *   names of the approved unisolated projects with `launchOptions: {}`,
+ *   which must not get their exception.
+ * - `runSiteCopy`: a copy of the site config and its `e2e` helpers (no
+ *   specs, no snapshots), where the copy's own config and spec paths are
+ *   the approved ones, so a test can hold a real exception.
  */
 
 /** Added projects: name, directory under `test/`, extra `use`. */
@@ -50,21 +53,19 @@ interface JsonSuite {
 }
 
 /** The parts of Playwright's JSON report the caller reads. */
-export interface AddedProjectReport {
+export interface ChildReport {
   stats?: { expected: number; unexpected: number; flaky: number; skipped: number };
   suites?: JsonSuite[];
   errors?: { message?: string }[];
 }
 
 /** What to run and where Playwright and the repository are. */
-export interface AddedProjectRun {
+export interface ChildRun {
   /** Repository root; its `node_modules` is linked into the temporary directory. */
   readonly repoRoot: string;
-  /** Repository-relative path of the config the project is added to. */
-  readonly config: string;
   /** Path of the Playwright CLI script. */
   readonly cli: string;
-  /** Spec and helper files by path under `test/`; `__REPO__` becomes `repoRoot`. */
+  /** Spec and helper files by path; `'__REPO__/…'` specifiers become repository paths. */
   readonly specs: Readonly<Record<string, string>>;
 }
 
@@ -110,117 +111,157 @@ export function failures(suites: readonly JsonSuite[] = []): string[] {
 }
 
 /**
- * Writes the added project and the config that adds it.
+ * Turns `'__REPO__/a/b'` import specifiers into string literals of the
+ * repository path, written with `JSON.stringify`, so backslashes in a
+ * Windows path stay path separators instead of escapes.
  *
- * @param dir - Temporary directory.
- * @param run - What to run.
- * @returns Path of the config file.
+ * @param source - Spec source.
+ * @param repoRoot - Repository root.
+ * @returns The source with real specifiers.
  */
-function writeProject(dir: string, run: AddedProjectRun): string {
-  // The specs resolve the Playwright test package through this link, to
-  // the same module the config loads.
-  symlinkSync(join(run.repoRoot, 'node_modules'), join(dir, 'node_modules'), 'junction');
-  // ES modules, like the repository, so the real config loads as it does there.
-  writeFileSync(join(dir, 'package.json'), '{ "type": "module" }\n');
-  // `test`, so the examples config's `**/test/**` testMatch finds the specs.
-  const testDir = join(dir, 'test');
-  for (const { dir: projectDir } of ADDED_PROJECTS) {
-    mkdirSync(join(testDir, projectDir), { recursive: true });
-  }
-  for (const [file, source] of Object.entries(run.specs)) {
-    mkdirSync(dirname(join(testDir, file)), { recursive: true });
-    writeFileSync(join(testDir, file), source.replaceAll('__REPO__', run.repoRoot));
-  }
-  const configFile = join(dir, 'added-project.config.ts');
-  writeFileSync(
-    configFile,
-    [
-      `import base from ${JSON.stringify(join(run.repoRoot, run.config))};`,
-      'export default {',
-      '  ...base,',
-      '  webServer: undefined,',
-      '  projects: [',
-      ...ADDED_PROJECTS.map(
-        ({ name, dir: projectDir, use }) =>
-          `    { name: '${name}', testDir: ${JSON.stringify(join(testDir, projectDir))}, use: ${use} },`
-      ),
-      '  ],',
-      '};',
-    ].join('\n')
+export function resolveRepoImports(source: string, repoRoot: string): string {
+  return source.replace(/(['"])__REPO__\/([^'"]*)\1/g, (_match, _quote, rest: string) =>
+    JSON.stringify(join(repoRoot, ...rest.split('/')))
   );
-  return configFile;
 }
 
 /**
- * Runs the added project and returns Playwright's JSON report.
+ * Prepares a temporary directory: the repository's `node_modules` (so
+ * specs and config load the same Playwright module) and ES modules, like
+ * the repository.
+ *
+ * @param run - What to run.
+ * @returns The directory.
+ */
+function prepare(run: ChildRun): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'turbo-isolation-')));
+  symlinkSync(join(run.repoRoot, 'node_modules'), join(dir, 'node_modules'), 'junction');
+  writeFileSync(join(dir, 'package.json'), '{ "type": "module" }\n');
+  return dir;
+}
+
+/**
+ * Writes files under a directory.
+ *
+ * @param root - Directory.
+ * @param files - Contents by relative path.
+ * @param repoRoot - Repository root, for `'__REPO__/…'` specifiers.
+ */
+function writeFiles(root: string, files: Readonly<Record<string, string>>, repoRoot: string): void {
+  for (const [file, source] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), resolveRepoImports(source, repoRoot));
+  }
+}
+
+/**
+ * Runs Playwright in a prepared directory and returns its JSON report.
  *
  * Without isolation a probe can hang, so each child test has its own
  * timeout and the whole run is interrupted well within the caller's test
- * timeout. A run that was interrupted or gave no report comes back with
- * an error saying so.
+ * timeout. A run that was interrupted or gave no report comes back with an
+ * error saying so, and the last lines of its output.
  *
  * @param run - What to run.
+ * @param dir - Prepared directory.
+ * @param args - Playwright arguments after `test`.
  * @returns The child run's report.
  */
-export async function runAddedProject(run: AddedProjectRun): Promise<AddedProjectReport> {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'turbo-isolation-')));
-  try {
-    const configFile = writeProject(dir, run);
-    const reportFile = join(dir, 'report.json');
-    const child = spawn(
-      process.execPath,
-      [
-        run.cli,
-        'test',
-        `--config=${configFile}`,
-        // JSON to a file for the result, line to stdout for diagnostics.
-        '--reporter=json,line',
-        '--fully-parallel',
-        '--workers=2',
-        `--timeout=${CHILD_TEST_TIMEOUT_MS}`,
-      ],
-      {
-        cwd: dir,
-        // RUN_EXTERNAL=1, so the impersonated external project's condition holds.
-        env: scrubbedEnv({ RUN_EXTERNAL: '1', PLAYWRIGHT_JSON_OUTPUT_FILE: reportFile }),
-        stdio: ['ignore', 'pipe', 'pipe'],
-      }
-    );
-    let stdout = '';
-    let stderr = '';
-    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-      stdout += chunk;
-    });
-    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
-      stderr += chunk;
-    });
-    let interrupted = false;
-    const interrupt = setTimeout(() => {
-      interrupted = true;
-      child.kill('SIGINT');
-    }, INTERRUPT_AFTER_MS);
-    const kill = setTimeout(() => child.kill('SIGKILL'), KILL_AFTER_MS);
-    await once(child, 'close');
-    clearTimeout(interrupt);
-    clearTimeout(kill);
-    // The last lines of the line reporter name the test that was running.
-    const output = `${stdout.slice(-1500)}\n${stderr.slice(-1500)}`;
-    const hung = interrupted
-      ? [
-          {
-            message:
-              `child run interrupted after ${INTERRUPT_AFTER_MS / 1000} s: a probe hung or ` +
-              `the machine is overloaded. Output: ${output}`,
-          },
-        ]
-      : [];
-    try {
-      const report: AddedProjectReport = JSON.parse(readFileSync(reportFile, 'utf8'));
-      return { ...report, errors: [...hung, ...(report.errors ?? [])] };
-    } catch (err: unknown) {
-      const reason = err instanceof Error ? err.message : String(err);
-      return { errors: [...hung, { message: `child run gave no report (${reason}). Output: ${output}` }] };
+async function runChild(run: ChildRun, dir: string, args: readonly string[]): Promise<ChildReport> {
+  const reportFile = join(dir, 'report.json');
+  const child = spawn(
+    process.execPath,
+    [run.cli, 'test', ...args, '--reporter=json,line', `--timeout=${CHILD_TEST_TIMEOUT_MS}`],
+    {
+      cwd: dir,
+      env: scrubbedEnv({ RUN_EXTERNAL: '1', PLAYWRIGHT_JSON_OUTPUT_FILE: reportFile }),
+      stdio: ['ignore', 'pipe', 'pipe'],
     }
+  );
+  let output = '';
+  const collect = (chunk: string): void => {
+    output = (output + chunk).slice(-3000);
+  };
+  child.stdout.setEncoding('utf8').on('data', collect);
+  child.stderr.setEncoding('utf8').on('data', collect);
+  let interrupted = false;
+  const interrupt = setTimeout(() => {
+    interrupted = true;
+    child.kill('SIGINT');
+  }, INTERRUPT_AFTER_MS);
+  const kill = setTimeout(() => child.kill('SIGKILL'), KILL_AFTER_MS);
+  await once(child, 'close');
+  clearTimeout(interrupt);
+  clearTimeout(kill);
+  try {
+    // A written report means every test finished; an interrupt that came
+    // while the process was still exiting does not change the results.
+    const report: ChildReport = JSON.parse(readFileSync(reportFile, 'utf8'));
+    return report;
+  } catch (err: unknown) {
+    const reason = err instanceof Error ? err.message : String(err);
+    const why = interrupted
+      ? `interrupted after ${INTERRUPT_AFTER_MS / 1000} s before it finished (a probe hung or the machine is overloaded)`
+      : `gave no report (${reason})`;
+    return { errors: [{ message: `child run ${why}. Output: ${output}` }] };
+  }
+}
+
+/**
+ * Runs specs in three projects added to an isolated config.
+ *
+ * @param run - What to run; specs by path under `test/`.
+ * @param config - Repository-relative path of the config.
+ * @returns The child run's report.
+ */
+export async function runAddedProject(run: ChildRun, config: string): Promise<ChildReport> {
+  const dir = prepare(run);
+  try {
+    // `test`, so the examples config's `**/test/**` testMatch finds the specs.
+    const testDir = join(dir, 'test');
+    for (const { dir: projectDir } of ADDED_PROJECTS) mkdirSync(join(testDir, projectDir), { recursive: true });
+    writeFiles(testDir, run.specs, run.repoRoot);
+    const configFile = join(dir, 'added-project.config.ts');
+    writeFileSync(
+      configFile,
+      [
+        `import base from ${JSON.stringify(join(run.repoRoot, config))};`,
+        'export default {',
+        '  ...base,',
+        '  webServer: undefined,',
+        '  projects: [',
+        ...ADDED_PROJECTS.map(
+          ({ name, dir: projectDir, use }) =>
+            `    { name: '${name}', testDir: ${JSON.stringify(join(testDir, projectDir))}, use: ${use} },`
+        ),
+        '  ],',
+        '};',
+      ].join('\n')
+    );
+    return await runChild(run, dir, [`--config=${configFile}`, '--fully-parallel', '--workers=2']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}
+
+/**
+ * Runs specs in a copy of the site config, one worker, in file order.
+ *
+ * @param run - What to run; specs by path under the copy (`e2e/…`).
+ * @param projects - Projects of the site config to run.
+ * @returns The child run's report.
+ */
+export async function runSiteCopy(run: ChildRun, projects: readonly string[]): Promise<ChildReport> {
+  const dir = prepare(run);
+  try {
+    cpSync(join(run.repoRoot, 'playwright.config.ts'), join(dir, 'playwright.config.ts'));
+    cpSync(join(run.repoRoot, 'e2e'), join(dir, 'e2e'), {
+      recursive: true,
+      filter: (source) => !/(?:^|[\\/])snapshots$/.test(source) && !source.endsWith('.spec.ts'),
+    });
+    writeFiles(dir, run.specs, run.repoRoot);
+    const selected = projects.map((project) => `--project=${project}`);
+    return await runChild(run, dir, ['--config=playwright.config.ts', ...selected, '--workers=1']);
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }

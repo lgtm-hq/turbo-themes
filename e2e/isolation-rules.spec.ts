@@ -1,7 +1,9 @@
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from './fixtures';
-import { assertTestIsolation, assertWorkerIsolation } from './helpers/browser-isolation-check';
+import { resolveRepoImports } from './helpers/added-project-run';
+import { assertTestIsolation } from './helpers/browser-isolation-check';
+import { REPO_IMPORT_SAMPLE } from './helpers/runtime-bypass-samples';
 import {
   ISOLATING_RESOLVER_RULES,
   isIsolatingArgs,
@@ -17,23 +19,23 @@ import {
 
 /**
  * Unit tests of the isolation rules (#1516): switch parsing, the
- * exceptions' identity check, the real-browser check, URL locality and the
- * `RUN_EXTERNAL` opt-in. The runtime tests that drive real browsers are in
+ * exceptions' identity check, the browser check, URL locality, the
+ * `RUN_EXTERNAL` opt-in and the child runs' import specifiers. The runtime tests that drive real browsers are in
  * `third-party-isolation.spec.ts`.
  */
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const siteConfig = join(repoRoot, 'playwright.config.ts');
-const isolated = [`--host-resolver-rules=${ISOLATING_RESOLVER_RULES}`, '--no-proxy-server'];
+const isolated = isolatingArgs([]);
 
 /**
- * A stand-in browser launched with `args`.
+ * A stand-in browser launched with `options`.
  *
- * @param args - Launch arguments Playwright recorded for it.
+ * @param options - Launch options Playwright recorded for it.
  * @returns An object with the shape the check reads.
  */
-function browserWith(args: string[]): object {
-  return { _options: { args } };
+function browserWith(options: Record<string, unknown>): object {
+  return { _options: options };
 }
 
 test.describe('Isolation rules @smoke @a11y', () => {
@@ -56,6 +58,16 @@ test.describe('Isolation rules @smoke @a11y', () => {
       expect(isolatingArgs([...isolated, proxy]), proxy).not.toContain(proxy);
     }
     expect(isIsolatingArgs([`--host-resolver-rules=${ISOLATING_RESOLVER_RULES}`])).toBe(false);
+  });
+
+  test('WebRTC must send no unproxied UDP, and a caller policy is replaced', () => {
+    const relaxed = [...isolated, '-force-webrtc-ip-handling-policy=default'];
+
+    expect(isolated).toContain('--force-webrtc-ip-handling-policy=disable_non_proxied_udp');
+    expect(isIsolatingArgs(isolated.filter((arg) => !arg.includes('webrtc')))).toBe(false);
+    expect(isIsolatingArgs(relaxed)).toBe(false);
+    expect(isolatingArgs(relaxed)).not.toContain('-force-webrtc-ip-handling-policy=default');
+    expect(isIsolatingArgs(isolatingArgs(relaxed))).toBe(true);
   });
 
   test('loopback mappings survive only ahead of the isolating rules', () => {
@@ -103,25 +115,27 @@ test.describe('Isolation rules @smoke @a11y', () => {
     }
   });
 
-  test('the worker and test checks judge how the browser was launched', async () => {
-    const plain = browserWith(['--headless']);
-    const running = {
-      project: { name: 'chromium' },
-      config: { configFile: siteConfig },
-      file: join(repoRoot, 'e2e', 'home.spec.ts'),
-      tags: [],
-    };
+  test('the test check judges how the browser was launched', async () => {
+    // Not recorded by the fixtures, so it has no exception.
+    const info = { file: join(repoRoot, 'e2e', 'home.spec.ts') };
 
-    await expect(assertWorkerIsolation(plain, 'chromium', siteConfig)).rejects.toThrow(
-      /unisolated browser/
+    await expect(assertTestIsolation(browserWith({ args: ['--headless'] }), info)).rejects.toThrow(
+      /without an exception/
     );
-    await expect(assertTestIsolation(plain, running)).rejects.toThrow(/without an exception/);
-    await expect(assertWorkerIsolation(browserWith(isolated), 'chromium', siteConfig)).resolves.toBe(
-      undefined
-    );
-    await expect(assertTestIsolation(browserWith(isolated), running)).resolves.toBe(undefined);
-    await expect(assertWorkerIsolation({}, 'chromium', siteConfig)).rejects.toThrow(
-      /^Playwright .*Browser\._options/
-    );
+    for (const changed of [{ ignoreDefaultArgs: true }, { ignoreDefaultArgs: ['--x'] }, { executablePath: '/bin/sh' }]) {
+      await expect(
+        assertTestIsolation(browserWith({ args: isolated, ...changed }), info),
+        JSON.stringify(changed)
+      ).rejects.toThrow(/without an exception/);
+    }
+    await expect(assertTestIsolation(browserWith({ args: isolated }), info)).resolves.toBe(undefined);
+    await expect(assertTestIsolation({}, info)).rejects.toThrow(/^Playwright .*Browser\._options/);
+  });
+
+  test('child-run imports of repository files survive backslashes in the path', () => {
+    const windowsRoot = 'C:\\work\\turbo-themes';
+    const literal = /from (".*");$/.exec(resolveRepoImports(REPO_IMPORT_SAMPLE, windowsRoot))?.[1] ?? '';
+
+    expect(JSON.parse(literal)).toBe(join(windowsRoot, 'e2e', 'fixtures'));
   });
 });

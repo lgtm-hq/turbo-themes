@@ -1,151 +1,54 @@
-import { hasProxySwitch, isLocalUrl, isolatingArgs } from './isolated-browser';
-import { type RunningTest, unisolatedException } from './unisolated-projects';
+import {
+  type Around,
+  checkContextOptions,
+  currentInfo,
+  drift,
+  exempt,
+  isObject,
+  isStringArray,
+  patchPrototypeOf,
+  refusal,
+  setRuntime,
+  wrap,
+} from './guard-core';
+import { hasProxySwitch, isolatingArgs } from './isolated-browser';
+import { guardApiRequest, guardRequestContext } from './request-guard';
 
 /**
- * Enforces third-party isolation at every point where a test could reach
- * another host (#1516), whatever a spec does:
+ * Enforces third-party isolation for browsers (#1516), whatever a spec does:
  *
- * - every browser launch (`launch`, `launchPersistentContext`,
- *   `launchServer`) gets the isolating arguments last, after every
- *   resolver and proxy switch the caller passed is dropped;
- * - Firefox, WebKit, Electron, Android, remote browsers (`connect`,
- *   `connectOverCDP`), a
- *   `proxy` option or `--proxy*` switch, a context `proxy`, a CDP
- *   `Target.createBrowserContext` with a proxy, and a non-local `baseURL`
- *   are refused at once;
- * - Node-side requests (`request` fixture, contexts from `request`,
- *   `page.request`, `context.request`, `route.fetch()`) to a non-local URL
- *   are refused before any connection, and redirects are followed here so
- *   each hop is checked.
+ * - every launch (`launch`, `launchPersistentContext`, `launchServer`) gets
+ *   the isolating arguments last, after every resolver, proxy and WebRTC
+ *   IP-handling switch the caller passed is dropped;
+ * - refused at once: Firefox, WebKit, Electron, Android, remote browsers
+ *   (`connect`, `connectOverCDP`), launching outside a test, a `proxy`
+ *   option or `--proxy*` switch, `ignoreDefaultArgs` in any form, an
+ *   `executablePath` other than Playwright's own, a context or page `proxy`,
+ *   a CDP `Target.createBrowserContext` with a proxy, a non-local `baseURL`,
+ *   and any new context or CDP session on an unisolated browser for a test
+ *   or hook without an exception;
+ * - Node-side requests are guarded by `request-guard.ts`.
  *
- * Only a test with an exception from `unisolated-projects.ts`, decided from
- * `test.info()` (project, config file, spec file, tag), is let through.
- * The configs call `enforceIsolatedLaunch` at load, which Playwright does
- * in the runner and in every worker. It patches Playwright's client
- * classes; when their shape differs from what this module expects, it
- * throws with the Playwright version instead of silently not isolating.
- *
- * This module names no browser-automation package, so the configs can
- * import it without loading Playwright's test runner.
+ * Only a test with an exception (`unisolated-projects.ts`, decided from
+ * identity snapshots the isolating fixtures took before any spec code ran)
+ * is let through. When Playwright's client classes differ from what this
+ * module expects, it throws with the Playwright version instead of
+ * silently not isolating. Names no browser-automation package.
  */
 
-/** What the configs pass in. */
-export interface GuardDependencies {
-  /** `chromium`, `firefox`, `webkit` from the Playwright test package. */
-  readonly browserTypes: readonly object[];
-  /** `_electron` and `_android` from the Playwright test package. */
-  readonly otherLaunchers: readonly object[];
-  /** `request` (an `APIRequest`) from the Playwright test package. */
+/** The exports of the Playwright test package the guard patches. */
+export interface PlaywrightExports {
+  readonly chromium: object;
+  readonly firefox: object;
+  readonly webkit: object;
+  readonly _electron: object;
+  readonly _android: object;
   readonly request: object;
-  /** `() => test.info()`; throws outside a running test. */
-  readonly currentTest: () => RunningTest;
-  /** Installed Playwright version, for drift messages. */
-  readonly version: string;
+  readonly test: { readonly info: () => object };
 }
 
-type Call = (...args: unknown[]) => Promise<unknown>;
-type Around = (self: object, args: unknown[], original: Call) => Promise<unknown>;
-
-let dependencies: GuardDependencies | undefined;
-
-/**
- * Narrows a value to a plain object.
- *
- * @param value - Any value.
- * @returns True for a non-null object.
- */
-function isObject(value: unknown): value is Record<string | symbol, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
-/**
- * The error for Playwright internals that changed shape.
- *
- * @param what - What is missing or different.
- * @returns An error naming the Playwright version.
- */
-export function drift(what: string): Error {
-  return new Error(
-    `Playwright ${dependencies?.version ?? '(unknown version)'}: ${what}. Third-party isolation ` +
-      '(#1516) depends on it; update e2e/helpers/launch-guard.ts for this Playwright version.'
-  );
-}
-
-/**
- * The error for something isolation does not allow.
- *
- * @param what - What was refused.
- * @returns An error that says why.
- */
-function refusal(what: string): Error {
-  return new Error(`${what}: refused, it cannot be isolated from third-party hosts (#1516)`);
-}
-
-/**
- * The running test, or undefined outside one.
- *
- * @returns Who is running.
- */
-function runningTest(): RunningTest | undefined {
-  if (dependencies === undefined) throw drift('the isolation guard was not set up');
-  try {
-    return dependencies.currentTest();
-  } catch (err: unknown) {
-    // test.info() throws outside a running test; that is an answer here.
-    if (err instanceof Error) return undefined;
-    throw err;
-  }
-}
-
-/**
- * Whether the running test has an approved exception.
- *
- * @returns True when isolation is not enforced for this call.
- */
-function exempt(): boolean {
-  const test = runningTest();
-  return test !== undefined && unisolatedException(test) !== undefined;
-}
-
-/**
- * Replaces a method on a prototype with `around`, once per prototype.
- *
- * @param proto - Prototype to patch.
- * @param name - Method name.
- * @param around - New body; receives the original bound to `this`.
- * @param optional - Skip silently when the method does not exist.
- */
-function wrap(proto: Record<string | symbol, unknown>, name: string, around: Around, optional = false): void {
-  const original = proto[name];
-  if (typeof original !== 'function') {
-    if (optional) return;
-    throw drift(`${name}() is missing`);
-  }
-  proto[name] = async function (this: object, ...args: unknown[]): Promise<unknown> {
-    return around(this, args, (...callArgs) => Reflect.apply(original, this, callArgs));
-  };
-}
-
-/**
- * Patches the prototype of an instance once, marking it so a second copy
- * of this module does not patch it again.
- *
- * @param instance - An instance of the class to patch.
- * @param kind - Class name, for the mark and messages.
- * @param patch - Applies the wrappers.
- */
-function patchPrototypeOf(
-  instance: unknown,
-  kind: string,
-  patch: (proto: Record<string | symbol, unknown>) => void
-): void {
-  const proto: unknown = isObject(instance) ? Object.getPrototypeOf(instance) : undefined;
-  if (!isObject(proto)) throw drift(`${kind} has no prototype`);
-  const mark = Symbol.for(`turbo-themes.isolation.${kind}`);
-  if (proto[mark] === true) return;
-  patch(proto);
-  Object.defineProperty(proto, mark, { value: true });
-}
+/** Browsers and persistent contexts launched without isolation, for an exception. */
+const unisolated = new WeakSet<object>();
 
 /**
  * The launch options Playwright merges into every launch of this worker.
@@ -153,152 +56,87 @@ function patchPrototypeOf(
  * @param browserType - A browser type.
  * @returns Its default launch options.
  */
-function defaultLaunchOptions(browserType: object): { args?: string[]; proxy?: unknown } {
+function defaultLaunchOptions(browserType: object): Record<string | symbol, unknown> {
   const playwright = Reflect.get(browserType, '_playwright');
   const defaults: unknown = isObject(playwright) ? playwright._defaultLaunchOptions : undefined;
-  if (!isObject(defaults)) {
-    throw drift('BrowserType._playwright._defaultLaunchOptions is missing');
-  }
-  const args = defaults.args;
-  if (args !== undefined && !isStringArray(args)) {
+  if (!isObject(defaults)) throw drift('BrowserType._playwright._defaultLaunchOptions is missing');
+  if (defaults.args !== undefined && !isStringArray(defaults.args)) {
     throw drift('BrowserType._playwright._defaultLaunchOptions.args is not a string array');
   }
-  return { args, proxy: defaults.proxy };
+  return defaults;
 }
 
 /**
- * Narrows a value to an array of strings.
+ * Calls a method of the browser type.
  *
- * @param value - Any value.
- * @returns True for a string array.
+ * @param browserType - A browser type.
+ * @param method - `name` or `executablePath`.
+ * @returns What it returned.
  */
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+function ask(browserType: object, method: string): unknown {
+  const fn: unknown = Reflect.get(browserType, method);
+  if (typeof fn !== 'function') throw drift(`BrowserType.${method}() is missing`);
+  return Reflect.apply(fn, browserType, []);
 }
 
 /**
- * Refuses context options that leave the machine.
- *
- * @param options - Context (or persistent-context) options.
- * @param where - Method name, for the message.
- */
-function checkContextOptions(options: unknown, where: string): void {
-  if (!isObject(options)) return;
-  if (options.proxy !== undefined) throw refusal(`${where} with a proxy`);
-  if (options.baseURL !== undefined && !isLocalUrl(String(options.baseURL))) {
-    throw refusal(`${where} with baseURL ${String(options.baseURL)}`);
-  }
-}
-
-/**
- * Launch options that isolate the browser, or a refusal.
+ * Launch options that isolate the browser, or a refusal. The caller's
+ * options are judged together with the project's and `test.use` defaults
+ * Playwright merges in.
  *
  * @param browserType - The browser type being launched.
  * @param options - Options the caller passed.
  * @param where - Method name, for messages.
- * @returns Options to pass on.
+ * @returns Options to pass on, or the caller's for an exception.
  */
 function launchOptionsFor(browserType: object, options: unknown, where: string): unknown {
-  const test = runningTest();
-  if (test === undefined) throw refusal(`${where} outside a running test`);
+  if (currentInfo() === undefined) throw refusal(`${where} outside a running test`);
   // Checked in every project, so drift is loud even where isolation is off.
   const defaults = defaultLaunchOptions(browserType);
-  if (unisolatedException(test) !== undefined) return options;
-  const name: unknown = Reflect.apply(Reflect.get(browserType, 'name'), browserType, []);
+  if (exempt()) return options;
+  const name = ask(browserType, 'name');
   if (name !== 'chromium') throw refusal(`${String(name)}.${where}`);
   const own = isObject(options) ? options : {};
-  if ((own.proxy ?? defaults.proxy) !== undefined) throw refusal(`${where} with a proxy`);
+  const merged = { ...defaults, ...own };
+  if (merged.proxy !== undefined) throw refusal(`${where} with a proxy`);
+  if (merged.ignoreDefaultArgs !== undefined && merged.ignoreDefaultArgs !== false) {
+    throw refusal(`${where} with ignoreDefaultArgs`);
+  }
+  if (merged.executablePath !== undefined && merged.executablePath !== ask(browserType, 'executablePath')) {
+    throw refusal(`${where} with executablePath ${String(merged.executablePath)}`);
+  }
   checkContextOptions(own, where);
-  const args = own.args === undefined ? (defaults.args ?? []) : own.args;
+  const args = merged.args ?? [];
   if (!isStringArray(args)) throw refusal(`${where} with args that are not strings`);
   if (hasProxySwitch(args)) throw refusal(`${where} with a --proxy switch`);
-  return { ...own, args: isolatingArgs(args) };
+  // Explicit undefined, so the defaults Playwright merges in cannot bring them back.
+  return { ...own, args: isolatingArgs(args), ignoreDefaultArgs: undefined, executablePath: undefined };
 }
 
 /**
- * The URL a request-context fetch is for.
+ * Refuses using an unisolated browser or context from a test or hook
+ * without an exception (another test or a hook in the same worker).
  *
- * @param options - `_innerFetch` options.
- * @returns The URL as given (possibly relative).
+ * @param target - Browser or persistent context.
+ * @param where - Method name, for the message.
  */
-function fetchUrl(options: Record<string | symbol, unknown>): string {
-  if (typeof options.url === 'string') return options.url;
-  const request = options.request;
-  const url: unknown = isObject(request) ? Reflect.apply(Reflect.get(request, 'url'), request, []) : undefined;
-  if (typeof url !== 'string') throw drift('a request-context fetch without a URL');
-  return url;
-}
-
-/** The parts of an API response the redirect loop reads. */
-interface ResponseLike {
-  status: () => number;
-  headers: () => Record<string, string>;
-  url: () => string;
-  dispose: () => Promise<void>;
-}
-
-/**
- * Narrows a fetch result to an API response.
- *
- * @param value - What `_innerFetch` returned.
- * @returns True for an API response.
- */
-function isResponseLike(value: unknown): value is ResponseLike {
-  return (
-    isObject(value) &&
-    ['status', 'headers', 'url', 'dispose'].every((key) => typeof value[key] === 'function')
-  );
-}
-
-/**
- * Fetches with redirects followed here, so every hop is checked.
- *
- * @param options - `_innerFetch` options.
- * @param original - The original `_innerFetch`.
- * @returns The final response.
- */
-async function guardedFetch(options: unknown, original: Call): Promise<unknown> {
-  const first = isObject(options) ? options : {};
-  const url = fetchUrl(first);
-  if (!isLocalUrl(url)) throw refusal(`request to ${url}`);
-  const budget = typeof first.maxRedirects === 'number' ? first.maxRedirects : 20;
-  if (budget === 0) return original(first);
-  let current: Record<string | symbol, unknown> = { ...first, maxRedirects: 0 };
-  for (let hop = 0; ; hop += 1) {
-    const response = await original(current);
-    if (!isResponseLike(response)) throw drift('APIRequestContext._innerFetch returned no response');
-    const location = response.headers().location;
-    if (![301, 302, 303, 307, 308].includes(response.status()) || location === undefined) {
-      return response;
-    }
-    if (hop >= budget) throw new Error('Max redirect count exceeded');
-    const next = new URL(location, response.url()).href;
-    if (!isLocalUrl(next)) throw refusal(`redirect from ${response.url()} to ${next}`);
-    const status = response.status();
-    await response.dispose();
-    const method = String(current.method ?? 'GET').toUpperCase();
-    const toGet = (status === 303 && method !== 'HEAD') || ([301, 302].includes(status) && method === 'POST');
-    current = toGet
-      ? { ...current, url: next, params: undefined, method: 'GET', data: undefined, form: undefined, multipart: undefined }
-      : { ...current, url: next, params: undefined };
+function checkNotBorrowed(target: object, where: string): void {
+  if (unisolated.has(target) && !exempt()) {
+    throw refusal(`${where} on an unisolated browser from a test or hook without an exception`);
   }
 }
 
-/** Patches `APIRequestContext` (the class of every request context). */
-function guardRequestContext(requestContext: unknown): void {
-  patchPrototypeOf(requestContext, 'APIRequestContext', (proto) => {
-    wrap(proto, '_innerFetch', async (_self, [options], original) =>
-      exempt() ? original(options) : guardedFetch(options, original)
-    );
-  });
-}
-
-/** Patches `CDPSession` so CDP cannot create a proxied browser context. */
+/**
+ * Patches `CDPSession` so CDP cannot create a proxied browser context.
+ *
+ * @param session - A CDP session.
+ */
 function guardCdpSession(session: unknown): void {
   patchPrototypeOf(session, 'CDPSession', (proto) => {
     wrap(proto, 'send', async (_self, args, original) => {
       const [method, params] = args;
-      if (!exempt() && method === 'Target.createBrowserContext' && isObject(params) && params.proxyServer !== undefined) {
+      const proxied = isObject(params) && params.proxyServer !== undefined;
+      if (method === 'Target.createBrowserContext' && proxied && !exempt()) {
         throw refusal('Target.createBrowserContext with a proxy');
       }
       return original(...args);
@@ -306,22 +144,42 @@ function guardCdpSession(session: unknown): void {
   });
 }
 
-/** Patches `BrowserContext` and its request context. */
+/** Wraps a method that returns a CDP session, guarding the session. */
+const cdpSession =
+  (where: string): Around =>
+  async (self, args, original) => {
+    checkNotBorrowed(self, where);
+    const session = await original(...args);
+    guardCdpSession(session);
+    return session;
+  };
+
+/**
+ * Patches `BrowserContext`: CDP sessions, pages of an unisolated persistent
+ * context, and its request context.
+ *
+ * @param context - A browser context.
+ */
 function guardContext(context: unknown): void {
   if (isObject(context)) guardRequestContext(context.request);
   patchPrototypeOf(context, 'BrowserContext', (proto) => {
-    wrap(proto, 'newCDPSession', async (_self, args, original) => {
-      const session = await original(...args);
-      guardCdpSession(session);
-      return session;
+    wrap(proto, 'newCDPSession', cdpSession('newCDPSession'));
+    wrap(proto, 'newPage', async (self, args, original) => {
+      checkNotBorrowed(self, 'newPage');
+      return original(...args);
     });
   });
 }
 
-/** Patches `Browser`: context options and CDP sessions. */
+/**
+ * Patches `Browser`: context options, borrowing, CDP sessions.
+ *
+ * @param browser - A browser.
+ */
 function guardBrowser(browser: unknown): void {
   patchPrototypeOf(browser, 'Browser', (proto) => {
-    const newContext: Around = async (_self, args, original) => {
+    const newContext: Around = async (self, args, original) => {
+      checkNotBorrowed(self, 'newContext');
       if (!exempt()) checkContextOptions(args[0], 'newContext');
       const context = await original(...args);
       guardContext(context);
@@ -329,69 +187,83 @@ function guardBrowser(browser: unknown): void {
     };
     wrap(proto, 'newContext', newContext);
     wrap(proto, '_newContextForReuse', newContext, true);
-    wrap(proto, 'newBrowserCDPSession', async (_self, args, original) => {
-      const session = await original(...args);
-      guardCdpSession(session);
-      return session;
-    });
+    wrap(proto, 'newBrowserCDPSession', cdpSession('newBrowserCDPSession'));
   });
 }
 
-/** Patches `BrowserType`: launches and remote connections. */
+/**
+ * Launches, guards the result and remembers whether it is unisolated.
+ *
+ * @param where - Method name.
+ * @param guard - Patches the result's class.
+ * @returns The wrapper body.
+ */
+function launcher(where: string, guard: (result: unknown) => void): Around {
+  return async (self, args, original) => {
+    const at = where === 'launchPersistentContext' ? 1 : 0;
+    const launchArgs = [...args];
+    launchArgs[at] = launchOptionsFor(self, args[at], where);
+    const free = exempt();
+    const result = await original(...launchArgs);
+    guard(result);
+    if (free && isObject(result)) unisolated.add(result);
+    return result;
+  };
+}
+
+/**
+ * Patches `BrowserType`: launches and remote connections.
+ *
+ * @param browserType - `chromium`, `firefox` or `webkit`.
+ */
 function guardBrowserType(browserType: object): void {
   patchPrototypeOf(browserType, 'BrowserType', (proto) => {
-    wrap(proto, 'launch', async (self, [options], original) => {
-      const browser = await original(launchOptionsFor(self, options, 'launch'));
-      guardBrowser(browser);
-      return browser;
-    });
-    wrap(proto, 'launchServer', async (self, [options], original) =>
-      original(launchOptionsFor(self, options, 'launchServer'))
-    , true);
-    wrap(proto, 'launchPersistentContext', async (self, [dir, options], original) => {
-      const context = await original(dir, launchOptionsFor(self, options, 'launchPersistentContext'));
-      guardContext(context);
-      return context;
-    });
+    wrap(proto, 'launch', launcher('launch', guardBrowser));
+    wrap(proto, 'launchServer', launcher('launchServer', () => undefined), true);
+    wrap(proto, 'launchPersistentContext', launcher('launchPersistentContext', guardContext));
     for (const method of ['connect', 'connectOverCDP']) {
-      wrap(proto, method, async (_self, args, original) => {
-        if (exempt()) return original(...args);
-        throw refusal(`${method} (a remote browser)`);
-      });
+      wrap(proto, method, refuseUnlessExempt(`${method} (a remote browser)`));
     }
   });
 }
 
 /**
- * Installs the guard. Idempotent: prototypes are marked once patched.
+ * A wrapper body that refuses unless the running test has an exception.
  *
- * @param guard - What the configs pass in.
+ * @param what - What is refused, for the message.
+ * @returns The wrapper body.
  */
-export function enforceIsolatedLaunch(guard: GuardDependencies): void {
-  dependencies ??= guard;
-  for (const browserType of guard.browserTypes) guardBrowserType(browserType);
-  for (const launcher of guard.otherLaunchers) {
-    patchPrototypeOf(launcher, 'OtherLauncher', (proto) => {
+function refuseUnlessExempt(what: string): Around {
+  return async (_self, args, original) => {
+    if (exempt()) return original(...args);
+    throw refusal(what);
+  };
+}
+
+/**
+ * Installs the guard once per process. The configs call this at load,
+ * which Playwright does in the runner and in every worker.
+ *
+ * @param playwright - The Playwright test package's exports.
+ * @param version - Installed Playwright version, for drift messages.
+ */
+export function enforceIsolatedLaunch(playwright: PlaywrightExports, version: string): void {
+  const { test } = playwright;
+  setRuntime({ currentTest: test.info.bind(test), version });
+  for (const browserType of [playwright.chromium, playwright.firefox, playwright.webkit]) {
+    guardBrowserType(browserType);
+  }
+  const others: readonly [string, object][] = [
+    ['Electron', playwright._electron],
+    ['Android', playwright._android],
+  ];
+  for (const [kind, other] of others) {
+    patchPrototypeOf(other, kind, (proto) => {
       // Electron's `launch`; Android's `devices`, `connect`, `launchServer`.
       for (const method of ['launch', 'devices', 'connect', 'launchServer']) {
-        wrap(
-          proto,
-          method,
-          async (_self, args, original) => {
-            if (exempt()) return original(...args);
-            throw refusal(`${method} of Electron or Android`);
-          },
-          true
-        );
+        wrap(proto, method, refuseUnlessExempt(`${method} of Electron or Android`), true);
       }
     });
   }
-  patchPrototypeOf(guard.request, 'APIRequest', (proto) => {
-    wrap(proto, 'newContext', async (_self, args, original) => {
-      if (!exempt()) checkContextOptions(args[0], 'request.newContext');
-      const requestContext = await original(...args);
-      guardRequestContext(requestContext);
-      return requestContext;
-    });
-  });
+  guardApiRequest(playwright.request);
 }

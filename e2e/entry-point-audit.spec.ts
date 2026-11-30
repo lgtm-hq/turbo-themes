@@ -5,7 +5,8 @@ import {
   SAMPLE_ALLOWLIST,
   SAMPLE_REPO,
 } from './helpers/entry-point-samples';
-import { auditEntryPoints, codeOnly } from './helpers/entry-points';
+import { codeOnly } from './helpers/code-only';
+import { auditEntryPoints } from './helpers/entry-points';
 
 /**
  * The entry-point audit's own tests (#1509, #1516): it passes an isolated
@@ -28,12 +29,15 @@ test.describe('Entry-point audit @smoke @a11y', () => {
     });
   }
 
-  test('scans the code of the sample file but not its strings or comments', () => {
+  test('scans the code of the sample file, including interpolations, not its text', () => {
     const code = codeOnly(CODE_ONLY_SAMPLE);
 
-    expect(code).toMatch(/browser\s*\.\s*newContext/);
+    // Interpolations and code after a regular expression are code.
+    expect(code).toContain('newContext');
+    expect(code).toContain('connect');
+    // Comments, string text and template text are not.
     expect(code).not.toContain('newPage');
     expect(code).not.toContain('launch');
-    expect(code.split('\n')).toHaveLength(4);
+    expect(code.split('\n')).toHaveLength(5);
   });
 });

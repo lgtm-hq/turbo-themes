@@ -3,10 +3,14 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import examplesConfig from '../examples/playwright.config';
-import siteConfig from '../playwright.config';
 import { expect, test } from './fixtures';
-import { failures, listProjects, runAddedProject } from './helpers/added-project-run';
+import {
+  type ChildReport,
+  failures,
+  listProjects,
+  runAddedProject,
+  runSiteCopy,
+} from './helpers/added-project-run';
 import { browserIsIsolated } from './helpers/browser-isolation-check';
 import {
   auditEntryPoints,
@@ -18,16 +22,8 @@ import {
   RUNTIME_BYPASS_GROUPS,
   RUNTIME_PROBE,
   runtimeBypassTests,
-} from './helpers/entry-point-samples';
-import { isIsolatingLaunch } from './helpers/isolated-browser';
-import {
-  BASELINE_PROJECT,
-  BASELINE_SPECS,
-  BASELINES_KEEP_NETWORK,
-  EXTERNAL_PROJECT,
-  EXTERNAL_SPECS,
-  RUN_EXTERNAL,
-} from './helpers/unisolated-projects';
+} from './helpers/runtime-bypass-samples';
+import { BASELINE_SPECS, EXTERNAL_PROJECT, EXTERNAL_SPECS } from './helpers/unisolated-projects';
 import { BLOCKED_BY_FIXTURE, probeThirdPartyRequest } from './helpers/third-party-probe';
 
 /**
@@ -86,6 +82,7 @@ const ENTRY_POINTS: EntryPointAllowlist = {
   // This audit, which names the packages as data, and its sample code.
   'e2e/helpers/entry-points.ts': { role: 'guard' },
   'e2e/helpers/entry-point-samples.ts': { role: 'samples' },
+  'e2e/helpers/runtime-bypass-samples.ts': { role: 'samples' },
   'e2e/third-party-isolation.spec.ts': { role: 'guard' },
 
   // Helpers: types and `expect` only.
@@ -137,10 +134,7 @@ function readRepository(): Map<string, string> {
 }
 
 /** The isolated configs, by repository-relative path. */
-const ISOLATED_CONFIGS = {
-  'playwright.config.ts': siteConfig,
-  'examples/playwright.config.ts': examplesConfig,
-};
+const ISOLATED_CONFIGS = ['playwright.config.ts', 'examples/playwright.config.ts'];
 
 /** Playwright CLI script, for the added-project runs. */
 const PLAYWRIGHT_CLI = createRequire(join(repoRoot, 'package.json')).resolve(
@@ -148,13 +142,27 @@ const PLAYWRIGHT_CLI = createRequire(join(repoRoot, 'package.json')).resolve(
 );
 
 /**
- * Projects allowed to launch unisolated, with the condition under which
- * each may exist. Only the site config has any.
+ * One child run of a runtime group: in projects added to an isolated
+ * config, or in a copy of the site config.
+ *
+ * @param group - Group name in `RUNTIME_BYPASS_GROUPS`.
+ * @param config - Config, for added-project groups.
+ * @returns The child run's report.
  */
-const UNISOLATED_PROJECTS: Readonly<Record<string, boolean>> = {
-  [BASELINE_PROJECT]: BASELINES_KEEP_NETWORK,
-  [EXTERNAL_PROJECT]: RUN_EXTERNAL,
-};
+async function runGroup(group: string, config: string): Promise<ChildReport> {
+  const { run, projects = [], specs } = RUNTIME_BYPASS_GROUPS[group] ?? { run: 'added-projects', specs: {} };
+  const cli = PLAYWRIGHT_CLI;
+  return run === 'site-copy'
+    ? runSiteCopy({ repoRoot, cli, specs: { 'e2e/probe.ts': RUNTIME_PROBE, ...specs } }, projects)
+    : runAddedProject({ repoRoot, cli, specs: { 'probe.ts': RUNTIME_PROBE, ...specs } }, config);
+}
+
+/** Every child run: each added-project group per config, each site-copy group once. */
+const CHILD_RUNS = Object.entries(RUNTIME_BYPASS_GROUPS).flatMap(([group, { run }]) =>
+  run === 'site-copy'
+    ? [{ group, config: 'playwright.config.ts (copy)' }]
+    : ISOLATED_CONFIGS.map((config) => ({ group, config }))
+);
 
 /**
  * Lists every spec file under the E2E directory.
@@ -207,33 +215,24 @@ test.describe('Third-party isolation @smoke @a11y', () => {
     expect(Date.now() - started).toBeLessThan(1000);
   });
 
-  test('the worker check reads an isolated command line from the real browser', async ({
+  test('the browser check finds this browser launched isolated', async ({
     browser,
   }) => {
     expect(await browserIsIsolated(browser)).toBe(true);
   });
 
-  test.describe('projects added to an isolated config', () => {
+  test.describe('runtime bypass groups', () => {
     // One after the other: each run starts its own browsers.
     test.describe.configure({ mode: 'default' });
 
-    for (const config of Object.keys(ISOLATED_CONFIGS)) {
-      for (const group of Object.keys(RUNTIME_BYPASS_GROUPS)) {
-        test(`${group}: isolated however a spec reaches out (${config})`, async () => {
-          const report = await runAddedProject({
-            repoRoot,
-            config,
-            cli: PLAYWRIGHT_CLI,
-            specs: { 'probe.ts': RUNTIME_PROBE, ...RUNTIME_BYPASS_GROUPS[group] },
-          });
+    for (const { group, config } of CHILD_RUNS) {
+      test(`${group}: isolated however a spec reaches out (${config})`, async () => {
+        const report = await runGroup(group, config);
 
-          expect(report.errors ?? [], 'run errors').toEqual([]);
-          expect(failures(report.suites), 'specs that reached out or were not refused').toEqual(
-            []
-          );
-          expect(report.stats?.expected).toBe(runtimeBypassTests(group));
-        });
-      }
+        expect(report.errors ?? [], 'run errors').toEqual([]);
+        expect(failures(report.suites), 'specs that reached out or were not refused').toEqual([]);
+        expect(report.stats?.expected).toBe(runtimeBypassTests(group));
+      });
     }
   });
 
@@ -244,23 +243,6 @@ test.describe('Third-party isolation @smoke @a11y', () => {
     expect(await projects('0')).not.toContain(EXTERNAL_PROJECT);
     expect(await projects('true')).not.toContain(EXTERNAL_PROJECT);
     expect(await projects('1')).toContain(EXTERNAL_PROJECT);
-  });
-
-  test('every project of an isolated config launches isolated Chromium', () => {
-    for (const [file, config] of Object.entries(ISOLATED_CONFIGS)) {
-      // A project added later inherits this.
-      expect(isIsolatingLaunch(config.use?.launchOptions), `${file} use.launchOptions`).toBe(true);
-      for (const project of config.projects ?? []) {
-        const use = { ...config.use, ...project.use };
-        const where = `${file} project ${project.name}`;
-        expect(use.defaultBrowserType ?? use.browserName ?? 'chromium', where).toBe('chromium');
-        if (isIsolatingLaunch(use.launchOptions)) continue;
-        // An unisolated project is one of the documented exceptions, in
-        // the site config, and exists only under its condition.
-        expect(file, where).toBe('playwright.config.ts');
-        expect(UNISOLATED_PROJECTS[project.name ?? ''], where).toBe(true);
-      }
-    }
   });
 
   test('every spec uses the isolating fixture', () => {

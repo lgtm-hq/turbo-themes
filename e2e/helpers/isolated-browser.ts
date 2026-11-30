@@ -3,8 +3,10 @@
  *
  * The Playwright configs launch Chromium with host-resolver rules that make
  * every host name and IP address fail to resolve except the test server's
- * loopback names, and with `--no-proxy-server`, so nothing reaches another
- * host through a proxy either. Every context and page in that browser then
+ * loopback names, with `--no-proxy-server`, so nothing reaches another
+ * host through a proxy either, and with a WebRTC IP-handling policy that
+ * sends no UDP outside a proxy (with no proxy: none), because WebRTC
+ * contacts STUN and TURN servers by IP address without the resolver. Every context and page in that browser then
  * fails a third-party request at once with `net::ERR_NAME_NOT_RESOLVED`,
  * whoever created it, and nothing can hang on a host that CI blocks but
  * does not refuse (#1478). `launch-guard.ts` applies these rules to every
@@ -29,6 +31,8 @@ export const ISOLATING_RESOLVER_RULES = [
 
 const RESOLVER_SWITCH = 'host-resolver-rules';
 const NO_PROXY_SWITCH = 'no-proxy-server';
+const WEBRTC_SWITCH = 'force-webrtc-ip-handling-policy';
+const WEBRTC_POLICY = 'disable_non_proxied_udp';
 
 /** A host a test maps to a local port, for example to make it hang. */
 export interface LoopbackMapping {
@@ -122,17 +126,22 @@ function isIsolatingRules(rules: string | undefined): rules is string {
 
 /**
  * Whether Chromium started with these arguments is isolated: its effective
- * resolver rules isolate, it is told to use no proxy, and no argument
- * configures one.
+ * resolver rules isolate, it is told to use no proxy, no argument
+ * configures one, and its effective WebRTC policy sends no unproxied UDP.
  *
  * @param args - Command-line arguments.
  * @returns True for an isolated browser.
  */
 export function isIsolatingArgs(args: readonly string[]): boolean {
+  const webrtc = args
+    .map(parseSwitch)
+    .filter((parsed) => parsed?.name === WEBRTC_SWITCH)
+    .pop()?.value;
   return (
     isIsolatingRules(effectiveResolverRules(args)) &&
     args.some((arg) => parseSwitch(arg)?.name === NO_PROXY_SWITCH) &&
-    !hasProxySwitch(args)
+    !hasProxySwitch(args) &&
+    webrtc === WEBRTC_POLICY
   );
 }
 
@@ -149,8 +158,8 @@ export function isIsolatingLaunch(options: LaunchOptionsWithArgs | undefined): b
 /**
  * Rewrites arguments so the isolating rules come last and win.
  *
- * Every resolver and proxy switch the caller passed is dropped, in any
- * spelling. Loopback mappings survive only when the caller's effective
+ * Every resolver, proxy and WebRTC IP-handling switch the caller passed is
+ * dropped, in any spelling. Loopback mappings survive only when the caller's effective
  * rules were themselves isolating (the font-host blackhole); otherwise the
  * plain isolating rules are used.
  *
@@ -174,10 +183,18 @@ export function isolatingArgs(
     const name = parseSwitch(arg)?.name;
     return (
       name === undefined ||
-      (name !== RESOLVER_SWITCH && name !== NO_PROXY_SWITCH && !isProxySwitch(name))
+      (name !== RESOLVER_SWITCH &&
+        name !== NO_PROXY_SWITCH &&
+        name !== WEBRTC_SWITCH &&
+        !isProxySwitch(name))
     );
   });
-  return [...others, `--${RESOLVER_SWITCH}=${rules.join(', ')}`, `--${NO_PROXY_SWITCH}`];
+  return [
+    ...others,
+    `--${RESOLVER_SWITCH}=${rules.join(', ')}`,
+    `--${NO_PROXY_SWITCH}`,
+    `--${WEBRTC_SWITCH}=${WEBRTC_POLICY}`,
+  ];
 }
 
 /**

@@ -1,25 +1,15 @@
 import { createRequire } from 'node:module';
-import {
-  _android,
-  _electron,
-  chromium,
-  defineConfig,
-  devices,
-  firefox,
-  request,
-  test,
-  webkit,
-} from '@playwright/test';
+import * as playwright from '@playwright/test';
 import * as os from 'os';
 import { isolatedLaunchOptions } from './e2e/helpers/isolated-browser';
 import { enforceIsolatedLaunch } from './e2e/helpers/launch-guard';
 import {
   BASELINE_PROJECT,
-  BASELINE_SPECS,
+  BASELINE_SPEC_GLOBS,
   BASELINE_TEST,
   BASELINES_KEEP_NETWORK,
   EXTERNAL_PROJECT,
-  EXTERNAL_SPECS,
+  EXTERNAL_SPEC_GLOBS,
   NOT_BASELINE_TAG,
   RUN_EXTERNAL,
 } from './e2e/helpers/unisolated-projects';
@@ -27,14 +17,12 @@ import {
 // Every browser, context and Node-side request in this config's runner
 // and workers stays on the test server, however a spec opens it, except
 // for the approved projects below (#1516). See `e2e/helpers/launch-guard.ts`.
-enforceIsolatedLaunch({
-  browserTypes: [chromium, firefox, webkit],
-  otherLaunchers: [_electron, _android],
-  request,
-  // Bound now, so a spec that reassigns test.info cannot claim an exception.
-  currentTest: test.info.bind(test),
-  version: String(createRequire(import.meta.url)('@playwright/test/package.json').version),
-});
+enforceIsolatedLaunch(
+  playwright,
+  String(createRequire(import.meta.url)('@playwright/test/package.json').version)
+);
+
+const { defineConfig, devices } = playwright;
 
 /**
  * Get optimal worker count based on available CPUs.
@@ -119,7 +107,7 @@ const baselineProjects = BASELINES_KEEP_NETWORK
       {
         name: BASELINE_PROJECT,
         use: { ...desktopChrome, launchOptions: {} },
-        testMatch: [...BASELINE_SPECS].map((spec) => `**/${spec}`),
+        testMatch: [...BASELINE_SPEC_GLOBS],
         // A project's grepInvert replaces the config's, so keep SKIP_TAGS.
         grepInvert: [NOT_BASELINE_TAG, ...(skipTagsFilter ? [skipTagsFilter] : [])],
       },
@@ -131,7 +119,7 @@ const baselineProjects = BASELINES_KEEP_NETWORK
  * third-party hosts, run unisolated in their own project. Without the
  * opt-in they stay in the isolated project, where they skip themselves.
  */
-const externalSpecs = [...EXTERNAL_SPECS].map((spec) => `**/${spec}`);
+const externalSpecs = [...EXTERNAL_SPEC_GLOBS];
 const externalProjects = RUN_EXTERNAL
   ? [
       {

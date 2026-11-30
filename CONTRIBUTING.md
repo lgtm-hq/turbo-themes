@@ -121,33 +121,48 @@ CI blocks third-party hosts, and a blocked host can hang instead of failing. Eve
 Playwright suite therefore runs isolated, on three levels:
 
 1. **The browser** (#1516). Both Playwright configs launch Chromium with
-   `isolatedLaunchOptions()` from `e2e/helpers/isolated-browser.ts`: host-resolver rules
-   under which no host name or IP address resolves except `localhost` and `127.0.0.1`,
-   and `--no-proxy-server`. Every context and page in that browser, however a test opens
-   it, fails a third-party request at once with `net::ERR_NAME_NOT_RESOLVED`.
-2. **The launch guard** (`e2e/helpers/launch-guard.ts`), installed by both configs with
-   `enforceIsolatedLaunch()`:
-   - A browser a spec launches itself (its own `args`, `launchPersistentContext`, a
-     package name built at runtime, `test.use({ launchOptions })`) gets the isolating
-     arguments last. Any resolver or proxy switch the caller passed is dropped first,
-     whether it is spelled `--switch`, `-switch` or `/switch`.
-   - These are refused at once: Firefox, WebKit, remote browsers (`connect`,
-     `connectOverCDP`), a `proxy` launch option or `--proxy*` switch, a context or page
-     `proxy`, a CDP `Target.createBrowserContext` with a proxy, and a non-local
-     `baseURL`.
-   - Node-side requests are refused before any connection when they go to a non-local
-     URL, including on a redirect, which the guard follows itself. This covers the
-     `request` fixture, contexts made with `request.newContext`, `page.request`,
-     `context.request` and `route.fetch()`.
+   `isolatedLaunchOptions()` from `e2e/helpers/isolated-browser.ts`:
+   - host-resolver rules under which no host name or IP address resolves except
+     `localhost` and `127.0.0.1`;
+   - `--no-proxy-server`;
+   - `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`, because WebRTC
+     contacts STUN servers by IP address without the resolver.
+
+   Every context and page in that browser fails a third-party request at once with
+   `net::ERR_NAME_NOT_RESOLVED`.
+
+2. **The guard** (`e2e/helpers/launch-guard.ts`, `request-guard.ts`), installed by both
+   configs with `enforceIsolatedLaunch()`, in the runner and in every worker:
+   - A browser a spec launches itself gets the isolating arguments last. This covers its
+     own `args`, `launchPersistentContext`, a package name built at runtime, and
+     `test.use({ launchOptions })`. Any resolver, proxy or WebRTC IP-handling switch the
+     caller passed is dropped first, whether it is spelled `--switch`, `-switch` or
+     `/switch`.
+   - Refused at once:
+     - Firefox, WebKit, Electron, Android and remote browsers (`connect`,
+       `connectOverCDP`);
+     - launching outside a test;
+     - a `proxy` option or `--proxy*` switch;
+     - `ignoreDefaultArgs` in any form, and an `executablePath` other than Playwright's
+       own (both change the real browser without changing its recorded arguments),
+       including values inherited from the project or `test.use`;
+     - a context or page `proxy`, and a CDP `Target.createBrowserContext` with a proxy;
+     - a non-local `baseURL`;
+     - a new context, page or CDP session on an unisolated browser from a test or hook
+       without an exception.
+   - Node-side requests through Playwright are refused before any connection when they
+     go to a non-local URL. This covers the `request` fixture, contexts made with
+     `request.newContext`, `page.request`, `context.request` and `route.fetch()`.
+     Redirects are followed by the guard, one checked hop at a time, by the Fetch
+     standard's rules (method, body, body headers, `Authorization` across origins).
    - The guard reads Playwright internals (`_defaultLaunchOptions`, `Browser._options`
      and the client prototypes it patches). If a Playwright upgrade changes them, every
-     project fails with a message that names the Playwright version. It does not
-     silently stop isolating.
-3. **The fixtures.** `e2e/fixtures.ts` and `examples/test-utils` check, for every test
-   and every worker, that the browser was launched isolated unless the test has an
-   approved exception (and launched unisolated when it does). They also abort any
-   request that is not to the test server and fail the test if a third-party response
-   still arrives.
+     project fails with a message that names the Playwright version.
+3. **The fixtures.** `e2e/fixtures.ts` (shared with `examples/test-utils`) records who
+   is running before any spec code runs. It then checks for every test that its browser
+   was launched isolated, unless the test has an approved exception (and unisolated when
+   it does). It also aborts any request that is not to the test server and fails the
+   test if a third-party response still arrives.
 
 - Site E2E (`playwright.config.ts`): import `test` from `e2e/fixtures.ts`.
 - Examples (`examples/playwright.config.ts`): import `test` from `examples/test-utils`.
@@ -155,9 +170,12 @@ Playwright suite therefore runs isolated, on three levels:
   passes it as a loopback mapping to `isolatedLaunchOptions`; never add your own
   `--host-resolver-rules`.
 
-Only two kinds of test run unisolated. The exception is decided from `test.info()`
-(project name, exact config file, exact spec path, tag), never from launch options. So
-`test.use`, an added project, another config or a copied spec cannot claim it:
+Only two kinds of test run unisolated. Automatic fixtures snapshot the exception's
+identity (project name, exact config file, exact spec path, tag) before any hook or spec
+code runs, and the snapshot is never re-read from `test.info()`. Launch options never
+grant an exception. So `test.use`, an added project, another config, a copied spec or a
+spec that rewrites `test.info()` cannot claim one. Hooks (`beforeAll`, `afterAll`) never
+have one.
 
 - Project `chromium-baselines`, off Linux only: the `@visual` tests of
   `e2e/visual-regression.spec.ts` and `e2e/playground-visual.spec.ts`, whose macOS
@@ -176,13 +194,16 @@ Every file that names `@playwright/*`, `playwright`, `playwright-core`, `puppete
 `puppeteer-core` in any form (import, re-export, `require`, dynamic import, subpath)
 must be listed in `ENTRY_POINTS` in `e2e/third-party-isolation.spec.ts` with its role:
 isolating fixture, config, runner, helper (types and `expect` only), external, the audit
-itself, or sample code (`e2e/helpers/entry-point-samples.ts` only).
-`e2e/helpers/entry-points.ts` checks each role, and the spec fails for an unlisted file
-or a listed file that no longer exists. It also fails:
+itself, or sample code (only `e2e/helpers/entry-point-samples.ts` and
+`e2e/helpers/runtime-bypass-samples.ts`). `e2e/helpers/entry-points.ts` checks each
+role, and the spec fails for an unlisted file or a listed file that no longer exists. It
+also fails:
 
 - a config that does not use the isolating launch options or declares another `testDir`;
 - a listed file (other than an external suite) that opens its own browser, context or
-  page. For the sample file only its code is scanned, not its string literals;
+  page. In the two sample files, string literals, template text and regular expressions
+  are left out of the scan, but template `${…}` expressions and all other code are
+  scanned;
 - a workflow, package script or shell file that runs a Playwright browser command
   (`playwright screenshot`, `open`, `codegen`, ...) or launches a browser inline.
 
@@ -190,10 +211,16 @@ A suite that exists to reach third-party hosts must be opt-in and listed as exte
 with the reason. Today that is only `e2e/stackblitz.spec.ts` (StackBlitz,
 `RUN_EXTERNAL=1`).
 
-Not covered: code that runs outside a Playwright test using these configs (a workflow
-step, a separately spawned script, Node's own `fetch` or `http` in a spec) is not
-isolated by the browser or the guard. The audit flags the visible forms in workflows and
-scripts.
+Accepted limits, not enforced by the browser, the guard or the fixtures:
+
+- Node's own `fetch`, `http`, `net` or `dgram` called directly from a spec or helper.
+- Deliberate tampering with the isolation itself: Playwright's private channel objects
+  (for example `_channel.launch`), re-patching the prototypes the guard patches, or a
+  spec's own fixtures or modules that mutate `TestInfo` or claim the identity recorder
+  before the isolating fixtures do.
+- Code that runs outside a Playwright test using these configs: a workflow step, a
+  separately spawned script or another config. The audit flags the visible forms in
+  workflows and scripts.
 
 ## Commits and PRs
 

@@ -1,6 +1,6 @@
+import { drift } from './guard-core';
 import { isIsolatingLaunch } from './isolated-browser';
-import { drift } from './launch-guard';
-import { isUnisolatedProject, type RunningTest, unisolatedException } from './unisolated-projects';
+import { exceptionOf } from './unisolated-projects';
 
 /**
  * Checks the browser a test really runs in (#1516), as the isolating
@@ -8,7 +8,9 @@ import { isUnisolatedProject, type RunningTest, unisolatedException } from './un
  * the Playwright client recorded for that browser (`Browser._options`: the
  * merged defaults and caller options sent to the browser server, after the
  * guard ran), so what is judged is how this browser was launched, not a
- * fixture or config value. Chromium's own command line
+ * fixture or config value. `ignoreDefaultArgs` and a foreign
+ * `executablePath` are not isolated either: they change the real browser
+ * without changing the recorded arguments. Chromium's own command line
  * (`Browser.getBrowserCommandLine`) is not available: the headless shell
  * runs without `--enable-automation`.
  */
@@ -26,18 +28,23 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * The launch options Playwright recorded for a browser.
+ * Whether the launch options Playwright recorded for a browser isolate it.
  *
  * @param browser - A launched browser.
- * @returns Its arguments and proxy.
+ * @returns True for an isolated launch.
  */
-function launchOptionsOf(browser: object): { args: string[]; proxy: unknown } {
+function launchedIsolated(browser: object): boolean {
   const options: unknown = Reflect.get(browser, '_options');
   const args: unknown = isObject(options) ? (options.args ?? []) : undefined;
   if (!isObject(options) || !Array.isArray(args) || !args.every((arg) => typeof arg === 'string')) {
     throw drift('Browser._options (the launch options of a browser) is missing or has another shape');
   }
-  return { args, proxy: options.proxy };
+  const ignored = options.ignoreDefaultArgs;
+  return (
+    isIsolatingLaunch({ args, proxy: options.proxy }) &&
+    (ignored === undefined || ignored === false) &&
+    options.executablePath === undefined
+  );
 }
 
 /**
@@ -49,30 +56,10 @@ function launchOptionsOf(browser: object): { args: string[]; proxy: unknown } {
 export function browserIsIsolated(browser: object): Promise<boolean> {
   let verdict = verdicts.get(browser);
   if (verdict === undefined) {
-    verdict = Promise.resolve().then(() => isIsolatingLaunch(launchOptionsOf(browser)));
+    verdict = Promise.resolve().then(() => launchedIsolated(browser));
     verdicts.set(browser, verdict);
   }
   return verdict;
-}
-
-/**
- * Throws when a worker's browser is unisolated outside an approved project.
- *
- * @param browser - The worker's browser.
- * @param project - The worker's project name.
- * @param configFile - The run's config file.
- */
-export async function assertWorkerIsolation(
-  browser: object,
-  project: string,
-  configFile: string | undefined
-): Promise<void> {
-  if (await browserIsIsolated(browser)) return;
-  if (isUnisolatedProject(project, configFile)) return;
-  throw new Error(
-    `project ${project} runs an unisolated browser; only the approved projects in ` +
-      'e2e/helpers/unisolated-projects.ts may (#1516)'
-  );
 }
 
 /**
@@ -81,15 +68,15 @@ export async function assertWorkerIsolation(
  * compared isolated would fail against its macOS screenshot).
  *
  * @param browser - The test's browser.
- * @param running - The running test.
+ * @param info - The running test's `TestInfo` (its recorded identity is used).
  */
-export async function assertTestIsolation(browser: object, running: RunningTest): Promise<void> {
+export async function assertTestIsolation(browser: object, info: object & { file: string }): Promise<void> {
   const isolated = await browserIsIsolated(browser);
-  const exception = unisolatedException(running);
+  const exception = exceptionOf(info);
   if (isolated === (exception === undefined)) return;
   throw new Error(
     exception === undefined
-      ? `${running.file} runs in an unisolated browser without an exception (#1516)`
-      : `${running.file} has the ${exception} exception but its browser is isolated (#1516)`
+      ? `${info.file} runs in an unisolated browser without an exception (#1516)`
+      : `${info.file} has the ${exception} exception but its browser is isolated (#1516)`
   );
 }

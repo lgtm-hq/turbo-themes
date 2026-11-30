@@ -1,8 +1,11 @@
 import type { EntryPointAllowlist } from './entry-points';
 
 /**
- * Samples for the entry-point audit's own tests (#1509). Kept out of the
- * spec so the spec's own source does not contain the code it describes.
+ * Static samples for the entry-point audit's own tests (#1509, #1516):
+ * `SAMPLE_REPO`, `SAMPLE_ALLOWLIST`, `BYPASSES` and `CODE_ONLY_SAMPLE`
+ * (`entry-point-audit.spec.ts`). Kept out of the spec so its own source
+ * does not contain the code it describes. One of the two files with the
+ * `samples` role; the runtime samples are in `runtime-bypass-samples.ts`.
  */
 
 /** A minimal isolated repository the bypass samples are added to. */
@@ -289,6 +292,43 @@ export const BYPASSES: readonly {
     flags: ['e2e/more-samples.ts'],
   },
   {
+    name: 'samples role on a third path next to the two sample files',
+    files: { 'e2e/helpers/more-bypass-samples.ts': "export const S = 'await b.newPage();';" },
+    allow: { 'e2e/helpers/more-bypass-samples.ts': { role: 'samples' } },
+    flags: ['e2e/helpers/more-bypass-samples.ts'],
+  },
+  {
+    name: 'code in the runtime sample file that opens a page',
+    files: {
+      'e2e/helpers/runtime-bypass-samples.ts': [
+        "export const S = 'await b.newPage();';",
+        'export const sample = `${await browser.newPage()}`;',
+      ].join('\n'),
+    },
+    allow: { 'e2e/helpers/runtime-bypass-samples.ts': { role: 'samples' } },
+    flags: ['e2e/helpers/runtime-bypass-samples.ts'],
+  },
+  {
+    name: 'template interpolation in the sample file that opens a page',
+    files: {
+      'e2e/helpers/entry-point-samples.ts': 'export const sample = `${await browser.newPage()}`;',
+    },
+    allow: { 'e2e/helpers/entry-point-samples.ts': { role: 'samples' } },
+    flags: ['e2e/helpers/entry-point-samples.ts'],
+  },
+  {
+    name: 'code after a regular expression with a quote in the sample file',
+    files: {
+      'e2e/helpers/entry-point-samples.ts': [
+        "const quote = /'/;",
+        'export const open = async (b) => b.newPage();',
+        "const end = '';",
+      ].join('\n'),
+    },
+    allow: { 'e2e/helpers/entry-point-samples.ts': { role: 'samples' } },
+    flags: ['e2e/helpers/entry-point-samples.ts'],
+  },
+  {
     name: 'code in the sample file that opens a browser',
     files: {
       'e2e/helpers/entry-point-samples.ts': [
@@ -302,291 +342,14 @@ export const BYPASSES: readonly {
 ];
 
 /**
- * Source for the test of `codeOnly`: a comment and two string literals
- * that name browser calls, and one line of code that makes one.
+ * Source for the test of `codeOnly`: a comment, a string and template text
+ * that name browser calls (not code), a template interpolation and a line
+ * after a regular expression that contains a quote (code).
  */
 export const CODE_ONLY_SAMPLE = [
   '// b.newPage() in a comment',
   "const sample = 'await b.newPage();';",
-  'const template = `chromium.launch()`;',
-  'await browser.newContext();',
+  'const template = `chromium.launch() ${b.newContext()}`;',
+  "const quote = /'/;",
+  'await browser.connect();',
 ].join('\n');
-
-/**
- * Specs for the runtime isolation tests (#1516). The runner writes them to
- * a temporary directory and adds three projects to an isolated config:
- * `added` (`added/`), and two that impersonate the approved unisolated
- * projects, `chromium-baselines` (`forged-baseline/`) and `external`
- * (`forged-external/`), each with `launchOptions: {}`, another `testDir`
- * and `RUN_EXTERNAL=1`. Specs take `test` straight from the Playwright
- * test package unless a sample says otherwise (`__REPO__` is the
- * repository root), so the isolating fixtures play no part.
- *
- * Every probe stays on the machine even without isolation: an address
- * from TEST-NET-3 (RFC 5737), which hangs, a `.localhost` name, which
- * Chromium maps to loopback (nothing listens on port 2), and local servers
- * the probe module starts. Every block must be immediate: a refusal or a
- * resolver error in well under a second.
- */
-export const RUNTIME_PROBE = [
-  "import { createServer as createHttpServer } from 'node:http';",
-  "import { type AddressInfo, createServer as createTcpServer } from 'node:net';",
-  "import { expect, type Page } from '@playwright/test';",
-  "export const TEST_NET = 'http://203.0.113.1/';",
-  "const TARGETS = [TEST_NET, 'http://third-party.localhost:2/'];",
-  'export const REFUSED = /refused, it cannot be isolated from third-party hosts/;',
-  'export async function expectBlocked(page: Page): Promise<void> {',
-  '  for (const url of TARGETS) {',
-  '    const started = Date.now();',
-  '    const outcome = await page.goto(url, { timeout: 2000 }).then(',
-  "      () => 'loaded',",
-  '      (error: Error) => error.message',
-  '    );',
-  "    expect(outcome, url).toContain('net::ERR_NAME_NOT_RESOLVED');",
-  '    expect(Date.now() - started, url).toBeLessThan(1000);',
-  '  }',
-  '}',
-  'export async function expectRefused(action: () => Promise<unknown>): Promise<void> {',
-  '  const started = Date.now();',
-  "  const outcome = await action().then(() => 'succeeded', (error: Error) => error.message);",
-  '  expect(outcome).toMatch(REFUSED);',
-  '  expect(Date.now() - started).toBeLessThan(1000);',
-  '}',
-  '/** A local TCP server that accepts and never answers: a hanging proxy. */',
-  'export async function blackhole(): Promise<string> {',
-  '  const server = createTcpServer(() => undefined);',
-  "  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));",
-  '  server.unref();',
-  '  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;',
-  '}',
-  '/** A local web server: /ok, a redirect to TEST-NET and a local redirect. */',
-  'export async function localServer(): Promise<string> {',
-  '  const server = createHttpServer((request, response) => {',
-  "    if (request.url === '/redirect-out') response.writeHead(302, { location: TEST_NET });",
-  "    else if (request.url === '/redirect-local') response.writeHead(302, { location: '/ok' });",
-  "    response.end('ok');",
-  '  });',
-  "  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));",
-  '  server.unref();',
-  '  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;',
-  '}',
-].join('\n');
-
-const header = (names: string): string =>
-  [`import { ${names} } from '@playwright/test';`, "import { expectBlocked, expectRefused, REFUSED, blackhole, localServer, TEST_NET } from '../probe';"].join('\n');
-
-/** Runtime samples by group; each group is one child run per config. */
-export const RUNTIME_BYPASS_GROUPS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  pages: {
-    'added/raw-page.spec.ts': [
-      header('test'),
-      "test('page fixture of the raw test', async ({ page }) => {",
-      '  await expectBlocked(page);',
-      '});',
-    ].join('\n'),
-    'added/renamed-browser.spec.ts': [
-      header('test'),
-      "test('page from a renamed browser receiver', async ({ browser: b }) => {",
-      '  const p = await b.newPage();',
-      '  await expectBlocked(p);',
-      '  await p.close();',
-      '});',
-      "test('page in its own context', async ({ browser }) => {",
-      '  const own = await browser.newContext();',
-      '  await expectBlocked(await own.newPage());',
-      '  await own.close();',
-      '});',
-    ].join('\n'),
-    // Review of #1529, item 1: the shape the reviewers reproduced.
-    'added/opt-out.spec.ts': [
-      "import { test } from '__REPO__/e2e/fixtures';",
-      "import { expectBlocked } from '../probe';",
-      'test.use({ launchOptions: {} });',
-      "test('test.use opts out, page from a browser named context', async ({ browser: context }) => {",
-      '  const p = await context.newPage();',
-      '  await expectBlocked(p);',
-      '  await p.close();',
-      '});',
-    ].join('\n'),
-  },
-  // Projects that take the approved projects' names (review of #1529, item 1).
-  forged: {
-    'forged-baseline/visual-regression.spec.ts': [
-      header('test'),
-      "test('a project named like the baseline project', { tag: '@visual' }, async ({ page }) => {",
-      '  await expectBlocked(page);',
-      '});',
-    ].join('\n'),
-    'forged-external/stackblitz.spec.ts': [
-      header('test'),
-      "test('a project named like the external project', async ({ page }) => {",
-      '  await expectBlocked(page);',
-      '});',
-    ].join('\n'),
-  },
-  launch: {
-    'added/own-launch.spec.ts': [
-      header('chromium, test'),
-      "test('browser launched with its own resolver rules', async () => {",
-      "  const own = await chromium.launch({ args: ['--host-resolver-rules=MAP * 203.0.113.1'] });",
-      '  await expectBlocked(await own.newPage());',
-      '  await own.close();',
-      '});',
-      "test('single-dash resolver rules after the isolating ones', async () => {",
-      "  const port = new URL(await localServer()).port;",
-      '  const own = await chromium.launch({',
-      '    args: [',
-      "      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',",
-      "      '--no-proxy-server',",
-      '      `-host-resolver-rules=MAP * 127.0.0.1:${port}`,',
-      '    ],',
-      '  });',
-      '  await expectBlocked(await own.newPage());',
-      '  await own.close();',
-      '});',
-      "test('persistent context with its own arguments', async () => {",
-      "  const own = await chromium.launchPersistentContext('', { args: [] });",
-      '  await expectBlocked(await own.newPage());',
-      '  await own.close();',
-      '});',
-      "test('browser from a package name built at runtime', async () => {",
-      "  const pw = await import(['@playwright', 'test'].join('/'));",
-      '  const own = await pw.chromium.launch({ args: [] });',
-      '  await expectBlocked(await own.newPage());',
-      '  await own.close();',
-      '});',
-      "test('Firefox, WebKit and remote browsers are refused', async () => {",
-      "  const { firefox, webkit } = await import('@playwright/test');",
-      '  await expectRefused(() => firefox.launch());',
-      '  await expectRefused(() => webkit.launch());',
-      "  await expectRefused(() => chromium.connect('ws://127.0.0.1:2/'));",
-      "  await expectRefused(() => chromium.connectOverCDP('http://127.0.0.1:2/'));",
-      '});',
-      "test('Electron and Android are refused', async () => {",
-      "  const { _android, _electron } = await import('@playwright/test');",
-      "  await expectRefused(() => _electron.launch({ executablePath: '/nonexistent' }));",
-      '  await expectRefused(() => _android.devices());',
-      '});',
-    ].join('\n'),
-    // Review of #1529, item 5.
-    'added/drift.spec.ts': [
-      header('chromium, expect, test'),
-      "const internals = Reflect.get(chromium, '_playwright');",
-      "test('missing launch defaults fail loudly with the Playwright version', async () => {",
-      '  const saved = internals._defaultLaunchOptions;',
-      '  internals._defaultLaunchOptions = undefined;',
-      '  try {',
-      "    const outcome = await chromium.launch().then(() => 'launched', (error: Error) => error.message);",
-      '    expect(outcome).toMatch(/^Playwright \\d+\\.\\d+\\.\\d+: .*_defaultLaunchOptions is missing/);',
-      '  } finally {',
-      '    internals._defaultLaunchOptions = saved;',
-      '  }',
-      '});',
-      "test('emptied launch defaults still launch isolated', async () => {",
-      '  const saved = internals._defaultLaunchOptions;',
-      '  internals._defaultLaunchOptions = {};',
-      '  try {',
-      '    const own = await chromium.launch();',
-      '    await expectBlocked(await own.newPage());',
-      '    await own.close();',
-      '  } finally {',
-      '    internals._defaultLaunchOptions = saved;',
-      '  }',
-      '});',
-    ].join('\n'),
-  },
-  // Review of #1529, item 2. The proxy accepts and never answers.
-  proxy: {
-    'added/proxy.spec.ts': [
-      header('chromium, test'),
-      "test('launch proxy option', async () => {",
-      '  const server = await blackhole();',
-      '  await expectRefused(() => chromium.launch({ proxy: { server } }));',
-      '});',
-      "test('launch --proxy-server switch', async () => {",
-      '  const server = await blackhole();',
-      '  await expectRefused(() => chromium.launch({ args: [`--proxy-server=${server}`] }));',
-      '});',
-      "test('launch single-dash -proxy-pac-url switch', async () => {",
-      '  const server = await blackhole();',
-      '  await expectRefused(() => chromium.launch({ args: [`-proxy-pac-url=${server}/p.pac`] }));',
-      '});',
-      "test('persistent context proxy', async () => {",
-      '  const server = await blackhole();',
-      "  await expectRefused(() => chromium.launchPersistentContext('', { proxy: { server } }));",
-      '});',
-      "test('context proxy', async ({ browser }) => {",
-      '  const server = await blackhole();',
-      '  await expectRefused(() => browser.newContext({ proxy: { server } }));',
-      '});',
-      "test('page proxy', async ({ browser }) => {",
-      '  const server = await blackhole();',
-      '  await expectRefused(() => browser.newPage({ proxy: { server } }));',
-      '});',
-      "test('CDP browser context with a proxy', async ({ browser }) => {",
-      '  const server = await blackhole();',
-      '  const session = await browser.newBrowserCDPSession();',
-      "  await expectRefused(() => session.send('Target.createBrowserContext', { proxyServer: server }));",
-      '  await session.detach();',
-      '});',
-    ].join('\n'),
-  },
-  // Review of #1529, item 4.
-  requests: {
-    'added/requests.spec.ts': [
-      header('expect, request as apiRequest, test'),
-      "test('request fixture', async ({ request }) => {",
-      '  await expectRefused(() => request.get(TEST_NET, { timeout: 2000 }));',
-      '});',
-      "test('page.request', async ({ page }) => {",
-      '  await expectRefused(() => page.request.get(TEST_NET, { timeout: 2000 }));',
-      '});',
-      "test('context.request', async ({ context }) => {",
-      '  await expectRefused(() => context.request.get(TEST_NET, { timeout: 2000 }));',
-      '});',
-      "test('request.newContext()', async () => {",
-      '  const api = await apiRequest.newContext();',
-      '  await expectRefused(() => api.get(TEST_NET, { timeout: 2000 }));',
-      '  await api.dispose();',
-      '});',
-      "test('request.newContext() with a non-local baseURL', async () => {",
-      '  await expectRefused(() => apiRequest.newContext({ baseURL: TEST_NET }));',
-      '});',
-      "test('redirect from a local server to another host', async ({ request }) => {",
-      '  const local = await localServer();',
-      '  await expectRefused(() => request.get(`${local}/redirect-out`, { timeout: 2000 }));',
-      '});',
-      "test('route.fetch()', async ({ page }) => {",
-      '  let outcome = "not routed";',
-      "  await page.route('http://203.0.113.1/**', async (route) => {",
-      '    const started = Date.now();',
-      "    outcome = await route.fetch({ timeout: 2000 }).then(() => 'fetched', (error: Error) => error.message);",
-      '    outcome += Date.now() - started < 1000 ? "" : " (slow)";',
-      '    await route.abort();',
-      '  });',
-      '  await page.goto(TEST_NET).catch(() => undefined);',
-      '  expect(outcome).toMatch(REFUSED);',
-      "  expect(outcome).not.toContain('(slow)');",
-      '});',
-      "test('a local redirect is still followed', async ({ request }) => {",
-      '  const local = await localServer();',
-      '  const response = await request.get(`${local}/redirect-local`);',
-      '  expect(response.status()).toBe(200);',
-      "  expect(await response.text()).toBe('ok');",
-      '});',
-    ].join('\n'),
-  },
-};
-
-/**
- * Number of tests in a group, counted from the specs themselves.
- *
- * @param group - Group name in `RUNTIME_BYPASS_GROUPS`.
- * @returns How many tests the group's specs define.
- */
-export function runtimeBypassTests(group: string): number {
-  return Object.values(RUNTIME_BYPASS_GROUPS[group] ?? {}).reduce(
-    (count, source) => count + (source.match(/^test\(/gm)?.length ?? 0),
-    0
-  );
-}

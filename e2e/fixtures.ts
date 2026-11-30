@@ -9,8 +9,8 @@ import {
   test as base,
   expect,
 } from '@playwright/test';
-import { assertTestIsolation, assertWorkerIsolation } from './helpers/browser-isolation-check';
-import { unisolatedException } from './helpers/unisolated-projects';
+import { assertTestIsolation } from './helpers/browser-isolation-check';
+import { claimIdentityRecorder, exceptionOf } from './helpers/unisolated-projects';
 import { BasePage } from './pages/BasePage';
 import { HomePage } from './pages/HomePage';
 import { ThemeDropdown } from './pages/components/ThemeDropdown';
@@ -75,16 +75,23 @@ export async function isolateFromThirdPartyHosts(
   return leaked;
 }
 
-/** Automatic fixtures that check the browser every test really runs in. */
-export type IsolationCheckFixtures = { _isolatedTest: void };
-export type IsolationCheckWorkerFixtures = { _isolatedWorker: void };
+/**
+ * Records who is running (#1516). Claimed here, when the fixtures load and
+ * before any spec code runs, so nothing else can record an identity.
+ */
+const recordIdentity = claimIdentityRecorder();
+
+/** Automatic fixtures that snapshot identities and check every test's browser. */
+export type IsolationCheckFixtures = { _identityTest: void; _isolatedTest: void };
+export type IsolationCheckWorkerFixtures = { _identityWorker: void };
 
 /**
- * Checks of the real browser (#1516), for every test of every project that
- * uses these fixtures, whether or not the test asks for a page: once per
- * worker (unisolated only in an approved project) and once per test
- * (unisolated exactly when the test has an approved exception). Shared
- * with the examples fixture.
+ * Isolation checks (#1516) for every test of every project that uses these
+ * fixtures, whether or not the test asks for a page. Playwright sets up
+ * automatic worker fixtures before any hook, and automatic test fixtures
+ * (in the order they are registered) before the browser launch and the
+ * test body, so the identity snapshots are taken before spec code can
+ * change `test.info()`. Shared with the examples fixture.
  */
 export const isolationChecks: Fixtures<
   IsolationCheckFixtures,
@@ -92,15 +99,24 @@ export const isolationChecks: Fixtures<
   PlaywrightTestArgs & PlaywrightTestOptions,
   PlaywrightWorkerArgs & PlaywrightWorkerOptions
 > = {
-  _isolatedWorker: [
-    async ({ browser }, use, workerInfo) => {
-      await assertWorkerIsolation(browser, workerInfo.project.name, workerInfo.config.configFile);
+  _identityWorker: [
+    // Playwright requires a destructuring pattern; `browserName` is unused.
+    async ({ browserName: _browserName }, use, workerInfo) => {
+      recordIdentity.worker(workerInfo);
       await use();
     },
     { scope: 'worker', auto: true, box: true },
   ],
+  _identityTest: [
+    async ({ browserName: _browserName }, use, testInfo) => {
+      recordIdentity.test(testInfo);
+      await use();
+    },
+    { auto: true, box: true },
+  ],
+  // Unisolated exactly when the test has an approved exception.
   _isolatedTest: [
-    async ({ browser, _isolatedWorker: _checked }, use, testInfo) => {
+    async ({ _identityTest: _recorded, browser }, use, testInfo) => {
       await assertTestIsolation(browser, testInfo);
       await use();
     },
@@ -114,13 +130,13 @@ export const test = base.extend<
 >({
   ...isolationChecks,
 
-  context: async ({ context, baseURL }, use, testInfo) => {
+  context: async ({ context, baseURL, _identityTest: _recorded }, use, testInfo) => {
     if (!baseURL) {
       // Without a test-server origin nothing can be told apart from a
       // third party, so fail rather than run unisolated.
       throw new Error('baseURL is not set; cannot isolate the test from third-party hosts');
     }
-    if (unisolatedException(testInfo) !== undefined) {
+    if (exceptionOf(testInfo) !== undefined) {
       await use(context);
       return;
     }
