@@ -14,7 +14,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/download-with-retry.sh"
 
 INSTALL_DIR="${INSTALL_DIR:-./.bin}"
-ACTIONLINT_VERSION="${ACTIONLINT_VERSION:-1.7.8}"
+ACTIONLINT_VERSION="${ACTIONLINT_VERSION:-1.7.12}"
 
 mkdir -p "${INSTALL_DIR}"
 
