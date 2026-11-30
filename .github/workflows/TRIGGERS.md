@@ -264,14 +264,16 @@ Publish to npm and create GitHub release
 - Generates and signs SBOM (Software Bill of Materials)
 - Performs fresh build for npm publishing
 - Publishes to npm with provenance attestation
+- Validates the tag first (`resolve-tag`): a strict `vX.Y.Z` tag that already
+  exists; manual dispatch never creates a tag
 - Creates GitHub release, then attaches signed SBOM files to that exact tag:
   - CycloneDX JSON/XML (with signature bundles)
   - SPDX JSON (with signature bundle)
-- Generation and signing run read-only (lgtm-ci `reusable-sbom.yml`); only the
-  `sbom-release-upload` job (lgtm-ci `reusable-sbom-release-upload.yml`) holds
-  `contents: write`, and `sbom-release-verify` reads the release back from the API
-- To re-attach SBOMs to an existing release, dispatch the workflow with `tag` set to
-  that release's tag: the SBOMs are generated from that tag's source
+- Generation and signing run read-only (lgtm-ci `reusable-sbom.yml`).
+  `sbom-artifact-check` checks the artifact holds exactly those six files; only
+  `sbom-release-upload` (lgtm-ci `reusable-sbom-release-upload.yml`) holds
+  `contents: write`. `sbom-release-verify` reads the release back from the API and
+  `sbom-signature-verify` verifies the published signatures with cosign
 
 **Optimization:** Skips redundant quality gates (trust-and-skip pattern) **Fresh
 Build:** Ensures published package matches exact tagged code
