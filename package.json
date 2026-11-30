@@ -234,7 +234,7 @@
     "js-yaml": "5.5.0",
     "lightningcss": "1.33.0",
     "lint-staged": "17.6.2",
-    "oxfmt": "0.76.0",
+    "oxfmt": "0.80.0",
     "oxlint": "1.91.0",
     "postcss-scss": "4.0.9",
     "react": "19.3.1",
