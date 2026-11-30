@@ -1,6 +1,6 @@
 // Token permission and secret classification for the cache-safety detector.
 import { contextReferences, type References } from './expressions';
-import { isRecord } from './parse';
+import { isRecord } from './records';
 import type { Job, Workflow } from './types';
 
 /** Write scopes that let a job publish, deploy, push, mint tokens or write caches/artifacts. */
@@ -39,8 +39,11 @@ export function secretReads(job: Job, wf: Workflow): References {
   return refs;
 }
 
-/** Reads a secret other than its own GITHUB_TOKEN, or reads secrets in a form that names none. */
+/**
+ * Reads a secret other than its own GITHUB_TOKEN, reads secrets in a form
+ * that names none, or has an expression whose end cannot be found.
+ */
 export const holdsSecret = (job: Job, wf: Workflow): boolean => {
   const refs = secretReads(job, wf);
-  return refs.ids.size > 0 || refs.dynamic.length > 0;
+  return refs.ids.size > 0 || refs.dynamic.length > 0 || refs.undelimited.length > 0;
 };

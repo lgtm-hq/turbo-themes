@@ -3,10 +3,8 @@
 // `uses` and `with`); a document that does not fit is reported, and what
 // could not be read is left out, rather than throwing or reading as safe.
 import { load } from 'js-yaml';
+import { isRecord } from './records';
 import type { Action, Job, Step, Workflow } from './types';
-
-export const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** A parsed value, or why the text could not be parsed. */
 function parseYaml(text: string): { value: unknown } | { error: string } {
@@ -57,6 +55,10 @@ export function parseWorkflow(file: string, text: string): { wf: Workflow; probl
   for (const [id, raw] of Object.entries(isRecord(doc.jobs) ? doc.jobs : {})) {
     if (!isRecord(raw)) {
       problems.push(`${file}#${id}: the job is not a mapping`);
+      continue;
+    }
+    if (raw.uses != null && typeof raw.uses !== 'string') {
+      problems.push(`${file}#${id}: uses is not a string`);
       continue;
     }
     jobs[id] = {

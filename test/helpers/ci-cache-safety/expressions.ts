@@ -94,9 +94,17 @@ export type Context = 'needs' | 'secrets';
 /** The names a value reads from a context, lower-cased, and the reads that name none. */
 export interface References {
   ids: Set<string>;
-  /** Each read that names no property (`toJSON(ctx)`, `ctx.*`, `ctx[expr]`, an unterminated expression), as `${{ ... }}`. */
+  /** Each read that names no property (`toJSON(ctx)`, `ctx.*`, `ctx[expr]`), as `${{ ... }}`. */
   dynamic: string[];
+  /**
+   * Each expression with no closing `}}`, as `${{ ...`. Whether it reads the
+   * context cannot be told, so callers treat it as a read that names nothing.
+   */
+  undelimited: string[];
 }
+
+/** The reason given for an expression with no closing `}}`. */
+export const undelimitedReason = (expr: string): string => `cannot find the closing }} of ${expr}`;
 
 /** Literal patterns for each context: `ctx.name`, `ctx['name']`, `ctx.*`, and the context name itself. */
 const CONTEXT_PATTERNS: Record<Context, { dot: RegExp; bracket: RegExp; all: RegExp; name: RegExp }> = {
@@ -123,9 +131,10 @@ export function contextReferences(value: unknown, context: Context): References 
   const { dot, bracket, all, name } = CONTEXT_PATTERNS[context];
   const ids = new Set<string>();
   const dynamic: string[] = [];
+  const undelimited: string[] = [];
   for (const { text: expr, terminated } of expressionsOf(value)) {
     if (!terminated) {
-      dynamic.push(`\${{ ${expr.trim()} (no closing }})`);
+      undelimited.push(`\${{ ${expr.trim()}`);
       continue;
     }
     // Blank out string literals, keeping offsets, so `'needs'` is not a reference.
@@ -141,7 +150,7 @@ export function contextReferences(value: unknown, context: Context): References 
       else dynamic.push(`\${{ ${expr.trim()} }}`);
     }
   }
-  return { ids, dynamic };
+  return { ids, dynamic, undelimited };
 }
 
 /** The jobs whose outputs a job may read, and the `needs` reads that name no job. */

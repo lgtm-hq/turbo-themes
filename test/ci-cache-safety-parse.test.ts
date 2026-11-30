@@ -15,6 +15,11 @@ describe('issue #1499: documents the detector cannot walk', () => {
     ['a workflow that is not valid YAML', { workflows: { 'w.yml': 'jobs: [\n' }, actions: {} }, 'w.yml: not valid YAML'],
     ['jobs that are a list', { workflows: { 'w.yml': 'on: push\njobs:\n  - j\n' }, actions: {} }, 'w.yml: jobs is not a mapping'],
     ['a job that is a string', { workflows: { 'w.yml': wf('  j: build\n') }, actions: {} }, 'w.yml#j: the job is not a mapping'],
+    [
+      'a job whose uses: is a list',
+      { workflows: { 'w.yml': wf('  j:\n    uses:\n      - ./.github/workflows/x.yml\n') }, actions: {} },
+      'w.yml#j: uses is not a string',
+    ],
     ['steps that are a string', { workflows: { 'w.yml': publishing('    steps: run-this\n') }, actions: {} }, 'w.yml#j: steps is not a list'],
     ['a step that is a string', { workflows: { 'w.yml': publishing('    steps:\n      - just-text\n') }, actions: {} }, 'w.yml#j: step 1 is not a mapping'],
     [

@@ -29,6 +29,13 @@ describe('issue #1499: reading secrets', () => {
     expect(analyze({ workflows: { 'w.yml': readOnlyWith(steps) }, actions: {} }).unanalysable).toEqual([reason]);
   });
 
+  test('an expression with no closing braces is reported as undelimited, not as a secret read', () => {
+    const f = analyze({ workflows: { 'w.yml': readOnlyWith('      - run: ${{ github.sha\n') }, actions: {} });
+    expect(f.unanalysable).toEqual(['w.yml#j: cannot find the closing }} of ${{ github.sha']);
+    // Whether it reads a secret cannot be told, so the job still counts as holding one.
+    expect(f.credentialJobs).toEqual(['w.yml#j']);
+  });
+
   test('a reusable-workflow call with secrets: inherit holds a credential and is listed', () => {
     const text = wf('  j:\n    uses: ./.github/workflows/called.yml\n    permissions:\n      contents: read\n    secrets: inherit\n');
     const f = analyze({ workflows: { 'w.yml': text }, actions: {} });

@@ -1,4 +1,4 @@
-import { isExpr, needsReferences } from './expressions';
+import { isExpr, needsReferences, undelimitedReason } from './expressions';
 import { expandSteps, localActionPath, unexpandable } from './local-actions';
 import { parseAction, parseWorkflow } from './parse';
 import {
@@ -124,7 +124,7 @@ export function analyze(repo: Repo): Findings {
       const needs = Array.isArray(job.needs) ? job.needs : job.needs ? [job.needs] : [];
       const steps = expandSteps(job.steps ?? [], actions);
       const refs = needsReferences(job);
-      const unread = [...refs.dynamic, ...unexpandable(steps)];
+      const unread = [...refs.dynamic, ...refs.undelimited, ...unexpandable(steps)];
       if (needs.length > 0) refs.dynamic.forEach((why) => unanalysable.add(`${key}: ${why}`));
       const consumesAll = unread.length > 0 || steps.some(downloadsArtifact);
       needs.filter((n) => consumesAll || refs.ids.has(String(n).toLowerCase())).forEach(visit);
@@ -145,7 +145,10 @@ export function analyze(repo: Repo): Findings {
   for (const { file, wf } of wfs) {
     for (const [id, job] of Object.entries(wf.jobs ?? {})) {
       const key = `${file}#${id}`;
-      secretReads(job, wf).dynamic.forEach((how) => unanalysable.add(`${key}: reads secrets through ${how}`));
+      const secrets = secretReads(job, wf);
+      secrets.dynamic.forEach((how) => unanalysable.add(`${key}: reads secrets through ${how}`));
+      // Also covers every undelimited expression in the job itself.
+      secrets.undelimited.forEach((expr) => unanalysable.add(`${key}: ${undelimitedReason(expr)}`));
       if (job.uses) {
         // A reusable-workflow call holds whatever secrets it passes on; its cache steps live in that workflow.
         if (holdsSecret(job, wf)) findings.credentialJobs.push(key);

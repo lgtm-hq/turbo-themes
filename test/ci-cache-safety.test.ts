@@ -123,13 +123,9 @@ describe('job classification (issue #1473)', () => {
     expect(findings.credentialJobs).toContain('reporting-link-monitoring.yml#validate-external-links');
   });
 
-  // Issue #1499: the repository default token may grant writes, so every job
-  // declares its permissions, and every publishing job's use of `needs` is
-  // one the detector can follow.
-  test('no job relies on the repository default token permissions', () => {
-    expect(findings.defaultPermissions).toEqual([]);
-  });
-
+  // Issue #1499: every job's dependencies and local actions are ones the
+  // detector can read. (Jobs with no permissions block are still treated as
+  // publishing; requiring every job to declare permissions is left to lintro.)
   test('no job has dependencies or local actions the detector cannot read', () => {
     expect(findings.unanalysable).toEqual([]);
   });
