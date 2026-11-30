@@ -10,6 +10,12 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 - TBD
 
+## [0.44.115] - 2026-11-30
+
+### 🐛 Fixed
+
+- Keep the local E2E server in the foreground (#1521)
+
 ## [0.44.114] - 2026-11-30
 
 ### 🐛 Fixed
