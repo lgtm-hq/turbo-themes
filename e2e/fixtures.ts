@@ -34,16 +34,31 @@ async function cleanupLocalStorage(page: Page): Promise<void> {
  * Whether a test keeps live third-party requests.
  *
  * macOS visual baselines were captured locally with the web fonts loaded
- * (#839), so `@visual` tests off Linux keep the network as it was to keep
- * matching them. Linux baselines were captured with third-party hosts
- * blocked (harden-runner egress policy), so isolation does not change them.
+ * (#839), so tests that compare against a baseline screenshot keep the
+ * network off Linux to keep matching them. Linux baselines were captured
+ * with third-party hosts blocked (harden-runner egress policy), so
+ * isolation does not change them.
+ *
+ * The exception is by spec file, not by the `@visual` tag alone: some
+ * `@visual` tests take no screenshot and must stay isolated everywhere.
  *
  * @param tags - The running test's tags.
+ * @param file - Path of the running spec file.
  * @returns True when isolation is skipped for this test.
  */
-export function keepsThirdPartyNetwork(tags: readonly string[]): boolean {
-  return process.platform !== 'linux' && tags.includes('@visual');
+export function keepsThirdPartyNetwork(tags: readonly string[], file: string): boolean {
+  return (
+    process.platform !== 'linux' &&
+    tags.includes('@visual') &&
+    BASELINE_SPECS.has(file.split(/[\\/]/).pop() ?? '')
+  );
 }
+
+/** Spec files whose tests compare against baseline screenshots. */
+export const BASELINE_SPECS: ReadonlySet<string> = new Set([
+  'visual-regression.spec.ts',
+  'playground-visual.spec.ts',
+]);
 
 /**
  * Makes a browser context independent of third-party hosts.
@@ -78,7 +93,12 @@ export async function isolateFromThirdPartyHosts(
 
 export const test = base.extend<TestFixtures>({
   context: async ({ context, baseURL }, use, testInfo) => {
-    if (keepsThirdPartyNetwork(testInfo.tags) || !baseURL) {
+    if (!baseURL) {
+      // Without a test-server origin nothing can be told apart from a
+      // third party, so fail rather than run unisolated.
+      throw new Error('baseURL is not set; cannot isolate the test from third-party hosts');
+    }
+    if (keepsThirdPartyNetwork(testInfo.tags, testInfo.file)) {
       await use(context);
       return;
     }

@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, test } from './fixtures';
+import { BASELINE_SPECS, expect, test } from './fixtures';
 
 /**
  * Third-party isolation (#1478).
@@ -66,5 +66,16 @@ test.describe('Third-party isolation @smoke @a11y', () => {
     );
 
     expect(direct, 'specs importing test from @playwright/test bypass the fixture').toEqual([]);
+  });
+
+  test('the macOS network exception lists exactly the baseline-screenshot specs', () => {
+    // This file names the matcher too, so leave it out of its own scan.
+    const self = 'third-party-isolation.spec.ts';
+    const withScreenshots = listSpecs(e2eDir).filter(
+      (spec) =>
+        spec !== self && readFileSync(join(e2eDir, spec), 'utf8').includes('toHaveScreenshot(')
+    );
+
+    expect(withScreenshots.toSorted()).toEqual([...BASELINE_SPECS].toSorted());
   });
 });

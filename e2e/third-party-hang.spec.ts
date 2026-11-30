@@ -1,5 +1,5 @@
-import { createServer, type Server, type Socket } from 'node:net';
-import { expect, test } from './fixtures';
+import { type AddressInfo, createServer, type Socket } from 'node:net';
+import { test as base, expect } from './fixtures';
 
 /**
  * Font-host hang regression (#1478).
@@ -17,31 +17,47 @@ import { expect, test } from './fixtures';
 
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
 
-/** Port of the never-answering server. */
-const BLACKHOLE_PORT = 4179;
+type WorkerFixtures = {
+  /** Port of a local server that accepts connections and never answers. */
+  blackholePort: number;
+};
 
-test.use({
-  launchOptions: {
-    args: [
-      `--host-resolver-rules=${FONT_HOSTS.map((host) => `MAP ${host} 127.0.0.1:${BLACKHOLE_PORT}`).join(', ')}`,
-    ],
-  },
-});
+const test = base.extend<object, WorkerFixtures>({
+  blackholePort: [
+    // Playwright requires the first fixture argument to be a destructuring
+    // pattern; `browserName` is read only to satisfy that.
+    async ({ browserName: _browserName }, use) => {
+      const sockets = new Set<Socket>();
+      const server = createServer((socket) => {
+        sockets.add(socket);
+        socket.on('close', () => sockets.delete(socket));
+      });
+      // Port 0 lets the OS pick a free port, so parallel runs on one machine
+      // cannot collide.
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', resolve);
+      });
+      try {
+        await use((server.address() as AddressInfo).port);
+      } finally {
+        for (const socket of sockets) socket.destroy();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    },
+    { scope: 'worker' },
+  ],
 
-const sockets = new Set<Socket>();
-let blackhole: Server;
-
-test.beforeAll(async () => {
-  blackhole = createServer((socket) => {
-    sockets.add(socket);
-    socket.on('close', () => sockets.delete(socket));
-  });
-  await new Promise<void>((resolve) => blackhole.listen(BLACKHOLE_PORT, '127.0.0.1', resolve));
-});
-
-test.afterAll(async () => {
-  for (const socket of sockets) socket.destroy();
-  await new Promise<void>((resolve) => blackhole.close(() => resolve()));
+  launchOptions: [
+    async ({ launchOptions, blackholePort }, use) => {
+      const rules = FONT_HOSTS.map((host) => `MAP ${host} 127.0.0.1:${blackholePort}`).join(', ');
+      await use({
+        ...launchOptions,
+        args: [...(launchOptions.args ?? []), `--host-resolver-rules=${rules}`],
+      });
+    },
+    { scope: 'worker' },
+  ],
 });
 
 test.describe('Font hosts hanging @smoke @a11y', () => {
