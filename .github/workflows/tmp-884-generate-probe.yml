@@ -1,0 +1,94 @@
+name: Tmp - 884 Generate Probe
+
+# THROWAWAY (issue #884): runs a copy of the untrusted `generate` job from
+# maintenance-renovate-theme-sync.yml under `pull_request` so it can be
+# exercised before merge. No secrets, read-only token. Delete with its PR.
+
+on:
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: tmp-884-generate-probe-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  generate:
+    name: 🔄 Regenerate Synced Themes (untrusted)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        if: ${{ !env.ACT }}
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: block
+          # Head-controlled code runs in this job. Without sudo it cannot read
+          # the runner worker's memory for the Actions runtime token.
+          disable-sudo-and-containers: true
+          allowed-endpoints: >
+            api.github.com:443
+            bun.sh:443
+            codeload.github.com:443
+            github.com:443
+            npmjs.org:443
+            objects.githubusercontent.com:443
+            pkg-containers.githubusercontent.com:443
+            raw.githubusercontent.com:443
+            registry.npmjs.org:443
+            release-assets.githubusercontent.com:443
+
+      - name: Checkout base (tooling only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: base
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      - name: Checkout PR head (untrusted)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: base/package.json
+          no-cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Install dependencies (lifecycle scripts disabled)
+        working-directory: head
+        run: ../base/scripts/ci/bun-install-with-retry.sh --ignore-scripts
+
+      - name: Run theme sync
+        working-directory: head
+        run: bun run theme:sync
+
+      - name: Probe sandbox (read-only diagnostics)
+        run: base/scripts/ci/tmp-884-probe.sh
+
+      - name: Stage synced theme files
+        run: >-
+          base/scripts/ci/renovate-theme-sync-stage.sh head
+          "${RUNNER_TEMP}/renovate-theme-sync"
+
+      - name: Upload synced theme files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: renovate-theme-sync
+          path: ${{ runner.temp }}/renovate-theme-sync/
+          if-no-files-found: error
+          include-hidden-files: false
+          retention-days: 1
