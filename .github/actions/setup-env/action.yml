@@ -91,6 +91,11 @@ runs:
       uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       with:
         enable-cache: ${{ inputs.cache == 'true' }}
+        # Download from GitHub Releases, which every caller's egress
+        # allowlist already has. Most callers block releases.astral.sh, and
+        # a blocked mirror attempt that times out instead of being refused
+        # stalls setup for minutes (#1506).
+        download-from-astral-mirror: 'false'
 
     - name: Install Python via uv
       shell: bash
