@@ -10,6 +10,12 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 - TBD
 
+## [0.44.103] - 2026-11-30
+
+### 🔧 Changed
+
+- Update dependency sass to 1.108.2 (patch) (#1484)
+
 ## [0.44.102] - 2026-11-30
 
 ### 🐛 Fixed
