@@ -10,6 +10,12 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 - TBD
 
+## [0.44.114] - 2026-11-30
+
+### 🐛 Fixed
+
+- Make body and headings follow the theme (#1503)
+
 ## [0.44.113] - 2026-11-30
 
 ### 🐛 Fixed
