@@ -10,6 +10,12 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 - TBD
 
+## [0.44.121] - 2026-11-30
+
+### 🐛 Fixed
+
+- Bind SBOM uploads to the verified files with lgtm-ci v0.117.0 (#1538)
+
 ## [0.44.120] - 2026-11-30
 
 ### 🔧 Changed
