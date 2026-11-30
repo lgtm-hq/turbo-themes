@@ -5,6 +5,10 @@
 # retry logic to handle transient npm registry failures (HTTP 500 errors,
 # connection timeouts, etc.).
 #
+# Usage: bun-install-with-retry.sh [extra bun install flags...]
+#   Extra arguments are passed to `bun install`, for example
+#   `--ignore-scripts` to skip dependency lifecycle scripts.
+#
 # Configuration:
 #   MAX_RETRIES: Maximum number of retry attempts (default: 3)
 #   INITIAL_DELAY: Initial delay in seconds before first retry (default: 5)
@@ -22,7 +26,7 @@ delay="${INITIAL_DELAY}"
 echo "📦 Installing Node.js dependencies with Bun..."
 
 while true; do
-  if bun install --frozen-lockfile; then
+  if bun install --frozen-lockfile "$@"; then
     echo "✅ Dependencies installed successfully"
     exit 0
   fi

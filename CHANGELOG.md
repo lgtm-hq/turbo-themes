@@ -10,6 +10,378 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 - TBD
 
+## [0.44.108] - 2026-11-30
+
+### 🐛 Fixed
+
+- Drop the unresolvable host that stopped egress enforcement (#1498)
+
+### 🔧 Changed
+
+- Switch Renovate back on (#1494)
+
+## [0.44.107] - 2026-11-30
+
+### 🔧 Changed
+
+- Bring every dependency up to date (#1483)
+
+## [0.44.106] - 2026-11-30
+
+### 🔧 Changed
+
+- Pause Renovate while the combined dependency upgrade lands (#1491)
+
+## [0.44.105] - 2026-11-30
+
+### 🔧 Changed
+
+- Update bun to 1.4.5 (patch) (#1487)
+
+## [0.44.104] - 2026-11-30
+
+### 🔧 Changed
+
+- Update dependency postcss to 8.5.34 (patch) (#1486)
+
+## [0.44.103] - 2026-11-30
+
+### 🔧 Changed
+
+- Update dependency sass to 1.108.2 (patch) (#1484)
+
+## [0.44.102] - 2026-11-30
+
+### 🐛 Fixed
+
+- Isolate browser tests and Lighthouse from third-party hosts (#1481)
+
+### 🔧 Changed
+
+- Update dependency postcss to 8.5.33 (patch) (#1480)
+- Update dependency @types/react to 19.3.3 (patch) (#1479)
+
+### 🤖 Internal
+
+- Split Renovate theme sync into untrusted generate and trusted publish jobs (#1472)
+
+## [0.44.101] - 2026-11-30
+
+### 🔧 Changed
+
+- Remove stale vulnerability suppressions (#1468)
+- Update ruby:4.0-bookworm docker digest to a74fe73 (#1477)
+- Update docker/dockerfile:1 docker digest to 572cebb (#1476)
+- Update lintro to 0.178.2 (patch) (#1331)
+- Update tailwindcss monorepo to 4.3.5 (patch) (#1330)
+
+### 🤖 Internal
+
+- Pin exact version comments and reject major-only ones (#1471)
+
+## [0.44.100] - 2026-11-09
+
+### 🐛 Fixed
+
+- Allow release-assets.githubusercontent.com in the npm publish job (#1319)
+
+## [0.44.99] - 2026-11-09
+
+### 🔧 Changed
+
+- Lock file maintenance (#1326)
+
+## [0.44.98] - 2026-11-06
+
+### 🔧 Changed
+
+- Update step-security/harden-runner action to v2.22.4 (patch) (#1322)
+
+## [0.44.97] - 2026-11-06
+
+### 🔧 Changed
+
+- Update ruby:4.0-bookworm docker digest to 862aacf (#1320)
+
+## [0.44.96] - 2026-11-06
+
+### 🔧 Changed
+
+- Consolidated dependency catch-up (all open and rate-limited Renovate updates) (#1316)
+
+## [0.44.95] - 2026-11-06
+
+### 🐛 Fixed
+
+- Update dependency astro to 7.4.5 (patch) (#1313)
+
+## [0.44.94] - 2026-11-06
+
+### 🔧 Changed
+
+- Update softprops/action-gh-release action to v3.0.4 (patch) (#1311)
+
+## [0.44.93] - 2026-11-06
+
+### 🔧 Changed
+
+- Update ruby:4.0-bookworm docker digest to fbdd99f (#1309)
+
+## [0.44.92] - 2026-11-05
+
+### 🔧 Changed
+
+- Update dependency html-validate to 11.18.0 (minor) (#1301)
+- Update dependency sass to 1.107.1 (minor) (#1292)
+
+## [0.44.91] - 2026-11-05
+
+### 🔧 Changed
+
+- Update dependency @vitejs/plugin-react to 6.2.1 (minor) (#1291)
+
+## [0.44.90] - 2026-11-05
+
+### 🔧 Changed
+
+- Update dependency @pagefind/default-ui to 1.6.0 (minor) (#1298)
+
+## [0.44.89] - 2026-11-05
+
+### 🔧 Changed
+
+- Update dependency minimatch to 11.0.4 (patch) (#1281)
+- Update ruby:4.0-bookworm docker digest to 1bef051 (#1297)
+
+### 🤖 Internal
+
+- Retry CI tool downloads on transient GitHub Releases errors (#1294)
+
+## [0.44.88] - 2026-11-05
+
+### 🔧 Changed
+
+- Update dependency ubuntu to 26.04 (major) (#1173)
+
+## [0.44.87] - 2026-11-05
+
+### 🔧 Changed
+
+- Update dependency ws to 8.22.1 (patch) (#1286)
+- Update github-actions (#1172)
+
+## [0.44.86] - 2026-11-05
+
+### 🔧 Changed
+
+- Update dependency qs to 6.17.1 (patch) (#1284)
+
+## [0.44.85] - 2026-11-05
+
+### 🐛 Fixed
+
+- Update dependency astro to 7.4.4 (minor) (#1268)
+
+## [0.44.84] - 2026-11-05
+
+### 🔧 Changed
+
+- Update dependency basic-ftp to 6.2.5 (patch) (#1279)
+
+## [0.44.83] - 2026-11-05
+
+### 🔧 Changed
+
+- Update dependency @axe-core/playwright to 4.14.0 (minor) (#1246)
+
+## [0.44.82] - 2026-11-04
+
+### 🔧 Changed
+
+- Update dependency minimatch to 11.0.1 (major) [security] (#1271)
+
+## [0.44.81] - 2026-10-30
+
+### 🔧 Changed
+
+- Update dependency typedoc-plugin-markdown to 4.14.1 (minor) (#1264)
+
+## [0.44.80] - 2026-10-30
+
+### 🔧 Changed
+
+- Update dependency style-dictionary to 5.7.1 (minor) (#1262)
+
+## [0.44.79] - 2026-10-30
+
+### 🔧 Changed
+
+- Update dependency qs to 6.17.0 (minor) (#1260)
+
+## [0.44.78] - 2026-10-30
+
+### 🔧 Changed
+
+- Update dependency oxlint to 1.90.0 (minor) (#1258)
+
+## [0.44.77] - 2026-10-30
+
+### 🔧 Changed
+
+- Update dependency oxfmt to 0.75.0 (minor) (#1256)
+
+## [0.44.76] - 2026-10-30
+
+### 🔧 Changed
+
+- Update dependency js-yaml to 5.5.0 (minor) (#1254)
+
+## [0.44.75] - 2026-10-30
+
+### 🔧 Changed
+
+- Update dependency html-validate to 11.17.0 (minor) (#1252)
+
+## [0.44.74] - 2026-10-30
+
+### 🔧 Changed
+
+- Update npm-vite (major) (#1175)
+
+## [0.44.73] - 2026-10-30
+
+### 🐛 Fixed
+
+- Restore standalone StackBlitz builds (#1249)
+
+## [0.44.72] - 2026-10-30
+
+### 🔧 Changed
+
+- Update dependency sass to 1.106.1 (minor) (#1244)
+
+### 🤖 Internal
+
+- Reconcile CODEOWNER reviewer and assignee postconditions (#1248)
+
+## [0.44.71] - 2026-10-29
+
+### 🐛 Fixed
+
+- Update dependency vue to 3.5.44 (patch) (#1243)
+
+### 🔧 Changed
+
+- Update react monorepo to 19.3.1 (patch) (#1241)
+
+## [0.44.70] - 2026-10-29
+
+### 🔧 Changed
+
+- Update dependency postcss to 8.5.32 (patch) (#1239)
+
+## [0.44.69] - 2026-10-29
+
+### 🔧 Changed
+
+- Update dependency autoprefixer to 10.6.2 (patch) (#1237)
+
+## [0.44.68] - 2026-10-29
+
+### 🔧 Changed
+
+- Update npm-vitest to 5.0.5 (patch) (#1234)
+
+## [0.44.67] - 2026-10-29
+
+### 🔧 Changed
+
+- Update dependency ruby to 4.0.9 (patch) (#1232)
+
+## [0.44.66] - 2026-10-29
+
+### 🔧 Changed
+
+- Update dependency postcss-selector-parser to 7.1.7 (patch) (#1230)
+
+## [0.44.65] - 2026-10-29
+
+### 🔧 Changed
+
+- Update dependency browserslist to 4.29.5 (patch) (#1228)
+
+## [0.44.64] - 2026-10-29
+
+### 🔧 Changed
+
+- Update dependency browserslist to 4.29.4 (patch) (#1223)
+
+## [0.44.63] - 2026-10-29
+
+### 🔧 Changed
+
+- Update dependency @playwright/test to 1.64.1 (patch) (#1220)
+
+## [0.44.62] - 2026-10-29
+
+### 🔧 Changed
+
+- Update bun to 1.4.4 (patch) (#1218)
+
+## [0.44.61] - 2026-10-29
+
+### 🔧 Changed
+
+- Update npm-vite (#1214)
+
+## [0.44.60] - 2026-10-29
+
+### 🔧 Changed
+
+- Update dependency postcss to 8.5.31 (patch) (#1212)
+
+## [0.44.59] - 2026-10-29
+
+### 🔧 Changed
+
+- Update dependency cssnano to 9.9.0 (minor) (#1183)
+
+## [0.44.58] - 2026-10-29
+
+### 🐛 Fixed
+
+- Lint authored CSS and Sass consistently (#1206)
+
+## [0.44.57] - 2026-10-29
+
+### 🐛 Fixed
+
+- Resolve deepmerge advisory GHSA-gcqx-w48m-w2h4 (#1203)
+
+## [0.44.56] - 2026-10-27
+
+### 🐛 Fixed
+
+- Repair qs security override and lock (#1200)
+
+## [0.44.55] - 2026-10-27
+
+### 🔧 Changed
+
+- Update lgtm-hq/lgtm-ci to v0.78.1 (#1197)
+
+## [0.44.54] - 2026-10-27
+
+### 🤖 Internal
+
+- Cover remaining reusable calls with audit egress (#1195)
+
+## [0.44.53] - 2026-10-27
+
+### 🤖 Internal
+
+- Temporarily switch harden-runner egress to audit (#1193)
+
 ## [0.44.52] - 2026-10-15
 
 ### 🔧 Changed

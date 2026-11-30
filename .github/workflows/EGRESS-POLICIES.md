@@ -273,6 +273,38 @@ allowed-endpoints: >
 - npm: Installing Lighthouse CI
 - Playwright: Downloading browser binaries for E2E tests
 
+### Renovate Theme Sync Workflow
+
+Two workflows (issue #884), each with its own block-mode allowlist:
+`maintenance-renovate-theme-sync-generate.yml` (untrusted, `pull_request`) and
+`maintenance-renovate-theme-sync-publish.yml` (trusted, `workflow_run`).
+
+```yaml
+# generate (untrusted: runs PR-head code, no secrets, sudo and containers off)
+allowed-endpoints: >
+  github.com:443 registry.npmjs.org:443 release-assets.githubusercontent.com:443
+
+# publish (trusted: main's scripts only, mints the App token)
+allowed-endpoints: >
+  api.github.com:443 github.com:443
+```
+
+**Rationale:**
+
+- generate: narrowed to the hosts a pre-merge run actually contacted (run
+  46371668930): checkout and the Bun release download (`github.com`,
+  `release-assets.githubusercontent.com`) and `bun install`
+  (`registry.npmjs.org`). Artifact upload uses GitHub's Actions endpoints, which
+  harden-runner allows itself. Node.js 22 comes from the runner tool cache. Removed
+  as never contacted: `api.github.com`, `bun.sh`, `codeload.github.com`,
+  `npmjs.org`, `objects.githubusercontent.com`,
+  `pkg-containers.githubusercontent.com`, `raw.githubusercontent.com`.
+- publish: checkout of main (`github.com`); the pull request, run artifact and
+  branch/contents lookups, the cross-run artifact download, App token minting and
+  the signed-commit GraphQL call (`api.github.com`; artifact storage is a GitHub
+  Actions endpoint that harden-runner allows itself). No package registries:
+  nothing is installed or run from the PR.
+
 ### Deploy Pages Workflows
 
 `deploy-pages.yml` is a thin caller of lgtm-ci
@@ -285,7 +317,6 @@ allowlist, so it must be complete).
 ```yaml
 # deploy-pages.yml → allowed-endpoints-build (complete list)
 allowed-endpoints-build: >
-  actions.githubusercontent.com:443
   api.github.com:443
   api.rubygems.org:443
   bun.sh:443
@@ -311,7 +342,6 @@ allowed-endpoints-build: >
 
 # deploy-pages.yml → allowed-endpoints-deploy
 allowed-endpoints-deploy: >
-  actions.githubusercontent.com:443
   api.github.com:443
   github.com:443
   objects.githubusercontent.com:443

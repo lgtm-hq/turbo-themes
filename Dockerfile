@@ -1,7 +1,7 @@
-# syntax=docker/dockerfile:1@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # CI-like environment to run local builds/tests
 
-FROM ruby:4.0-bookworm@sha256:7671dc16cd740b9d8d653a568d8bd2df00e24a32c53a7b7a3fc39a0a194bb9ad
+FROM ruby:4.0-bookworm@sha256:a74fe73b00b18a1d329486025f4753d4f4b051fa763b8e08a3d0da9d81f26080
 
 # Install OS deps and Node.js LTS (22.x)
 RUN apt-get update \
@@ -82,11 +82,12 @@ SHELL ["/bin/sh", "-c"]
 #   COPY --from=oven/bun:<semver>[-<variant>]@sha256:<64 hex>
 # line whose <semver> matches package.json packageManager. Renovate bumps
 # both in the grouped "bun" PR. Do not add another oven/bun or /bun: reference.
-COPY --from=oven/bun:1.4.3-debian@sha256:923bedb355f7746666659f71e724998159a5c8c54bd1cb1030e1975a0698415b /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=oven/bun:1.4.5-debian@sha256:3dddea58e1f8f2240eca906b023fedb944f9a8352515a35309fd0c879fe00aaa /usr/local/bin/bun /usr/local/bin/bun
 
-# Add the bunx alias and ensure Bundler version matches Gemfile.lock (2.3.26)
+# Add the bunx alias and ensure Bundler version matches Gemfile.lock
+# (BUNDLED WITH 4.1.1)
 RUN ln -s /usr/local/bin/bun /usr/local/bin/bunx \
-  && gem install bundler:2.3.26
+  && gem install bundler:4.1.1
 
 WORKDIR /work
 
@@ -108,7 +109,7 @@ ENV UV_PYTHON="/usr/local/bin/python3.13"
 
 # Install Ruby deps using Gemfile / Gemfile.lock
 COPY Gemfile Gemfile.lock ./
-RUN bundle _2.3.26_ install
+RUN bundle _4.1.1_ install
 
 # Copy the rest of the repo
 COPY . .

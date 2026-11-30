@@ -1,11 +1,11 @@
 var TurboThemeSelector = (function(exports) {
 	Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-	//#region packages/theme-selector/dist/index.js
+	// packages/theme-selector/dist/index.js
 	var tokens = {
 		$schema: "https://design-tokens.org/schema.json",
 		$description: "Turbo Themes - Flat tokens for 43 themes",
-		$version: "0.44.52",
-		$generated: "e38898b43d197ffd1cb518720f3b5df297f02ffe0f088957ce76914ee884841c",
+		$version: "0.44.108",
+		$generated: "44faf8530059203be62198bbc68466e26e9561f18a8eb0de3f8428fa78a8561c",
 		meta: {
 			"themeIds": [
 				"ayu-dark",
@@ -1171,8 +1171,7 @@ var TurboThemeSelector = (function(exports) {
 		return path.replace(/\/$/, "") || "/";
 	}
 	function initNavbar(documentObj) {
-		const currentPath = documentObj.location.pathname;
-		const normalizedCurrentPath = normalizePath(currentPath);
+		const normalizedCurrentPath = normalizePath(documentObj.location.pathname);
 		const navbarItems = documentObj.querySelectorAll(DOM_SELECTORS.NAVBAR_ITEM);
 		let matchingItem = null;
 		const itemsToDeactivate = [];
@@ -1400,7 +1399,6 @@ var TurboThemeSelector = (function(exports) {
 			logThemeError(ThemeErrors.INIT_FAILED(error));
 		}
 	});
-	//#endregion
 	exports.PREFETCH_TRIGGER_ATTRIBUTE = PREFETCH_TRIGGER_ATTRIBUTE;
 	exports.THEME_CHANGE_EVENT = THEME_CHANGE_EVENT;
 	exports.applyTheme = applyTheme;

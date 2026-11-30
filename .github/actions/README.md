@@ -6,7 +6,8 @@ This directory contains reusable composite actions for the turbo-themes project.
 
 ### `setup-env`
 
-Set up Bun, Node.js, Ruby, and Python (uv) with dependency caching.
+Set up Bun, Node.js, Ruby, and Python (uv), optionally restore download caches, and
+install dependencies.
 
 **Purpose:** Reduce duplication across workflows by providing a standardized environment
 setup.
@@ -16,8 +17,23 @@ setup.
 - `bun-version` (optional): Bun version override. Leave empty (default) to use the
   `packageManager` pin in the root `package.json`
 - `node-version` (optional): Node.js version to use (default: `22`)
-- `ruby-version` (optional): Ruby version to use (default: `3.4.7`)
+- `ruby-version` (optional): Ruby version to use (default: `3.4.12`)
 - `skip-ruby` (optional): Skip Ruby setup (default: `false`)
+- `cache` (optional): which Actions caches to use (default: `false`, none). `true`
+  restores and saves the Bun binary, the Bun package download cache, uv and Bundler;
+  opt in only in a job that holds no registry, Pages or App credential and whose output
+  is not published, with a one-line comment above the input saying why.
+  `bun-packages` restores only the Bun package download cache and is an exception
+  that must be justified next to the step (see `publish-python.yml`).
+
+**Cache safety (issue #1473):** an Actions cache entry is trusted by key alone, and
+anything that can write the default branch's cache scope can plant one. `node_modules`
+is never cached. The Bun package download cache is keyed by the exact `bun.lock` hash
+with no `restore-keys`. Bun does not re-verify cached packages against `bun.lock`, so
+a restored download cache is still executable code. Publishing jobs, the jobs whose
+artifacts the Pages bundle (`.github/pages-bundle-manifest.json`) deploys, and the
+build jobs they consume restore no cache. `test/ci-cache-safety.test.ts` enforces
+these rules over every workflow, local action and the Pages manifest.
 
 **Usage:**
 
@@ -26,15 +42,17 @@ setup.
   uses: ./.github/actions/setup-env
   with:
     node-version: '22'
-    ruby-version: '3.4.7'
+    ruby-version: '3.4.12'
 ```
 
 **What it does:**
 
 1. Sets up Bun at the version pinned in `package.json` (`packageManager`)
-2. Sets up Node.js and, unless `skip-ruby` is set, Ruby (with bundler cache)
+2. Sets up Node.js and, unless `skip-ruby` is set, Ruby (bundler cache only when
+   `cache: true`)
 3. Installs uv and Python, then the CI dependencies
-4. Installs Node.js dependencies with `bun install --frozen-lockfile` (with retry)
+4. Restores the Bun package download cache when `cache` is `true` or `bun-packages`
+5. Installs Node.js dependencies with `bun install --frozen-lockfile` (with retry)
 
 ### `setup-bun`
 
@@ -127,7 +145,7 @@ call.
 **Before:**
 
 ```yaml
-- uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+- uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
   with:
     node-version: '22'
     cache: npm

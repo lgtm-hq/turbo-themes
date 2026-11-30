@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // Core Web Vitals thresholds (Google's recommended "good" values)
 const WEB_VITALS = {

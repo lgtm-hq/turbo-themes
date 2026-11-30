@@ -6,11 +6,13 @@ on:
     paths:
       - 'examples/**'
       - 'packages/**'
+      - 'scripts/ci/verify-stackblitz*'
       - '.github/workflows/quality-examples.yml'
   pull_request:
     paths:
       - 'examples/**'
       - 'packages/**'
+      - 'scripts/ci/verify-stackblitz*'
       - '.github/workflows/quality-examples.yml'
 
 permissions:
@@ -21,9 +23,57 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  build-stackblitz:
+    name: 🔨 StackBlitz (${{ matrix.template }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        template: [bootstrap, react, tailwind, vue]
+    steps:
+      - name: Harden Runner
+        if: ${{ !env.ACT }}
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          # Default-branch cache scope (issue #1473): without sudo, code in
+          # this job cannot read the runner's Actions runtime token.
+          disable-sudo-and-containers: true
+
+      - name: Checkout PR source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26'
+
+      - name: Verify template contracts
+        run: node --test scripts/ci/verify-stackblitz.test.mjs
+
+      # Standalone consumers: copy PR files, not main or a local package build.
+      - name: Install and build isolated StackBlitz template
+        env:
+          TEMPLATE: ${{ matrix.template }}
+        run: |
+          template_dir="$RUNNER_TEMP/stackblitz-$TEMPLATE"
+          cp -R "examples/stackblitz/$TEMPLATE" "$template_dir"
+          cd "$template_dir"
+          bun install
+          bun run build
+          node "$GITHUB_WORKSPACE/scripts/ci/verify-stackblitz-build.mjs" "$template_dir"
+
   build-examples:
     name: 🔨 Build Examples
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -42,9 +92,12 @@ jobs:
     steps:
       - name: Harden Runner
         if: ${{ !env.ACT }}
-        uses: step-security/harden-runner@ccd8616d44fd3846e67624a50d5aad6d37bf2d25 # v2.22.1
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
+          # Default-branch cache scope (issue #1473): without sudo, code in
+          # this job cannot read the runner's Actions runtime token.
+          disable-sudo-and-containers: true
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,6 +106,8 @@ jobs:
         uses: ./.github/actions/setup-env
         with:
           skip-ruby: 'true'
+          # Opt-in (issue #1473): read-only token; output not published.
+          cache: 'true'
 
       - name: Build core packages
         run: bun run build
@@ -82,14 +137,17 @@ jobs:
 
   build-jekyll:
     name: 🔨 Build Jekyll Example
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - name: Harden Runner
         if: ${{ !env.ACT }}
-        uses: step-security/harden-runner@ccd8616d44fd3846e67624a50d5aad6d37bf2d25 # v2.22.1
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
+          # Default-branch cache scope (issue #1473): without sudo, code in
+          # this job cannot read the runner's Actions runtime token.
+          disable-sudo-and-containers: true
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -98,6 +156,8 @@ jobs:
         uses: ./.github/actions/setup-env
         with:
           skip-ruby: 'false'
+          # Opt-in (issue #1473): read-only token; output not published.
+          cache: 'true'
 
       - name: Build core packages
         run: bun run build
@@ -120,15 +180,18 @@ jobs:
 
   test-examples:
     name: 🧪 Test Examples
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     needs: [build-examples, build-jekyll]
     steps:
       - name: Harden Runner
         if: ${{ !env.ACT }}
-        uses: step-security/harden-runner@ccd8616d44fd3846e67624a50d5aad6d37bf2d25 # v2.22.1
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
+          # Default-branch cache scope (issue #1473): without sudo, code in
+          # this job cannot read the runner's Actions runtime token.
+          disable-sudo-and-containers: true
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -136,7 +199,10 @@ jobs:
       - name: Setup environment
         uses: ./.github/actions/setup-env
         with:
+          node-version: '22.23.5' # Astro 7.4+ requires Node >=22.23.4 (e2e:prep builds the site)
           skip-ruby: 'false'
+          # Pages report producer (issue #1473): its output is deployed, so no cache.
+          cache: 'false'
 
       - name: Install Playwright browsers
         run: bunx playwright install chromium firefox

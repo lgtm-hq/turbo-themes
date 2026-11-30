@@ -30,14 +30,14 @@ jobs:
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository) ||
       github.event_name == 'workflow_dispatch'
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-deploy-site-with-reports.yml@b777111fb3aaa6f09589fb029f0094a05dd76003  # v0.77.7
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-deploy-site-with-reports.yml@d9e2ca3a4a7646bf7b4a810567db65a781267ce6 # v0.116.5
     with:
       # No tooling-ref: unset tracks the workflow pin above (lgtm-ci v0.76
       # migration item 5); the old v0.69.4 override ran old scripts.
       site-root: apps/site/dist
       working-directory: .
       package-manager: bun
-      node-version: '22'
+      node-version: '22.23.5' # Astro 7.4+ requires Node >=22.23.4
       build-command: bash scripts/ci/build-pages-site.sh
       bundle-manifest: .github/pages-bundle-manifest.json
       # Fail the bundle step if any manifest entry cannot be resolved (matches
@@ -54,7 +54,6 @@ jobs:
       # endpoints (setup-env legacy). Passed as a complete list because a non-empty
       # allowed-endpoints-build replaces the reusable's first harden-runner allowlist.
       allowed-endpoints-build: >
-        actions.githubusercontent.com:443
         api.github.com:443
         api.rubygems.org:443
         bun.sh:443
@@ -78,7 +77,6 @@ jobs:
         rubygems.global.ssl.fastly.net:443
         rubygems.org:443
       allowed-endpoints-deploy: >
-        actions.githubusercontent.com:443
         api.github.com:443
         github.com:443
         objects.githubusercontent.com:443

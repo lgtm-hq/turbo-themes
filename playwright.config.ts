@@ -165,8 +165,10 @@ const config = defineConfig({
     // Take screenshots on failure
     screenshot: 'only-on-failure',
 
-    // Record trace on first retry
-    trace: 'on-first-retry',
+    // Keep a trace (with its network log) for every failing test. Retries
+    // are 0 in CI, so 'on-first-retry' never recorded one; this names the
+    // request behind a hang such as #1478.
+    trace: 'retain-on-first-failure',
 
     // Maximum time for actions like click/typing (ms)
     actionTimeout: 10000,

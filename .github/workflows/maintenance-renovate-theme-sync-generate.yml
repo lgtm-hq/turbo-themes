@@ -1,0 +1,130 @@
+name: Maintenance - Renovate Theme Sync (Generate)
+
+# Renovate (Mend Cloud) doesn't run postUpgradeTasks, so when it bumps one of
+# the npm packages backing our *.synced.ts theme files we regenerate those
+# files ourselves. This is half A (untrusted) of a two-workflow design
+# (issue #884); half B, maintenance-renovate-theme-sync-publish.yml, commits
+# the result from main's copy via `workflow_run`.
+#
+# Trust model
+# -----------
+# Trigger `pull_request`: this file, its `if:` gate and everything it runs
+# come from the PR head and are head-controlled. That is acceptable only
+# because this workflow holds nothing worth stealing:
+#   - no secrets are referenced, and the GITHUB_TOKEN is contents: read only
+#     and never persisted to disk. (For a same-repository PR GitHub would
+#     honour secrets or wider permissions if the head YAML asked for them;
+#     only people who can already push to the branch can change this YAML.)
+#   - its Actions cache scope is the PR's merge ref, which runs on main never
+#     restore. Code run here (package.json scripts, scripts/, bunfig.toml,
+#     the bumped npm packages) can at most poison caches for this one PR,
+#     even by tampering with the later actions of this job.
+#   - harden-runner removes sudo and container access and blocks egress to
+#     everything but the three hosts a probe run actually used.
+# Tool setup (bun version, the install script) comes from a checkout of the
+# PR's base commit where possible; dependencies are installed with
+# --ignore-scripts. The only output is an artifact holding
+# src/themes/packs/*.synced.ts. The publish workflow treats it as untrusted
+# data and never executes it.
+#
+# The `if:` below is an early skip, not a security boundary: the publish
+# workflow re-checks author, actor, repository and branch in trusted code.
+# Loop guard: the sender must be renovate[bot], so the `synchronize` fired by
+# the publisher's own commit (sender: the release App) does not regenerate.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'package.json'
+      - 'bun.lock'
+
+permissions: {}
+
+concurrency:
+  group: renovate-theme-sync-generate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  generate:
+    name: 🔄 Regenerate Synced Themes (untrusted)
+    if: >-
+      github.event.pull_request.user.login == 'renovate[bot]' &&
+      github.event.sender.login == 'renovate[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (contains(github.event.pull_request.head.ref, 'primer-primitives') ||
+       contains(github.event.pull_request.head.ref, 'catppuccin-palette') ||
+       contains(github.event.pull_request.head.ref, 'rose-pine-palette'))
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        if: ${{ !env.ACT }}
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          # Head-controlled code runs in this job. Without sudo it cannot read
+          # the runner worker's memory for the Actions runtime token.
+          disable-sudo-and-containers: true
+          # Exactly the hosts a pre-merge run of this job contacted (#884,
+          # run 46371668930): checkout and the Bun download (github.com,
+          # release-assets), and bun install (registry.npmjs.org). Artifact
+          # upload goes to GitHub's own Actions endpoints, which harden-runner
+          # allows itself. Node comes from the runner's tool cache (the
+          # ubuntu-26.04 image caches 22, 24 and 26); a cache miss would be
+          # blocked here, which is the intended failure.
+          allowed-endpoints: >
+            github.com:443
+            registry.npmjs.org:443
+            release-assets.githubusercontent.com:443
+
+      - name: Checkout PR base (tooling only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      - name: Checkout PR head (untrusted)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: base/package.json
+          no-cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26'
+          package-manager-cache: false
+
+      - name: Install dependencies (lifecycle scripts disabled)
+        working-directory: head
+        run: ../base/scripts/ci/bun-install-with-retry.sh --ignore-scripts
+
+      - name: Run theme sync
+        working-directory: head
+        run: bun run theme:sync
+
+      - name: Stage synced theme files
+        run: >-
+          base/scripts/ci/renovate-theme-sync-stage.sh head
+          "${RUNNER_TEMP}/renovate-theme-sync"
+
+      - name: Upload synced theme files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: renovate-theme-sync
+          path: ${{ runner.temp }}/renovate-theme-sync/
+          if-no-files-found: error
+          include-hidden-files: false
+          retention-days: 1

@@ -118,7 +118,7 @@ Most workflows use the `setup-env` composite action:
   uses: ./.github/actions/setup-env
   with:
     node-version: '22'
-    ruby-version: '3.4.7'
+    ruby-version: '3.4.12'
 ```
 
 Bun is pinned once via `"packageManager"` in the root `package.json`. `setup-env`,
@@ -213,7 +213,8 @@ jobs:
 
 Reusable actions in `.github/actions/`:
 
-- **setup-env** - Node + Ruby setup with caching
+- **setup-env** - Bun, Node, Ruby and uv setup; caches nothing unless a job opts in
+  (issue #1473)
 - **post-pr-comment** - PR comment management
 
 See [Actions README](../actions/README.md) for details.
@@ -263,7 +264,7 @@ concurrency:
 jobs:
   job-name:
     name: 🎯 Descriptive Job Name
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@<sha>
