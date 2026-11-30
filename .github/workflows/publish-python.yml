@@ -63,7 +63,11 @@ jobs:
         env:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
-        run: echo "version=$(./scripts/ci/python-release-version.sh "$REF_TYPE" "$REF_NAME")" >> "$GITHUB_OUTPUT"
+        # Assign first: inside `echo "$(...)"` a failing validator would be
+        # masked and the step would write an empty version and carry on.
+        run: |
+          version="$(./scripts/ci/python-release-version.sh "$REF_TYPE" "$REF_NAME")"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Validate version sync
         run: ./scripts/ci/validate-version-sync.sh
@@ -151,7 +155,11 @@ jobs:
         env:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
-        run: echo "version=$(./scripts/ci/python-release-version.sh "$REF_TYPE" "$REF_NAME")" >> "$GITHUB_OUTPUT"
+        # Assign first: inside `echo "$(...)"` a failing validator would be
+        # masked and the step would write an empty version and carry on.
+        run: |
+          version="$(./scripts/ci/python-release-version.sh "$REF_TYPE" "$REF_NAME")"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Download release artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

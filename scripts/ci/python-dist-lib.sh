@@ -64,6 +64,13 @@ check_python_dist_layout() {
       return 1
     fi
   done < <(expected_python_dist_files "${version}")
+  # Named extras (the checksum manifest) get the same test as the files.
+  for f in "$@"; do
+    if [[ ! -f "${dir}/${f}" || -L "${dir}/${f}" ]]; then
+      echo "::error::${dir}/${f} is not a regular file" >&2
+      return 1
+    fi
+  done
 }
 
 # check_python_dist_metadata DIR VERSION : the Name and Version inside the

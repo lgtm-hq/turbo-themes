@@ -1,6 +1,16 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { load } from 'js-yaml';
@@ -305,6 +315,25 @@ describe('PyPI release artifact verification (issue #1347)', { timeout: 30_000 }
     const { artifact, digest } = seal(makeDist('1.2.3'), '1.2.3');
     appendFileSync(join(artifact, WHEEL), 'x');
     expect(run(VERIFY, [artifact, '1.2.3', digest]).status).not.toBe(0);
+  });
+
+  test('a checksum manifest that is a symlink fails, even when its content matches', () => {
+    const { artifact, digest } = seal(makeDist('1.2.3'), '1.2.3');
+    const real = join(artifact, 'SHA256SUMS');
+    const moved = `${artifact}-sums`;
+    renameSync(real, moved);
+    symlinkSync(moved, real);
+    const result = run(VERIFY, [artifact, '1.2.3', digest]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/SHA256SUMS is not a regular file/);
+  });
+
+  test('the workflow cannot mask a failing tag validator', () => {
+    const text = readFileSync(join(ROOT, '.github/workflows/publish-python.yml'), 'utf8');
+    // `echo "x=$(cmd)"` succeeds even when cmd fails; the version must be
+    // assigned in its own statement so the step stops.
+    expect(text).not.toMatch(/echo "version=\$\(/);
+    expect(text.match(/version="\$\(\.\/scripts\/ci\/python-release-version\.sh /g)).toHaveLength(2);
   });
 
   test('an artifact for another version than the tag fails', () => {
