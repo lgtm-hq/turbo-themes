@@ -271,6 +271,32 @@ allowed-endpoints: >
 - Anchore: Syft installation and data
 - Sigstore: SBOM signing with cosign
 
+### SBOM Release Upload and Read-back
+
+```yaml
+# release-publish-pr.yml → sbom-release-upload (lgtm-ci
+# reusable-sbom-release-upload.yml, egress-preset: github-tooling;
+# contents: write)
+allowed-endpoints: >
+  github.com:443 api.github.com:443 codeload.github.com:443
+  objects.githubusercontent.com:443 raw.githubusercontent.com:443
+  release-assets.githubusercontent.com:443 uploads.github.com:443
+  pipelines.actions.githubusercontent.com:443
+
+# release-publish-pr.yml → sbom-release-verify (contents: read)
+allowed-endpoints: >
+  api.github.com:443 github.com:443
+```
+
+**Rationale:**
+
+- sbom-release-upload: the lgtm-ci preset as published at the pinned SHA (tooling
+  checkout and `gh release upload` to `uploads.github.com`); the caller adds no host.
+  The artifact download uses GitHub Actions endpoints that harden-runner allows
+  itself.
+- sbom-release-verify: a sparse checkout of its script (`github.com`) and one release
+  API read (`api.github.com`).
+
 ### npm Publish Workflow
 
 ```yaml

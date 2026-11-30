@@ -59,20 +59,29 @@ jobs:
           # target the dispatched tag instead (#725).
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           body: |
-            ## 📦 @turbocoder13/turbo-themes ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+            ## 📦 @lgtm-hq/turbo-themes ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
 
-            Published to npm: https://www.npmjs.com/package/@turbocoder13/turbo-themes
+            Published to npm: https://www.npmjs.com/package/@lgtm-hq/turbo-themes
 
             ### 📋 Software Bill of Materials (SBOM)
 
-            Signed SBOM files are attached to this release by the SBOM job
-            immediately after publish (allow a few minutes for the assets to
-            appear), in multiple formats:
+            Signed SBOM files are attached to this release by the SBOM jobs of
+            the workflow run that published it (allow a few minutes for the
+            assets to appear), in multiple formats:
             - **CycloneDX JSON**: `sbom.cyclonedx.json` (+ signature bundle)
             - **SPDX JSON**: `sbom.spdx.json` (+ signature bundle)
             - **CycloneDX XML**: `sbom.cyclonedx.xml` (+ signature bundle)
 
             All SBOM files are signed using [Sigstore](https://www.sigstore.dev/) keyless signing.
+            Verify one with its bundle:
+
+            ```bash
+            cosign verify-blob --bundle sbom.spdx.json.bundle \
+              --certificate-identity-regexp '^https://github\.com/lgtm-hq/lgtm-ci/\.github/workflows/reusable-sbom\.yml@' \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-github-workflow-repository lgtm-hq/turbo-themes \
+              sbom.spdx.json
+            ```
 
             ### 🔒 Security
 
@@ -91,9 +100,10 @@ jobs:
             echo "✅ Release ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }} published and released"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # Generate multi-format SBOMs at the release tag, cosign-sign them, and
-  # attach them to the release created above (lgtm-ci reusable-sbom.yml
-  # release-assets mode; lgtm-ci#520).
+  # Generate multi-format SBOMs at the release tag and cosign-sign them
+  # (lgtm-ci reusable-sbom.yml release-assets mode). Since lgtm-ci #770 this
+  # only uploads them as the workflow artifact below; sbom-release-upload
+  # attaches them to the release (#1342).
   sbom:
     needs: [github-release]
     # yamllint disable-line rule:line-length
@@ -101,6 +111,8 @@ jobs:
     with:
       mode: release-assets
       job-name: '📋 Generate & Sign SBOM'
+      # The handoff to sbom-release-upload: both jobs name the same artifact.
+      artifact-name: sbom-release-assets
       target: .
       target-type: dir
       formats: 'spdx-json,cyclonedx-json,cyclonedx-xml'
@@ -123,3 +135,60 @@ jobs:
       # startup-failed every tag run since v0.25.0 (#720).
       security-events: write
       attestations: write
+
+  # Attach the signed SBOM files from the sbom job's artifact to the release
+  # (#1342). lgtm-ci's reusable-sbom-release-upload.yml downloads the artifact
+  # by name from this run and runs `gh release upload --clobber` with
+  # GITHUB_TOKEN, so this job needs contents: write. It checks out no code of
+  # this repository, installs and builds nothing and receives no secrets;
+  # egress is blocked to the reusable's github-tooling preset.
+  sbom-release-upload:
+    name: 📎 Attach SBOM to Release
+    needs: [github-release, sbom]
+    # yamllint disable-line rule:line-length
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom-release-upload.yml@d9e2ca3a4a7646bf7b4a810567db65a781267ce6 # v0.116.5
+    with:
+      artifact-name: sbom-release-assets
+      # The exact release the github-release job created; on
+      # workflow_dispatch github.ref_name is a branch (#725).
+      release-tag: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      egress-policy: block
+      egress-preset: github-tooling
+    permissions:
+      # Exactly what the reusable's only job requests: `gh release upload`
+      # writes a release asset, which the REST API gates on contents: write.
+      contents: write
+
+  # Read the release back from the API: the assets must be on the release
+  # itself, not only in a workflow artifact (#1342). Read-only.
+  sbom-release-verify:
+    name: 🔎 Verify SBOM Release Assets
+    needs: [sbom-release-upload]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          disable-sudo-and-containers: true
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+
+      - name: Checkout verify script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/verify-sbom-release-assets.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Verify SBOM assets on the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: ./scripts/ci/verify-sbom-release-assets.sh "$GH_REPO" "$RELEASE_TAG"

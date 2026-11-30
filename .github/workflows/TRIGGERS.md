@@ -264,9 +264,14 @@ Publish to npm and create GitHub release
 - Generates and signs SBOM (Software Bill of Materials)
 - Performs fresh build for npm publishing
 - Publishes to npm with provenance attestation
-- Creates GitHub release with signed SBOM artifacts:
-  - CycloneDX JSON/XML (with signatures)
-  - SPDX JSON (with signature)
+- Creates GitHub release, then attaches signed SBOM files to that exact tag:
+  - CycloneDX JSON/XML (with signature bundles)
+  - SPDX JSON (with signature bundle)
+- Generation and signing run read-only (lgtm-ci `reusable-sbom.yml`); only the
+  `sbom-release-upload` job (lgtm-ci `reusable-sbom-release-upload.yml`) holds
+  `contents: write`, and `sbom-release-verify` reads the release back from the API
+- To re-attach SBOMs to an existing release, dispatch the workflow with `tag` set to
+  that release's tag: the SBOMs are generated from that tag's source
 
 **Optimization:** Skips redundant quality gates (trust-and-skip pattern) **Fresh
 Build:** Ensures published package matches exact tagged code
@@ -274,7 +279,7 @@ Build:** Ensures published package matches exact tagged code
 **Requirements:**
 
 - NPM_TOKEN secret must be configured (with "Authorization only" 2FA level)
-- Valid npm credentials for @turbocoder13/turbo-themes
+- Valid npm credentials for @lgtm-hq/turbo-themes
 
 **Example:** Tag `v1.2.3` triggers full publish and release
 
