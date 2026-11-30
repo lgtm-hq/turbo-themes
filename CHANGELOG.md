@@ -10,6 +10,12 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 - TBD
 
+## [0.44.111] - 2026-11-30
+
+### 🤖 Internal
+
+- Download uv from GitHub Releases instead of the blocked Astral mirror (#1507)
+
 ## [0.44.110] - 2026-11-30
 
 ### 🐛 Fixed
