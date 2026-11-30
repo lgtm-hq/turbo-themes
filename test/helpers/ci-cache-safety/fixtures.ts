@@ -5,26 +5,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { analyze } from './analyze';
 import { loadRepo } from './repo';
-import type { Findings, Repo } from './types';
+import type { Findings } from './types';
 
 export const SETUP_ENV = readFileSync(join(__dirname, '../../../.github/actions/setup-env/action.yml'), 'utf8');
 const SHA = 'a'.repeat(40);
-
-/**
- * Fixture shorthand: an action key without `/` names a directory under
- * .github/actions, and `./x` names `x` at the repository root. The detector
- * itself only takes whole repository-relative paths.
- */
-export const analyzeFixture = (repo: Repo): Findings =>
-  analyze({
-    ...repo,
-    actions: Object.fromEntries(
-      Object.entries(repo.actions).map(([k, v]) => [
-        k.startsWith('./') ? k.slice(2) : k.includes('/') ? k : `.github/actions/${k}`,
-        v,
-      ]),
-    ),
-  });
 
 /** All offender lists flattened, for "reported somewhere" assertions. */
 export const offenders = (f: Findings): string[] => [

@@ -1,11 +1,11 @@
 // Token permission and secret classification for the cache-safety detector.
+import { contextReferences, type References } from './expressions';
+import { isRecord } from './parse';
 import type { Job, Workflow } from './types';
 
 /** Write scopes that let a job publish, deploy, push, mint tokens or write caches/artifacts. */
 export const PUBLISHING_SCOPES = ['actions', 'attestations', 'contents', 'deployments', 'id-token', 'packages', 'pages'];
 const ALL_WRITE = [...PUBLISHING_SCOPES, 'issues', 'pull-requests'];
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**
  * Write scopes of a permissions value. Anything that is not `read-all`, `{}`
@@ -26,9 +26,21 @@ export const permissionsOf = (job: Job, wf: Workflow): unknown => job.permission
 /** No permissions at job or workflow level (a bare `permissions:` key counts as none). */
 export const usesDefaultPermissions = (job: Job, wf: Workflow): boolean => job.permissions == null && wf.permissions == null;
 
-/** Names of the secrets a job can read, from the job and the workflow-level env and defaults. */
-export const secretsOf = (job: Job, wf: Workflow): string[] =>
-  [...JSON.stringify([job, wf.env ?? null, wf.defaults ?? null]).matchAll(/secrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1]);
+/**
+ * The secrets other than its own GITHUB_TOKEN that a job reads, from the job
+ * and the workflow-level env and defaults, by lower-cased name; and the reads
+ * that name no secret (`toJSON(secrets)`, `secrets.*`, `secrets[<expression>]`,
+ * or `secrets: inherit` on a reusable-workflow call).
+ */
+export function secretReads(job: Job, wf: Workflow): References {
+  const refs = contextReferences([job, wf.env ?? null, wf.defaults ?? null], 'secrets');
+  refs.ids.delete('github_token');
+  if (job.secrets === 'inherit') refs.dynamic.push('secrets: inherit');
+  return refs;
+}
 
-/** A secret other than the job's own GITHUB_TOKEN. */
-export const holdsSecret = (job: Job, wf: Workflow): boolean => secretsOf(job, wf).some((s) => s !== 'GITHUB_TOKEN');
+/** Reads a secret other than its own GITHUB_TOKEN, or reads secrets in a form that names none. */
+export const holdsSecret = (job: Job, wf: Workflow): boolean => {
+  const refs = secretReads(job, wf);
+  return refs.ids.size > 0 || refs.dynamic.length > 0;
+};

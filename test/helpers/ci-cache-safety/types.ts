@@ -44,6 +44,8 @@ export interface Job {
   needs?: string | string[];
   permissions?: unknown;
   strategy?: unknown;
+  /** `inherit`, or a mapping of secrets passed to a reusable workflow. */
+  secrets?: unknown;
   steps?: Step[];
 }
 

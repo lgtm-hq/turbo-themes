@@ -3,7 +3,6 @@ import { describe, expect, test } from 'vitest';
 import { analyze } from './helpers/ci-cache-safety/analyze';
 import { needsReferences, wrappedExpressions } from './helpers/ci-cache-safety/expressions';
 import {
-  analyzeFixture,
   chain,
   composite,
   EXACT_CACHE,
@@ -27,7 +26,7 @@ const bypasses: Array<[string, Repo]> = [
     'a publishing job downloading the build artifact inside a local composite',
     {
       workflows: { 'w.yml': chain('      - uses: ./.github/actions/fetch\n') },
-      actions: { fetch: composite(step('actions/download-artifact', { name: 'dist' })) },
+      actions: { '.github/actions/fetch': composite(step('actions/download-artifact', { name: 'dist' })) },
     },
   ],
   ["a publishing job reading needs['build'].outputs.file", { workflows: { 'w.yml': chain(RUN("${{ needs['build'].outputs.file }}")) }, actions: {} }],
@@ -75,7 +74,7 @@ const safe: Array<[string, Repo]> = [
   ],
   [
     'a publishing job calling a local composite that downloads nothing',
-    { workflows: { 'w.yml': chain('      - uses: ./.github/actions/noop\n') }, actions: { noop: NOOP_ACTION } },
+    { workflows: { 'w.yml': chain('      - uses: ./.github/actions/noop\n') }, actions: { '.github/actions/noop': NOOP_ACTION } },
   ],
   ["a publishing job that reads only needs['build'].result", { workflows: { 'w.yml': chain(RUN("${{ needs['build'].result }}")) }, actions: {} }],
   [
@@ -89,13 +88,13 @@ const safe: Array<[string, Repo]> = [
 ];
 
 const reportsCachedBuild = (repo: Repo): boolean => {
-  const f = analyzeFixture(repo);
+  const f = analyze(repo);
   return f.publishingJobs.includes('w.yml#build') && f.publishingCache.some((s) => s.startsWith('w.yml#build:'));
 };
 
 describe('issue #1499: tracing a cached job into a publishing job', () => {
   test.each([...bypasses, ...conservative, ...unsafePermissions])('reports %s', (_name, repo) => {
-    expect(offenders(analyzeFixture(repo))).not.toEqual([]);
+    expect(offenders(analyze(repo))).not.toEqual([]);
   });
 
   test.each([...bypasses.slice(0, 3), ...conservative])('reports the cached build job itself for %s', (_name, repo) => {
@@ -103,7 +102,7 @@ describe('issue #1499: tracing a cached job into a publishing job', () => {
   });
 
   test.each(safe)('accepts %s', (_name, repo) => {
-    expect(offenders(analyzeFixture(repo))).toEqual([]);
+    expect(offenders(analyze(repo))).toEqual([]);
   });
 
   test.each([
@@ -111,7 +110,7 @@ describe('issue #1499: tracing a cached job into a publishing job', () => {
     ['an unexpandable local action', conservative[3][1], ['w.yml#pub: uses ./tools/fetch, which cannot be resolved to a local action in the repository']],
     ["needs['build']", bypasses[1][1], []],
   ])('lists %s as unanalysable only when it names no job', (_name, repo, expected) => {
-    expect(analyzeFixture(repo).unanalysable).toEqual(expected);
+    expect(analyze(repo).unanalysable).toEqual(expected);
   });
 
   // main's tracer searched the whole job text for `needs.<job>.outputs`; every

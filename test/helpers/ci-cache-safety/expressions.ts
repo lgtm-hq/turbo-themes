@@ -83,40 +83,66 @@ function expressionsOf(value: unknown, key = ''): Expression[] {
   return [];
 }
 
-// Context names are case-insensitive. `.result` after a job reads only its
-// conclusion; every other named form may carry its outputs.
-const NEEDS_DOT = /^needs\s*\.\s*([A-Za-z_][\w-]*)/i;
-const NEEDS_BRACKET = /^needs\s*\[\s*'((?:[^']|'')*)'\s*\]/i;
-const NEEDS_ALL = /^needs\s*\.\s*\*/i;
+// Context names are case-insensitive. For `needs`, `.result` after a job
+// reads only its conclusion; every other named form may carry its outputs.
 const RESULT_ONLY = /^\s*\.\s*result(?![\w-])/i;
 const STRING_LITERAL = /'(?:[^']|'')*'/g;
 
+/** A context whose properties the detector reads by name: job ids for `needs`, secret names for `secrets`. */
+export type Context = 'needs' | 'secrets';
+
+/** The names a value reads from a context, lower-cased, and the reads that name none. */
+export interface References {
+  ids: Set<string>;
+  /** Each read that names no property (`toJSON(ctx)`, `ctx.*`, `ctx[expr]`, an unterminated expression), as `${{ ... }}`. */
+  dynamic: string[];
+}
+
+/** Literal patterns for each context: `ctx.name`, `ctx['name']`, `ctx.*`, and the context name itself. */
+const CONTEXT_PATTERNS: Record<Context, { dot: RegExp; bracket: RegExp; all: RegExp; name: RegExp }> = {
+  needs: {
+    dot: /^needs\s*\.\s*([A-Za-z_][\w-]*)/i,
+    bracket: /^needs\s*\[\s*'((?:[^']|'')*)'\s*\]/i,
+    all: /^needs\s*\.\s*\*/i,
+    name: /(?<![\w.-])needs\b/gi,
+  },
+  secrets: {
+    dot: /^secrets\s*\.\s*([A-Za-z_][\w-]*)/i,
+    bracket: /^secrets\s*\[\s*'((?:[^']|'')*)'\s*\]/i,
+    all: /^secrets\s*\.\s*\*/i,
+    name: /(?<![\w.-])secrets\b/gi,
+  },
+};
+
 /**
- * The jobs whose outputs a job may read, by lower-cased id, and the forms
- * that name no job (`toJSON(needs)`, `needs.*.outputs`, `needs[matrix.job]`,
- * an unterminated expression), each written as `${{ ... }}`.
+ * The properties of `context` that any expression in `value` reads, by dot
+ * (`ctx.name`) or bracket (`ctx['name']`) access, and the reads that name no
+ * property. For `needs`, a read of only `.result` is not counted.
  */
-export function needsReferences(job: unknown): { ids: Set<string>; dynamic: string[] } {
+export function contextReferences(value: unknown, context: Context): References {
+  const { dot, bracket, all, name } = CONTEXT_PATTERNS[context];
   const ids = new Set<string>();
   const dynamic: string[] = [];
-  for (const { text: expr, terminated } of expressionsOf(job)) {
+  for (const { text: expr, terminated } of expressionsOf(value)) {
     if (!terminated) {
       dynamic.push(`\${{ ${expr.trim()} (no closing }})`);
       continue;
     }
     // Blank out string literals, keeping offsets, so `'needs'` is not a reference.
-    const code = expr.replace(STRING_LITERAL, (s) => `'${' '.repeat(s.length - 2)}'`);
-    for (const m of code.matchAll(/(?<![\w.-])needs\b/gi)) {
+    const code = expr.replace(STRING_LITERAL, (lit) => `'${' '.repeat(lit.length - 2)}'`);
+    for (const m of code.matchAll(name)) {
       const at = code.slice(m.index);
-      const dot = at.match(NEEDS_DOT);
-      const all = at.match(NEEDS_ALL);
-      const bracket = expr.slice(m.index).match(NEEDS_BRACKET);
-      const match = dot ?? all ?? bracket;
-      if (match && RESULT_ONLY.test(at.slice(match[0].length))) continue;
-      if (dot) ids.add(dot[1].toLowerCase());
-      else if (bracket) ids.add(bracket[1].replace(/''/g, "'").toLowerCase());
+      const byDot = at.match(dot);
+      const byBracket = expr.slice(m.index).match(bracket);
+      const match = byDot ?? at.match(all) ?? byBracket;
+      if (context === 'needs' && match && RESULT_ONLY.test(at.slice(match[0].length))) continue;
+      if (byDot) ids.add(byDot[1].toLowerCase());
+      else if (byBracket) ids.add(byBracket[1].replace(/''/g, "'").toLowerCase());
       else dynamic.push(`\${{ ${expr.trim()} }}`);
     }
   }
   return { ids, dynamic };
 }
+
+/** The jobs whose outputs a job may read, and the `needs` reads that name no job. */
+export const needsReferences = (job: unknown): References => contextReferences(job, 'needs');

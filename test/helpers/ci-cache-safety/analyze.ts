@@ -1,7 +1,14 @@
-import { load } from 'js-yaml';
 import { isExpr, needsReferences } from './expressions';
 import { expandSteps, localActionPath, unexpandable } from './local-actions';
-import { holdsSecret, permissionsOf, PUBLISHING_SCOPES, usesDefaultPermissions, writeScopes } from './permissions';
+import { parseAction, parseWorkflow } from './parse';
+import {
+  holdsSecret,
+  permissionsOf,
+  PUBLISHING_SCOPES,
+  secretReads,
+  usesDefaultPermissions,
+  writeScopes,
+} from './permissions';
 import { downloadsArtifact, isCacheStep, maybeOn, restoresCache, toolCacheProblems, usesOf } from './steps';
 import type { Action, Findings, Repo, Workflow } from './types';
 
@@ -27,15 +34,17 @@ import type { Action, Findings, Repo, Workflow } from './types';
 //   listed in `unanalysable` (issue #1499). So is any job with a local action
 //   that cannot be expanded: one outside the repository, behind a symlink, not
 //   a composite, in a cycle or nested too deep.
+// - Secrets are read through the same expression scanner, by dot or bracket
+//   and in any case. A read that names no secret (`toJSON(secrets)`,
+//   `secrets.*`, `secrets[<expression>]`, `secrets: inherit`) holds a
+//   credential and is listed in `unanalysable`.
+// - A workflow or action whose YAML does not have the shape walked here is
+//   listed in `unanalysable` (see parse.ts).
 // - Action names are compared case-insensitively, as GitHub resolves them.
 //
 // Jobs that call a reusable workflow are configured in that workflow (lgtm-ci)
-// and are out of scope here.
-
-// js-yaml returns `unknown`; every field the detector reads is optional and
-// defaulted at its use, so these two casts only name the expected shape.
-const parseAction = (text: string): Action => load(text) as Action;
-const parseWorkflow = (text: string): Workflow => load(text) as Workflow;
+// and are out of scope for the cache rules; one that passes secrets on is
+// still listed as a credential job.
 
 /** The `<workflow file>#<job>` keys of the jobs that produce each Pages bundle. */
 function bundleProducers(repo: Repo, wfs: Array<{ file: string; wf: Workflow }>, findings: Findings): Set<string> {
@@ -68,10 +77,22 @@ function bundleProducers(repo: Repo, wfs: Array<{ file: string; wf: Workflow }>,
 export function analyze(repo: Repo): Findings {
   // Keys are whole repository-relative paths, so `./foo` and
   // `./.github/actions/foo` never share an entry.
-  const actions = new Map(
-    Object.entries(repo.actions).map(([path, text]) => [localActionPath(`./${path}`) ?? path, parseAction(text)]),
-  );
-  const wfs = Object.entries(repo.workflows).map(([file, text]) => ({ file, wf: parseWorkflow(text) }));
+  // A document that does not have the shape the detector walks is listed
+  // as unanalysable; an action that is not a mapping is left out, so a job
+  // using it is unanalysable too.
+  const unanalysable = new Set<string>();
+  const actions = new Map<string, Action>();
+  for (const [key, text] of Object.entries(repo.actions)) {
+    const path = localActionPath(`./${key}`) ?? key;
+    const { action, problems } = parseAction(path, text);
+    problems.forEach((p) => unanalysable.add(p));
+    if (action) actions.set(path, action);
+  }
+  const wfs = Object.entries(repo.workflows).map(([file, text]) => {
+    const { wf, problems } = parseWorkflow(file, text);
+    problems.forEach((p) => unanalysable.add(p));
+    return { file, wf };
+  });
   const findings: Findings = {
     nodeModules: [],
     prefixRestore: [],
@@ -91,7 +112,6 @@ export function analyze(repo: Repo): Findings {
   }
   const producerKeys = bundleProducers(repo, wfs, findings);
 
-  const unanalysable = new Set<string>();
   // Publishing jobs, plus the local jobs whose artifacts or outputs they consume.
   const publishing = new Set<string>();
   for (const { file, wf } of wfs) {
@@ -124,8 +144,13 @@ export function analyze(repo: Repo): Findings {
 
   for (const { file, wf } of wfs) {
     for (const [id, job] of Object.entries(wf.jobs ?? {})) {
-      if (job.uses) continue;
       const key = `${file}#${id}`;
+      secretReads(job, wf).dynamic.forEach((how) => unanalysable.add(`${key}: reads secrets through ${how}`));
+      if (job.uses) {
+        // A reusable-workflow call holds whatever secrets it passes on; its cache steps live in that workflow.
+        if (holdsSecret(job, wf)) findings.credentialJobs.push(key);
+        continue;
+      }
       const isPublishing = publishing.has(key);
       // No permissions block anywhere: the default token, which may be write.
       const isCredential = isPublishing || writeScopes(permissionsOf(job, wf)).length > 0 || holdsSecret(job, wf);

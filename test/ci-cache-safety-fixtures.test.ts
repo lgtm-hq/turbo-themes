@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
+import { analyze } from './helpers/ci-cache-safety/analyze';
 import {
-  analyzeFixture as analyze,
   analyzeOnDisk,
   EXACT_CACHE,
   job,
@@ -34,7 +34,7 @@ const unsafe: Array<[string, Repo]> = [
     'a credential job calling a local composite that restores a cache',
     {
       workflows: { 'w.yml': wf(job(PERMS_OIDC, '      - uses: ./.github/actions/scratch\n')) },
-      actions: { scratch: `name: s\nruns:\n  using: composite\n  steps:\n${step('oven-sh/setup-bun').replace(/^ {6}/gm, '    ')}` },
+      actions: { '.github/actions/scratch': `name: s\nruns:\n  using: composite\n  steps:\n${step('oven-sh/setup-bun').replace(/^ {6}/gm, '    ')}` },
     },
   ],
   ['actions/setup-python with cache', { workflows: { 'w.yml': wf(job(PERMS_OIDC, step('actions/setup-python', { cache: 'pip' }))) }, actions: {} }],
@@ -56,7 +56,7 @@ const unsafe: Array<[string, Repo]> = [
     'node_modules cached by an action.yaml composite',
     {
       workflows: {},
-      actions: { 'yaml-ext': `name: s\nruns:\n  using: composite\n  steps:\n${step('actions/cache', { path: 'node_modules', key: 'k' }).replace(/^ {6}/gm, '    ')}` },
+      actions: { '.github/actions/yaml-ext': `name: s\nruns:\n  using: composite\n  steps:\n${step('actions/cache', { path: 'node_modules', key: 'k' }).replace(/^ {6}/gm, '    ')}` },
     },
   ],
   [
@@ -88,7 +88,7 @@ const unsafe: Array<[string, Repo]> = [
     'a publishing job using setup-env with its default cache input',
     {
       workflows: { 'w.yml': wf(job(PERMS_OIDC, '      - uses: ./.github/actions/setup-env\n        with:\n          cache: \'true\'\n')) },
-      actions: { 'setup-env': SETUP_ENV },
+      actions: { '.github/actions/setup-env': SETUP_ENV },
     },
   ],
 ];
@@ -99,12 +99,12 @@ const safe: Array<[string, Repo]> = [
     'a publishing job using setup-env with cache false',
     {
       workflows: { 'w.yml': wf(job(PERMS_OIDC, "      - uses: ./.github/actions/setup-env\n        with:\n          cache: 'false'\n")) },
-      actions: { 'setup-env': SETUP_ENV },
+      actions: { '.github/actions/setup-env': SETUP_ENV },
     },
   ],
   [
     'a publishing job using setup-env with no cache input (safe default)',
-    { workflows: { 'w.yml': wf(job(PERMS_OIDC, '      - uses: ./.github/actions/setup-env\n')) }, actions: { 'setup-env': SETUP_ENV } },
+    { workflows: { 'w.yml': wf(job(PERMS_OIDC, '      - uses: ./.github/actions/setup-env\n')) }, actions: { '.github/actions/setup-env': SETUP_ENV } },
   ],
 ];
 

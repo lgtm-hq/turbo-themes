@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { analyze } from './helpers/ci-cache-safety/analyze';
 import {
-  analyzeFixture,
   analyzeOnDisk,
   CACHE_ACTION,
   chain,
@@ -26,8 +25,8 @@ import type { Findings, Repo } from './helpers/ci-cache-safety/types';
 
 /** n0 .. n5 each call the next composite; n6, seven deep, downloads the artifact. */
 const NESTED: Record<string, string> = Object.fromEntries([
-  ...[0, 1, 2, 3, 4, 5].map((i) => [`n${i}`, composite(useLocal(`./.github/actions/n${i + 1}`))]),
-  ['n6', composite(step('actions/download-artifact', { name: 'dist' }))],
+  ...[0, 1, 2, 3, 4, 5].map((i) => [`.github/actions/n${i}`, composite(useLocal(`./.github/actions/n${i + 1}`))]),
+  ['.github/actions/n6', composite(step('actions/download-artifact', { name: 'dist' }))],
 ]);
 const publishes = (uses: string): string => wf(job(PERMS_OIDC, useLocal(uses)));
 const hasCacheVia = (f: Findings, prefix: string): boolean => f.publishingCache.some((x) => x.startsWith(prefix));
@@ -37,10 +36,10 @@ describe('issue #1499: resolving local actions', () => {
     ['a download seven composites deep', { workflows: { 'w.yml': chain(useLocal('./.github/actions/n0')) }, actions: NESTED }],
     [
       'a composite that calls itself',
-      { workflows: { 'w.yml': chain(useLocal('./.github/actions/loop')) }, actions: { loop: composite(useLocal('./.github/actions/loop')) } },
+      { workflows: { 'w.yml': chain(useLocal('./.github/actions/loop')) }, actions: { '.github/actions/loop': composite(useLocal('./.github/actions/loop')) } },
     ],
-    ['a cache composite named ./.github/actions/./cache', { workflows: { 'w.yml': publishes('./.github/actions/./cache') }, actions: { cache: CACHE_ACTION } }],
-    ['a cache composite named ././.github/actions/cache', { workflows: { 'w.yml': publishes('././.github/actions/cache') }, actions: { cache: CACHE_ACTION } }],
+    ['a cache composite named ./.github/actions/./cache', { workflows: { 'w.yml': publishes('./.github/actions/./cache') }, actions: { '.github/actions/cache': CACHE_ACTION } }],
+    ['a cache composite named ././.github/actions/cache', { workflows: { 'w.yml': publishes('././.github/actions/cache') }, actions: { '.github/actions/cache': CACHE_ACTION } }],
     ['a cache composite outside .github/actions', { workflows: { 'w.yml': publishes('./tools/cache') }, actions: { 'tools/cache': CACHE_ACTION } }],
     ['a local action outside the repository', { workflows: { 'w.yml': publishes('./../elsewhere/cache') }, actions: {} }],
     [
@@ -48,12 +47,12 @@ describe('issue #1499: resolving local actions', () => {
       { workflows: { 'w.yml': wf(job(PERMS_OIDC, EXACT_CACHE.replace(/actions\/cache/g, 'ACTIONS/CACHE'))) }, actions: {} },
     ],
   ])('reports %s', (_name, repo) => {
-    expect(offenders(analyzeFixture(repo))).not.toEqual([]);
+    expect(offenders(analyze(repo))).not.toEqual([]);
   });
 
   test('accepts a noop composite named ./.github/actions/./noop', () => {
-    const repo = { workflows: { 'w.yml': chain(useLocal('./.github/actions/./noop')) }, actions: { noop: NOOP_ACTION } };
-    expect(offenders(analyzeFixture(repo))).toEqual([]);
+    const repo = { workflows: { 'w.yml': chain(useLocal('./.github/actions/./noop')) }, actions: { '.github/actions/noop': NOOP_ACTION } };
+    expect(offenders(analyze(repo))).toEqual([]);
   });
 
   test.each<[string, Repo, string]>([
@@ -64,7 +63,7 @@ describe('issue #1499: resolving local actions', () => {
     ],
     [
       'in a cycle',
-      { workflows: { 'w.yml': chain(useLocal('./.github/actions/loop')) }, actions: { loop: composite(useLocal('./.github/actions/loop')) } },
+      { workflows: { 'w.yml': chain(useLocal('./.github/actions/loop')) }, actions: { '.github/actions/loop': composite(useLocal('./.github/actions/loop')) } },
       'w.yml#pub: uses ./.github/actions/loop, which is part of a composite cycle',
     ],
     [
@@ -73,7 +72,7 @@ describe('issue #1499: resolving local actions', () => {
       'w.yml#j: uses ./../elsewhere/cache, which cannot be resolved to a local action in the repository',
     ],
   ])('lists a local action %s as unanalysable', (_name, repo, reason) => {
-    expect(analyzeFixture(repo).unanalysable).toEqual([reason]);
+    expect(analyze(repo).unanalysable).toEqual([reason]);
   });
 
   test.each([
