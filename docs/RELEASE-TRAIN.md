@@ -272,9 +272,13 @@ refreshes it. PRs not opened by the release bot from the expected branch into `m
 reported, never changed.
 
 **Recovery:** a no-op run needs no action. After `main-unstable` or `release-ambiguous`
-(once the tag exists), or if a change on `main` has no version PR, run the workflow with
-`workflow_dispatch`; it computes from the current `main`. If a duplicate version PR is
-still open for a version that has a tag, close it; never delete or move the tag.
+(once the tag exists), re-run the failed run ("Re-run failed jobs"). It starts from its
+original, non-release commit, moves to the current `main` and recomputes with the tags
+that now exist. Do not start a new `workflow_dispatch` run for this while `main` ends at
+a release commit: the release-commit guard skips that run and it ends green without
+opening a version PR. `workflow_dispatch` is the right tool only when the tip of `main`
+is an ordinary commit that has no version PR. If a duplicate version PR is still open
+for a version that has a tag, close it; never delete or move the tag.
 
 ### `.github/workflows/release-auto-tag.yml`
 

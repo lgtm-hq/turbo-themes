@@ -160,7 +160,7 @@ while :; do
       parent_version=$({ git cat-file blob "${MAIN_SHA}^1:VERSION" 2>/dev/null || true; } | tr -d '[:space:]')
       if [[ "${parent_version}" == "${released}" ]]; then
         earlier=$(git log -1 --format=%H "${MAIN_SHA}^1" -- VERSION)
-        detail="main is now the release commit ${MAIN_SHA} for v${released}, but ${earlier} already set VERSION ${released} and v${released} is not tagged, so it is ambiguous which commit will be tagged and whether ${BASE_SHA} ships in it. Nothing was published. Re-run the workflow once v${released} is tagged."
+        detail="main is now the release commit ${MAIN_SHA} for v${released}, but ${earlier} already set VERSION ${released} and v${released} is not tagged, so it is ambiguous which commit will be tagged and whether ${BASE_SHA} ships in it. Nothing was published. Re-run this failed run once v${released} is tagged; a new manual run from this release commit is skipped by the release guard."
         echo "::error title=Version PR not published (release-ambiguous)::${detail}"
         printf 'publish=false\nreason=release-ambiguous\nbenign_noop=false\ndetail=%s\n' "${detail}" >"${revalidate_out}"
         emit "${compute_out}" "${revalidate_out}"
