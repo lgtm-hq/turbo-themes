@@ -12,8 +12,8 @@
 #      (The signed commit also passes expected-head, so a move after this
 #      check is still refused server-side.)
 #   2. Compare each validated file's git blob SHA with the blob at the head
-#      SHA. Only files that differ (or are new) are committed. No diff means
-#      no commit and no token.
+#      SHA. Only files that differ are committed. A file that does not exist
+#      at the head SHA is refused. No diff means no commit and no token.
 #
 # Usage: renovate-theme-sync-plan.sh <validated-file-list>
 #
@@ -83,8 +83,15 @@ done <<<"$head_listing"
 changed=()
 while IFS= read -r path; do
   [[ -z "$path" ]] && continue
+  if [[ -z "${head_blobs[$path]:-}" ]]; then
+    # A sync only rewrites files that already exist. A new pack file is added
+    # by a person together with its importer, never by a dependency bump, so
+    # a path missing at the head is refused rather than signed and committed.
+    echo "::error::${path} does not exist at ${HEAD_SHA}; refusing to add new files" >&2
+    exit 1
+  fi
   local_sha="$(git hash-object --no-filters -- "$path")"
-  if [[ "${head_blobs[$path]:-}" != "$local_sha" ]]; then
+  if [[ "${head_blobs[$path]}" != "$local_sha" ]]; then
     echo "Changed: ${path}"
     changed+=("$path")
   fi

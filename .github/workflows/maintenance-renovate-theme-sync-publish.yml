@@ -42,6 +42,15 @@ name: Maintenance - Renovate Theme Sync (Publish)
 #   script, so a dependency that writes a changing value cannot cause a
 #   commit loop. Independently, no diff means no commit and no token.
 #
+# Limits: only existing synced files are updated; a path that does not exist
+#   at the head commit is refused. The commit carries the App's verified
+#   signature over content a dependency produced, so reviewers still read the
+#   synced-file diff. A re-run started by a person is refused (the triggering
+#   actor must be renovate[bot]); to retry, tick Renovate's rebase checkbox
+#   on the PR. Someone with push access to this repository can already run
+#   their own workflow with repository secrets; restricting the App secret to
+#   a protected environment is outside this change (#884 non-goal).
+#
 # Cache scope: this workflow uses no caches. The untrusted half runs under
 #   `pull_request`, whose cache scope is the PR's merge ref, which main never
 #   restores.
@@ -53,9 +62,10 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: renovate-theme-sync-publish-${{ github.event.workflow_run.head_branch }}
-  cancel-in-progress: true
+# Concurrency is set on the job, after its `if:` gate, and never cancels. At
+# workflow level an ungated run (a look-alike workflow or branch, or the skip
+# run that follows this workflow's own commit) would join the group and could
+# cancel a legitimate publish, including its token-revoke post step.
 
 jobs:
   publish:
@@ -70,6 +80,9 @@ jobs:
       (contains(github.event.workflow_run.head_branch, 'primer-primitives') ||
        contains(github.event.workflow_run.head_branch, 'catppuccin-palette') ||
        contains(github.event.workflow_run.head_branch, 'rose-pine-palette'))
+    concurrency:
+      group: renovate-theme-sync-publish-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:

@@ -618,14 +618,27 @@ describe('renovate-theme-sync-plan.sh', () => {
     expect(files).toEqual([]);
   });
 
-  test('commits only changed and new files', () => {
+  test('commits only the files that changed', () => {
     const { result, out, files } = plan({
       branchHead: HEAD_SHA,
-      headFiles: { [SYNCED]: 'export const flavors = ["old"];\n' },
+      headFiles: {
+        [SYNCED]: 'export const flavors = ["old"];\n',
+        'src/themes/packs/rose-pine.synced.ts': 'rose\n',
+      },
     });
     expect(result.status, result.stderr).toBe(0);
     expect(out).toContain('commit=true');
-    expect(files).toEqual([SYNCED, 'src/themes/packs/rose-pine.synced.ts']);
+    expect(files).toEqual([SYNCED]);
+  });
+
+  test('refuses a file that does not exist at the head commit', () => {
+    const { result, out } = plan({
+      branchHead: HEAD_SHA,
+      headFiles: { [SYNCED]: 'export const flavors = ["old"];\n' },
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('refusing to add new files');
+    expect(out).not.toContain('commit=true');
   });
 
   test('rejects a HEAD_SHA that is not a full commit SHA', () => {
