@@ -24,6 +24,9 @@ jobs:
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: block
+          # Default-branch cache scope (issue #1473): without sudo, code in
+          # this job cannot read the runner's Actions runtime token.
+          disable-sudo-and-containers: true
           allowed-endpoints: >
             api.github.com:443
             codeload.github.com:443
@@ -50,6 +53,13 @@ jobs:
         with:
           node-version: 22
           skip-ruby: true
+          # Exception to cache: 'false' (issue #1473). This job's allowlist has
+          # no npm registry: bun install runs offline from the Bun package
+          # download cache, restored by exact bun.lock key with no restore-keys
+          # and without node_modules. Bun does not re-verify cached packages,
+          # so the job still trusts that entry. Removing the exception needs
+          # registry.npmjs.org:443 here, or a build job without id-token.
+          cache: bun-packages
 
       - name: Build JS + generate types
         run: bun run build && bun run generate:all
