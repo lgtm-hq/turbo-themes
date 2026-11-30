@@ -95,11 +95,18 @@ a.btn-primary:focus-visible,
   background: color-mix(in srgb, var(--turbo-brand-primary) 10%, transparent);
 }
 
-/* Outline */
+/* Outline — transparent, so ink, border and focus ring sit on the page
+   surface. Raw brand-primary is not audited as text on that surface (1.79:1
+   in bulma-light); accent-link is (text level vs bg base/surface/overlay in
+   schema/contrast-pairs.json). Hover keeps the brand fill + its audited ink. */
 .btn-outline {
-  color: var(--turbo-brand-primary);
+  color: var(--turbo-accent-link, var(--turbo-brand-primary));
   background: transparent;
-  border: 2px solid var(--turbo-brand-primary);
+  border: 2px solid var(--turbo-accent-link, var(--turbo-brand-primary));
+}
+
+.btn-outline:focus-visible {
+  outline-color: var(--turbo-accent-link, var(--turbo-brand-primary));
 }
 
 .btn-outline:hover:not(:disabled) {
