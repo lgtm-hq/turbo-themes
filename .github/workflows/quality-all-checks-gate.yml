@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: MIT
+---
+name: Quality Check - All Checks Gate
+
+# One check, `gate / ✅ All Checks Passed`, that passes only when every OTHER
+# workflow run, check run (any app) and commit status on the head finished
+# success, skipped or neutral (#1269). Rulesets can only require named
+# contexts, so native auto-merge (Renovate) and the release bot's version PRs
+# merge once those named checks pass, even while others are pending; #1266
+# merged with a check still running. Requiring this one context makes every
+# merge wait for all checks.
+#
+# The logic lives in lgtm-ci's reusable-all-checks-gate.yml and
+# scripts/ci/actions/all-checks-gate.sh at the pinned SHA. Fail-closed:
+# - pending (queued, in progress, waiting, or a status still pending) keeps
+#   the gate waiting; still pending at the timeout fails it
+# - failure, cancelled, timed_out, action_required, startup_failure, stale
+#   and a missing conclusion fail it; a cancelled run passes only when a newer
+#   run of the same workflow file ran every job it left unfinished
+# - nothing else on the commit fails it (allow-empty is off)
+# - five API polls failing in a row fail it
+# - drafts fail at once (fail-on-draft); ready_for_review re-runs the gate
+# - a settle period after the last change catches late-starting workflows
+#
+# Keep this the only caller workflow in the repository, in its own file:
+# runs of this file are excluded so the gate never waits on itself, and any
+# other job in this file would go ungated (the gate fails if one exists).
+# A re-run of another check does not re-run the gate; re-run the gate after
+# the retried check has passed.
+
+'on':
+  pull_request:
+    # `edited`: PR - Title Validation re-runs on title edits.
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+  push:
+    # Evidence on main only; nothing is blocked on push.
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  # A newer event for the same PR replaces the gate run; the newest run's
+  # check is the one the ruleset reads.
+  group: all-checks-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    # Required context once the maintainer adds it: `gate / ✅ All Checks Passed`
+    # yamllint disable-line rule:line-length
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-all-checks-gate.yml@d9e2ca3a4a7646bf7b4a810567db65a781267ce6 # v0.116.5
+    with:
+      runner-image: ubuntu-26.04
+      # Longest PR path is CI build (45 min) then examples (15 min), plus
+      # queueing and the settle period.
+      timeout-minutes: 120
+      fail-on-draft: true
+      egress-policy: block
+      # No egress-preset: the reusable accepts only its github-results preset.
+    permissions:
+      # list the commit's workflow runs, including jobs still waiting on needs
+      actions: read
+      # read the commit's check runs from every app
+      checks: read
+      # tooling checkout
+      contents: read
+      # read commit statuses (CodeRabbit, Renovate stability-days, ...)
+      statuses: read

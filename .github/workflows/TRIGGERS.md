@@ -17,6 +17,7 @@ turbo-themes, their triggers, and purposes.
 | quality-theme-sync              | ✅          |             | ✅           |           |        |              |
 | quality-semantic-pr-title       |             |             | ✅           |           |        |              |
 | quality-validate-action-pinning | ✅          |             | ✅           |           |        |              |
+| quality-all-checks-gate         | ✅          |             | ✅           |           |        |              |
 | ai-review                       |             |             | ✅           |           |        |              |
 | deploy-pages                    |             |             |              |           | ✅     | ✅           |
 | release-version-pr              | ✅          |             |              |           | ✅     |              |
@@ -65,6 +66,30 @@ turbo-themes, their triggers, and purposes.
 
 **Triggers:** Pull requests (all), Merge queue, Manual  
 **Purpose:** Ensures all GitHub Actions use SHA pinning
+
+#### quality-all-checks-gate.yml
+
+**Triggers:** Pull requests (opened, edited, synchronize, reopened,
+ready_for_review), Merge queue, Push to main
+**Purpose:** One check, `gate / ✅ All Checks Passed`, that passes only when
+every other workflow run, check run (any app) and commit status on the head
+finished success, skipped or neutral (#1269). Calls lgtm-ci
+`reusable-all-checks-gate.yml`; the verdict logic and its tests live there.
+
+- Pending keeps the gate waiting; still pending after the 120-minute budget
+  fails it. Failed, cancelled, timed out, action required, stale and missing
+  conclusions fail it. A cancelled run passes only when a newer run of the
+  same workflow file ran every job it left unfinished.
+- An empty commit (no other check) fails; drafts fail at once and
+  `ready_for_review` re-runs the gate; five failed API polls in a row fail it.
+- After nothing is pending it waits a 60-second settle period, so a workflow
+  that starts late is still counted. A check that never starts at all cannot
+  be seen; the ruleset's named required checks still cover those.
+- Runs of this file are excluded, so the gate never waits on itself. Keep it
+  the only caller and the only job in its file.
+- Re-running another check does not re-run the gate: re-run the gate once the
+  retried check has passed.
+- On main the run is evidence only; nothing is blocked on push.
 
 #### ai-review.yml
 
