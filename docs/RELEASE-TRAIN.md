@@ -301,8 +301,11 @@ and missing ones are uploaded. Do not use "Re-run all jobs" once SBOM files are
 attached: it generates new SBOMs with different bytes, and the upload fails without
 changing the release. To replace a release's SBOMs on purpose, delete the six SBOM
 assets (`gh release delete-asset <tag> <name>`) and then "Re-run all jobs" on the tag's
-original run. [TRIGGERS.md](../.github/workflows/TRIGGERS.md#release-publish-pryml) has
-the details, including incomplete assets left by a failed upload.
+original run. Both re-runs are possible only for 30 days after the run, while GitHub
+still allows re-runs and still keeps the SBOM artifact; after that a manual run with the
+tag is the only route.
+[TRIGGERS.md](../.github/workflows/TRIGGERS.md#release-publish-pryml) has the details,
+including incomplete assets left by a failed upload.
 
 ### `.github/workflows/publish-python.yml`
 

@@ -305,6 +305,14 @@ the now empty slots. Do not set `replace-existing-assets: true` in the workflow:
 before uploading its replacement, so a failed upload leaves the release without it, and
 every later full re-run would replace verified files without review.
 
+**Limits on both recoveries:** GitHub allows a run to be re-run for 30 days after it
+first ran, and "Re-run failed jobs" also needs the `sbom` job's artifact, which is kept
+for 30 days. After that neither re-run is possible. The only route left is a manual
+run of the workflow with the tag as input (`workflow_dispatch`): it generates and
+signs new SBOMs under that run's own ref and commit, not the tag push's, and rewrites
+the release body so its `cosign` command matches. Delete the six assets first if the
+release already has them.
+
 **If a post-upload SBOM check fails:** the uploaded files stay attached; nothing
 deletes release assets automatically. The run is red at `🔎 Verify SBOM Release
 Assets` or `🔏 Verify SBOM Signatures`, and its log names each failing asset. Compare
