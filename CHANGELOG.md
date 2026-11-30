@@ -10,6 +10,12 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 - TBD
 
+## [0.44.109] - 2026-11-30
+
+### 🤖 Internal
+
+- Stop restoring cached node\_modules in jobs that hold credentials (#1496)
+
 ## [0.44.108] - 2026-11-30
 
 ### 🐛 Fixed
