@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stage the regenerated *.synced.ts files for upload by the untrusted
-# `generate` job of .github/workflows/maintenance-renovate-theme-sync.yml.
+# generate workflow, .github/workflows/maintenance-renovate-theme-sync-generate.yml.
 #
 # Copies src/themes/packs/*.synced.ts from the head checkout into an empty
 # staging directory, keeping the repo-relative layout so the artifact's entry

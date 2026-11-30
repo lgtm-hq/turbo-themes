@@ -275,15 +275,16 @@ allowed-endpoints: >
 
 ### Renovate Theme Sync Workflow
 
-`maintenance-renovate-theme-sync.yml` runs two jobs on separate runners (issue
-#884). Each has its own block-mode allowlist.
+Two workflows (issue #884), each with its own block-mode allowlist:
+`maintenance-renovate-theme-sync-generate.yml` (untrusted, `pull_request`) and
+`maintenance-renovate-theme-sync-publish.yml` (trusted, `workflow_run`).
 
 ```yaml
 # generate (untrusted: runs PR-head code, no secrets, sudo and containers off)
 allowed-endpoints: >
   github.com:443 registry.npmjs.org:443 release-assets.githubusercontent.com:443
 
-# publish (trusted: base-branch scripts only, mints the App token)
+# publish (trusted: main's scripts only, mints the App token)
 allowed-endpoints: >
   api.github.com:443 github.com:443
 ```
@@ -298,10 +299,11 @@ allowed-endpoints: >
   as never contacted: `api.github.com`, `bun.sh`, `codeload.github.com`,
   `npmjs.org`, `objects.githubusercontent.com`,
   `pkg-containers.githubusercontent.com`, `raw.githubusercontent.com`.
-- publish: base-branch checkout (`github.com`), artifact download, read-only
-  branch/contents lookups, App token minting and the `createCommitOnBranch`
-  mutation (`api.github.com`). No package registries: nothing is installed or run
-  from the PR.
+- publish: checkout of main (`github.com`); the pull request, run artifact and
+  branch/contents lookups, the cross-run artifact download, App token minting and
+  the signed-commit GraphQL call (`api.github.com`; artifact storage is a GitHub
+  Actions endpoint that harden-runner allows itself). No package registries:
+  nothing is installed or run from the PR.
 
 ### Deploy Pages Workflows
 

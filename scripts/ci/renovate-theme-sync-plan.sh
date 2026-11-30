@@ -1,27 +1,27 @@
 #!/usr/bin/env bash
 # Decide whether the trusted `publish` job of
-# .github/workflows/maintenance-renovate-theme-sync.yml should commit.
+# .github/workflows/maintenance-renovate-theme-sync-publish.yml should commit.
 #
 # Inputs are the validated files written by renovate_theme_sync_extract.py
-# and the head SHA from the pull_request_target event payload (never from the
+# and the head SHA from the workflow_run event payload (never from the
 # artifact). Uses only read-only API calls with the job's GITHUB_TOKEN; the
 # App token is minted later, and only when this script says to commit.
 #
-#   1. If the PR branch head is no longer the event's head SHA, skip: a newer
+#   1. If the PR branch head is no longer the run's head SHA, skip: a newer
 #      push started its own run, which regenerates from the new head.
 #      (The signed commit also passes expected-head, so a move after this
 #      check is still refused server-side.)
 #   2. Compare each validated file's git blob SHA with the blob at the head
 #      SHA. Only files that differ (or are new) are committed. No diff means
-#      no commit, so the run triggered by our own commit ends here.
+#      no commit and no token.
 #
 # Usage: renovate-theme-sync-plan.sh <validated-file-list>
 #
 # Environment:
 #   GH_TOKEN     - read-only token (the job's GITHUB_TOKEN)
 #   REPOSITORY   - owner/repo (github.repository)
-#   BRANCH       - PR head branch (github.event.pull_request.head.ref)
-#   HEAD_SHA     - github.event.pull_request.head.sha
+#   BRANCH       - PR head branch (github.event.workflow_run.head_branch)
+#   HEAD_SHA     - github.event.workflow_run.head_sha
 #   GITHUB_OUTPUT - receives commit=true|false and a multi-line files output
 #
 # Paths in the list are read relative to the current directory.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Validate and extract the theme-sync artifact in the trusted publish job.
 
-Used by .github/workflows/maintenance-renovate-theme-sync.yml. The artifact
+Used by .github/workflows/maintenance-renovate-theme-sync-publish.yml. The artifact
 is produced by the untrusted ``generate`` job, which runs code from the pull
 request head, so its contents are attacker-controlled data. The publish job
 downloads it as a raw zip (``skip-decompress``) and this script is the only
