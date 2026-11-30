@@ -296,15 +296,22 @@ Tag-triggered PyPI publish. The `build` job builds the wheel and sdist without a
 publishing identity; the `publish` job verifies them and uploads them with trusted
 publishing from the protected `pypi` environment.
 
-Each PyPI publish waits for a required reviewer of that environment and then a 5-minute
-timer. To approve, open the run in the Actions tab, choose **Review deployments**,
-select `pypi` and **Approve and deploy**. Until someone approves, nothing is uploaded to
-PyPI; the npm publish and GitHub release run in `release-publish-pr.yml` and do not wait
-for it. If nobody approves, GitHub cancels the run at its 35-day run limit, which counts
-time spent waiting for approval; a rejection fails the job at once. To publish that
-version afterwards, re-run the `publish` job ("Re-run failed jobs") within 30 days of
-the original run: it reuses the sealed build artifact and needs approval again. After
-that, run `publish-python.yml` manually on the tag, which rebuilds.
+Each PyPI publish needs two things before the `publish` job starts: approval by a
+required reviewer of that environment, and a 5-minute wait timer. The timer runs from
+the moment the job is triggered, not from the approval, so an approval given after five
+minutes starts the job at once. To approve, open the run in the Actions tab, choose
+**Review deployments**, select `pypi` and **Approve and deploy**. Until someone
+approves, nothing is uploaded to PyPI; the npm publish and GitHub release run in
+`release-publish-pr.yml` and do not wait for it.
+
+A rejection fails the job at once. Without an answer, GitHub fails the waiting job after
+30 days, its limit for an environment approval. Recovery depends on when you come back:
+
+- Within 30 days of the original run (for example after a rejection): re-run the
+  `publish` job ("Re-run failed jobs"). It reuses the sealed build artifact and asks for
+  approval again.
+- After that, which includes every run that expired waiting: run `publish-python.yml`
+  manually on the tag. It rebuilds and asks for approval again.
 
 ### `.github/workflows/publish-npm-test.yml`
 
