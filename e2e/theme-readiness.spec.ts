@@ -138,22 +138,22 @@ test.describe('Theme readiness fails closed', () => {
   });
 
   /*
-   * Expected failure until #1427: under Noir, `body` background and text and
-   * the section headings keep Noir's fixed colours instead of following the
-   * theme, so readiness cannot assert them yet. When #1427 lands this test
-   * starts passing, Playwright reports "expected to fail, but passed", and
-   * these assertions should move into `inspectThemeApplication`.
+   * Once readiness passes, `body` background and text and the section
+   * headings follow the theme (#1427). Under Noir they kept fixed colours,
+   * which is why this ran as an expected failure until #1427 landed. Moving
+   * these checks into `inspectThemeApplication` is a separate change.
    */
-  test('body and headings follow the theme (expected to fail until #1427)', async ({ page }) => {
-    test.fail(true, 'body and headings do not follow the theme under Noir yet (#1427)');
+  test('body and headings follow the theme', async ({ page }) => {
     await serveThemeCssWithoutExternalImports(page);
     await page.goto('/');
     await clickThemeOption(page, TARGET);
     await waitForThemeApplied(page, TARGET);
 
-    // bulma-light: --turbo-bg-base #ffffff, --turbo-text-primary #363636.
+    // bulma-light: --turbo-bg-base #ffffff, --turbo-text-primary #363636,
+    // --turbo-heading-h2 #485fc7. Plain headings take their heading token
+    // (#1427); the first h2 on home has no display override.
     await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(255, 255, 255)', { timeout: 1000 });
     await expect(page.locator('body')).toHaveCSS('color', 'rgb(54, 54, 54)', { timeout: 1000 });
-    await expect(page.locator('h2').first()).toHaveCSS('color', 'rgb(54, 54, 54)', { timeout: 1000 });
+    await expect(page.locator('h2').first()).toHaveCSS('color', 'rgb(72, 95, 199)', { timeout: 1000 });
   });
 });

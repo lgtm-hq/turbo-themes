@@ -93,12 +93,10 @@ html[data-design='noir'] body {
   font-family: var(--font-body);
   font-size: 1rem;
   line-height: 1.6;
-  color: var(--noir-text-primary);
-  background-color: var(--noir-bg-base);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  /* No color/background transition: theme swaps would otherwise animate
-     through a mid-flight blend that fails WCAG AA under axe. */
+  /* Page surface and ink come from the theme tokens in site.css (#1427);
+     only the fixed header and footer below still use Noir colours (#775). */
 }
 
 html[data-design='noir'] h1,
@@ -109,7 +107,7 @@ html[data-design='noir'] .page-title {
   font-weight: 900;
   line-height: 1.1;
   letter-spacing: -0.03em;
-  color: var(--noir-text-primary);
+  /* Heading ink comes from the theme tokens in site.css (#1427). */
 }
 
 html:root h1,
@@ -256,7 +254,8 @@ html[data-design='noir'] .header .nav-dropdown-trigger {
   border: none;
   border-radius: var(--radius-md);
   cursor: pointer;
-  /* No color/background transition — see the body rule above. */
+  /* No color/background transition: theme swaps would otherwise animate
+     through a mid-flight blend that fails WCAG AA under axe. */
 }
 
 html[data-design='noir'] .header .nav-link:hover,
