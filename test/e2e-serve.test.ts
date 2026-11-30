@@ -137,7 +137,15 @@ describe.each([
     stopGroup(server, 'SIGTERM');
     const { code, signal } = await exited(server);
     expect(code !== null || signal !== null).toBe(true);
-    expect(await tryFetch(url), 'port still served after SIGTERM').toBeUndefined();
+    // The wrapper can exit a moment before the server has finished closing,
+    // so give the port a short, bounded time to go quiet.
+    const deadline = Date.now() + 5_000;
+    let stillServing = await tryFetch(url);
+    while (stillServing !== undefined && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      stillServing = await tryFetch(url);
+    }
+    expect(stillServing, 'port still served 5 s after SIGTERM').toBeUndefined();
   }, 60_000);
 });
 
