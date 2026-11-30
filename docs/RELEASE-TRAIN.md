@@ -241,15 +241,22 @@ Creates the version bump PR after `main` changes pass the quality and build gate
 
 Publication is revalidated against the remote, not against the run's own checkout
 (#1227). `scripts/ci/prepare-version-pr.sh` computes the version, regenerates the
-artifacts and revalidates them (`scripts/ci/revalidate-version-pr.sh`) as one unit. If
-`main` moved meanwhile, it moves the checkout to the current `main` and runs the unit
-again, up to three times; if `main` is still moving after that, the job fails
-(`main-unstable`). Publication is skipped, with the reason in the job summary, when:
+artifacts and revalidates them (`scripts/ci/revalidate-version-pr.sh`) as one unit. A
+moved `main` is checked before anything else. If `main` moved, the script resets the
+checkout to the current `main`, removes the old base's ignored build output (keeping
+`node_modules` only when `bun.lock` and the `package.json` files are unchanged,
+otherwise reinstalling), and runs the unit again, up to three times; if `main` is still
+moving after that, the job fails (`main-unstable`). The app token reaches these scripts
+as `RELEASE_GH_TOKEN` and is removed from the environment before any compute, build or
+install command runs; only the remote reads and `gh` calls receive it. Publication is
+skipped, with the reason in the job summary, when:
 
 - `v<next>` is already tagged, or `main`'s `VERSION` already carries it
   (`already-tagged`, `already-released`);
-- `main` now ends in a release commit (`released-at-tip`): auto-tag tags that commit, so
-  every change before it ships in that release;
+- `main` now ends in a release commit whose tag is not created yet or already points at
+  it (`released-at-tip`): every change before it ships in that release. If the tag
+  already exists on another commit (a late duplicate release commit, #1226), nothing
+  will tag this one, so the version is recomputed from it instead;
 - the open PR from `release/version-<next>` into `main` already holds the same tree on
   the same base (`equivalent-pr-open`). Review and auto-merge are still ensured on it.
 

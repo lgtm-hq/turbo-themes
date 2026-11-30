@@ -16,20 +16,31 @@
 #   RELEASE_BOT_LOGIN  Author login of version PRs as gh reports it
 #                      (default: app/lgtm-release-bot)
 #   GITHUB_REPOSITORY  owner/repo for gh
-#   GH_TOKEN           Optional. When set, git requests to https://github.com/
-#                      authenticate with it through environment config, so the
-#                      token never appears in argv or in the remote URL. The
-#                      workflow checks out with persist-credentials disabled.
+#   RELEASE_GH_TOKEN   Optional token for remote git reads and gh calls.
+#
+# Token handling: sourcing this file moves RELEASE_GH_TOKEN into an
+# unexported shell variable and removes RELEASE_GH_TOKEN, GH_TOKEN and
+# GITHUB_TOKEN from the environment. From then on no child process sees a
+# token unless it is handed one explicitly: release_git and release_gh pass
+# it to their single git/gh invocation, and release_token_env hands it to a
+# sibling script that sources this file again. Build, compute and install
+# commands therefore run without it by construction, not by remembering to
+# strip it. For git, the token goes in an environment config header, never
+# in argv or a remote URL.
+
+_release_token="${RELEASE_GH_TOKEN:-}"
+declare +x _release_token
+unset RELEASE_GH_TOKEN GH_TOKEN GITHUB_TOKEN
 
 RELEASE_REMOTE="${RELEASE_REMOTE:-origin}"
 RELEASE_BOT_LOGIN="${RELEASE_BOT_LOGIN:-app/lgtm-release-bot}"
 RELEASE_VERSION_PATTERN='^[0-9]+\.[0-9]+\.[0-9]+$'
 
-# Run git with a GitHub auth header when GH_TOKEN is available.
+# Run git, with a GitHub auth header for this one call when a token is set.
 release_git() {
-  if [[ -n "${GH_TOKEN:-}" ]]; then
+  if [[ -n "${_release_token}" ]]; then
     local basic
-    basic=$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 | tr -d '\n')
+    basic=$(printf 'x-access-token:%s' "${_release_token}" | base64 | tr -d '\n')
     GIT_CONFIG_COUNT=1 \
       GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
       GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${basic}" \
@@ -37,6 +48,20 @@ release_git() {
   else
     git "$@"
   fi
+}
+
+# Run gh with the token for this one call.
+release_gh() {
+  if [[ -n "${_release_token}" ]]; then
+    GH_TOKEN="${_release_token}" gh "$@"
+  else
+    gh "$@"
+  fi
+}
+
+# Run a sibling release script (one that sources this file) with the token.
+release_with_token() {
+  RELEASE_GH_TOKEN="${_release_token}" "$@"
 }
 
 # Fail unless <version> is a plain X.Y.Z release version.
@@ -86,6 +111,21 @@ release_fetch_branch() {
 release_remote_tag_exists() {
   local version="$1"
   release_remote_ref_exists "refs/tags/v${version}"
+}
+
+# Print the commit tag v<version> points at on the remote (peeled for an
+# annotated tag), or nothing when the tag does not exist. Fails when the
+# remote cannot be read; call as `c=$(release_remote_tag_commit v) || exit 1`.
+release_remote_tag_commit() {
+  local version="$1" listing
+  listing=$(release_git ls-remote "${RELEASE_REMOTE}" "refs/tags/v${version}*") || {
+    echo "❌ Could not read tag v${version} from ${RELEASE_REMOTE}" >&2
+    return 1
+  }
+  awk -v plain="refs/tags/v${version}" -v peeled="refs/tags/v${version}^{}" '
+    $2 == peeled { found = $1; is_peeled = 1 }
+    $2 == plain && !is_peeled { found = $1 }
+    END { if (found != "") print found }' <<<"${listing}"
 }
 
 # Print the VERSION file of the fetched remote main. Fails (non-zero, message
@@ -144,7 +184,7 @@ release_version_shipped() {
 # result; more than one match is an error.
 release_open_version_pr() {
   local branch="$1" json matches count
-  json=$(gh pr list \
+  json=$(release_gh pr list \
     --repo "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}" \
     --base main \
     --head "${branch}" \
@@ -173,7 +213,7 @@ release_open_version_pr() {
 
 # Read PR <number> into RELEASE_PR_JSON. Exits when it cannot be read.
 release_read_pr() {
-  RELEASE_PR_JSON=$(gh pr view "$1" \
+  RELEASE_PR_JSON=$(release_gh pr view "$1" \
     --repo "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}" \
     --json number,state,author,headRefName,baseRefName,isCrossRepository,autoMergeRequest) || {
     echo "❌ Could not read PR #$1" >&2

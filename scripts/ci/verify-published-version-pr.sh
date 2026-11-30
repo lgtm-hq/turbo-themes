@@ -30,7 +30,7 @@
 #   EXPECTED_BASE_SHA  Required. Base that revalidation approved
 #   RELEASE_BRANCH     Default: release/version-$NEXT_VERSION
 #   GITHUB_REPOSITORY  owner/repo for gh
-#   GH_TOKEN           Token for gh and git reads
+#   RELEASE_GH_TOKEN   Token for gh and git reads (see release-state-lib.sh)
 #
 # Outputs (GITHUB_OUTPUT): own, closed, stale, ready, detail
 
@@ -77,7 +77,7 @@ if release_version_shipped "${NEXT_VERSION}"; then
   fi
   detail="v${NEXT_VERSION} has shipped (${RELEASE_SHIPPED_REASON}), so PR #${PR_NUMBER} is a duplicate. Closed."
   echo "::warning title=Duplicate version PR closed::${detail}"
-  gh pr close "${PR_NUMBER}" \
+  release_gh pr close "${PR_NUMBER}" \
     --repo "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}" \
     --comment "Closing automatically: v${NEXT_VERSION} has shipped (${RELEASE_SHIPPED_REASON}), so this bump is a duplicate (#1227). The next change on main opens a fresh version PR."
   finish true false false "${detail}"
@@ -86,7 +86,7 @@ fi
 if [[ "${PARENT}" != "${EXPECTED_BASE_SHA}" || "${MAIN_SHA}" != "${EXPECTED_BASE_SHA}" ]]; then
   detail="PR #${PR_NUMBER} is built on ${PARENT}; it was validated on ${EXPECTED_BASE_SHA} and main is now ${MAIN_SHA}. Its artifacts may not match main, so it must not merge as is; the run for the current main recomputes it."
   if [[ "${OWN}" == "true" ]] && release_pr_auto_merge_enabled; then
-    gh pr merge "${PR_NUMBER}" \
+    release_gh pr merge "${PR_NUMBER}" \
       --repo "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}" \
       --disable-auto
     release_read_pr "${PR_NUMBER}"

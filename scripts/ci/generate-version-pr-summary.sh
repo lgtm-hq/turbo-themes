@@ -30,15 +30,17 @@ published_notes() {
       echo "❌ **Not published (main-unstable)** — main kept moving while v${NEXT_VERSION} was computed."
       echo ""
       echo "${REVALIDATE_DETAIL:-}"
+    elif [ "${PUBLISHED_CLOSED:-}" = "true" ]; then
+      # Checked before the no-op branch: an equivalent PR found by a no-op
+      # can still be closed as a duplicate by the post-publication check.
+      echo "⏭️ **Closed duplicate** — v${NEXT_VERSION} has shipped, so its version PR was closed."
+      echo ""
+      echo "${PUBLISHED_DETAIL:-}"
     elif [ "${PUBLISH:-}" = "false" ]; then
       echo "⏭️ **No-op (${REVALIDATE_REASON:-unknown})** — v${NEXT_VERSION} was not published."
       echo ""
       echo "${REVALIDATE_DETAIL:-}"
       published_notes
-    elif [ "${PUBLISHED_CLOSED:-}" = "true" ]; then
-      echo "⏭️ **Closed duplicate** — v${NEXT_VERSION} shipped while its PR was being published."
-      echo ""
-      echo "${PUBLISHED_DETAIL:-}"
     elif [ "${SKIPPED_MERGE_QUEUE:-}" = "true" ]; then
       echo "⏭️ **Skipped** — release branch for v${NEXT_VERSION} is already in the merge queue."
       echo ""

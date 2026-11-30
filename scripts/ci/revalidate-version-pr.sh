@@ -9,10 +9,12 @@
 # PR for a version that had already shipped. This script re-reads the remote
 # and allows publication only when the computation is still current:
 #
+#   stale-base          main moved since the base           -> no-op here;
+#                       prepare-version-pr.sh recomputes on the new main.
+#                       Checked first: the outcomes below only hold for the
+#                       main the version was computed on.
 #   already-tagged      tag v<NEXT_VERSION> exists          -> no-op
 #   already-released    main's VERSION is at/past it        -> no-op
-#   stale-base          main moved since the base           -> no-op here;
-#                       prepare-version-pr.sh recomputes on the new main
 #   stale-candidate     the branch about to be pushed is not built directly
 #                       on the base                          -> no-op
 #   equivalent-pr-open  the open version PR into main already has this exact
@@ -39,7 +41,7 @@
 #                      untracked, non-ignored files), as create-pull-request
 #                      will commit it.
 #   GITHUB_REPOSITORY  owner/repo for gh
-#   GH_TOKEN           Token for gh and for git reads (see release-state-lib.sh)
+#   RELEASE_GH_TOKEN   Token for gh and git reads (see release-state-lib.sh)
 #
 # Outputs (GITHUB_OUTPUT): publish, reason, detail, benign_noop, base_sha,
 # main_sha and, when they apply, existing_pr and equivalent_pr.
@@ -108,21 +110,21 @@ MAIN_SHA=$(release_fetch_main)
 release_output base_sha "${BASE_SHA}"
 release_output main_sha "${MAIN_SHA}"
 
+# A moved main is checked first: every other outcome, including the no-ops,
+# only holds for the main the version was computed on. Accepting "already
+# tagged" for an old base would end a re-run green while changes that landed
+# after that release are never computed.
+if [[ "${MAIN_SHA}" != "${BASE_SHA}" ]]; then
+  finish false stale-base "main moved from ${BASE_SHA} to ${MAIN_SHA} while v${NEXT_VERSION} was being computed. The artifacts are stale and were not pushed."
+fi
+
 if release_remote_tag_exists "${NEXT_VERSION}"; then
   finish false already-tagged "v${NEXT_VERSION} is already tagged, so it has shipped. Nothing to publish."
 fi
 
 MAIN_VERSION=$(release_main_version) || exit 1
 if release_version_not_newer "${NEXT_VERSION}" "${MAIN_VERSION}"; then
-  included=""
-  if git merge-base --is-ancestor "${BASE_SHA}" "${MAIN_SHA}"; then
-    included=" ${BASE_SHA} is an ancestor of main ${MAIN_SHA}, so its changes are in that release."
-  fi
-  finish false already-released "main already carries VERSION ${MAIN_VERSION}, so v${NEXT_VERSION} has been released (its tag may still be on the way).${included} Nothing to publish."
-fi
-
-if [[ "${MAIN_SHA}" != "${BASE_SHA}" ]]; then
-  finish false stale-base "main moved from ${BASE_SHA} to ${MAIN_SHA} while v${NEXT_VERSION} was being computed. The artifacts are stale and were not pushed."
+  finish false already-released "main (${MAIN_SHA}) already carries VERSION ${MAIN_VERSION}, so v${NEXT_VERSION} has been released (its tag may still be on the way). Nothing to publish."
 fi
 
 if [[ -n "${CANDIDATE_REF:-}" ]]; then

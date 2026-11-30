@@ -16,9 +16,14 @@
 #   already-tagged / already-released / equivalent-pr-open
 #                                  -> publish=false (benign)
 #   no bump needed on current main -> bump_needed=false
-#   main tip is a release commit   -> publish=false, reason released-at-tip.
-#                                     Auto-tag tags that commit, so every
-#                                     change before it ships in that release.
+#   main tip is a release commit whose tag is absent (auto-tag will tag
+#   this commit) or already on this commit
+#                                  -> publish=false, reason released-at-tip.
+#                                     Every change before it ships in that
+#                                     release. If the tag exists on another
+#                                     commit (a late duplicate release commit,
+#                                     #1226), nothing tags this one, so the
+#                                     version is recomputed from here.
 #   main still moving after MAX_ATTEMPTS
 #                                  -> exit 1 (red), reason main-unstable
 #
@@ -26,8 +31,12 @@
 #   MAX_ATTEMPTS    Units to run before giving up (default: 3)
 #   COMPUTE_CMD     Default: node scripts/ci/compute-next-version.mjs
 #   REGENERATE_CMD  Default: ./scripts/ci/regenerate-release-artifacts.sh
-#   INSTALL_CMD     Run after moving to a main with a different bun.lock
-#                   (default: bun install --frozen-lockfile)
+#   INSTALL_CMD     Run after moving to a main with a different bun.lock or
+#                   package.json (default: bun install --frozen-lockfile)
+#   RELEASE_GH_TOKEN  Token for remote reads and gh. release-state-lib.sh
+#                   removes it from the environment on source, so the
+#                   compute, regenerate and install commands never see it;
+#                   only revalidate-version-pr.sh is handed it explicitly.
 #   plus everything revalidate-version-pr.sh and release-state-lib.sh read.
 #
 # Outputs (GITHUB_OUTPUT): compute-next-version.mjs outputs for the final
@@ -87,7 +96,7 @@ while :; do
       NEXT_VERSION="$(read_output "${compute_out}" next_version)" \
       RELEASE_BRANCH="release/version-$(read_output "${compute_out}" next_version)" \
       CANDIDATE_REF="" \
-      "${SCRIPT_DIR}/revalidate-version-pr.sh"
+      release_with_token "${SCRIPT_DIR}/revalidate-version-pr.sh"
     reason=$(read_output "${revalidate_out}" reason)
     MAIN_SHA=$(read_output "${revalidate_out}" main_sha)
   else
@@ -112,23 +121,46 @@ while :; do
   fi
 
   echo "🔁 main moved from ${BASE_SHA} to ${MAIN_SHA}; recomputing on the current main."
+  deps_changed=false
+  if ! git diff --quiet "${BASE_SHA}" "${MAIN_SHA}" -- bun.lock package.json ':(glob)**/package.json'; then
+    deps_changed=true
+  fi
   git reset --quiet --hard "${MAIN_SHA}"
-  git clean --quiet -fd
+  # Remove untracked and ignored output of the old base (dist, generated
+  # theme CSS, caches) so nothing built on it survives into this attempt.
+  # Installed dependencies are kept only while the lockfile and manifests are
+  # unchanged; otherwise they go too and are reinstalled below.
+  if [[ "${deps_changed}" == "true" ]]; then
+    git clean --quiet -ffdx
+  else
+    git clean --quiet -ffdx -e node_modules
+  fi
   # New tags only; an existing local tag is never overwritten (no '+').
   release_git fetch --quiet "${RELEASE_REMOTE}" 'refs/tags/*:refs/tags/*' >&2
 
   if [[ "$(git log -1 --format=%s "${MAIN_SHA}")" =~ ^chore\(release\): ]]; then
     released=$(release_main_version) || exit 1
-    detail="main is now the release commit ${MAIN_SHA} for v${released}. Auto-tag tags that commit, so every change before it, including ${BASE_SHA}, ships in v${released}. Nothing to publish."
-    echo "::notice title=Version PR not published (released-at-tip)::${detail}"
-    printf 'bump_needed=true\nnext_version=%s\n' "${released}" >"${compute_out}"
-    printf 'publish=false\nreason=released-at-tip\nbenign_noop=true\ndetail=%s\nbase_sha=%s\nmain_sha=%s\n' \
-      "${detail}" "${MAIN_SHA}" "${MAIN_SHA}" >"${revalidate_out}"
-    emit "${compute_out}" "${revalidate_out}"
-    exit 0
+    tag_commit=$(release_remote_tag_commit "${released}") || exit 1
+    if [[ -z "${tag_commit}" || "${tag_commit}" == "${MAIN_SHA}" ]]; then
+      if [[ -z "${tag_commit}" ]]; then
+        detail="main is now the release commit ${MAIN_SHA} for v${released}, which is not tagged yet; auto-tag tags this commit, so every change before it, including ${BASE_SHA}, ships in v${released}. Nothing to publish."
+      else
+        detail="main is now the release commit ${MAIN_SHA}, already tagged v${released}; every change before it, including ${BASE_SHA}, shipped in v${released}. Nothing to publish."
+      fi
+      echo "::notice title=Version PR not published (released-at-tip)::${detail}"
+      printf 'bump_needed=true\nnext_version=%s\n' "${released}" >"${compute_out}"
+      printf 'publish=false\nreason=released-at-tip\nbenign_noop=true\ndetail=%s\nbase_sha=%s\nmain_sha=%s\n' \
+        "${detail}" "${MAIN_SHA}" "${MAIN_SHA}" >"${revalidate_out}"
+      emit "${compute_out}" "${revalidate_out}"
+      exit 0
+    fi
+    # The tag exists elsewhere (#1226 pattern: a late duplicate release
+    # commit). Auto-tag skips it, so changes before it are not in any tag
+    # yet. Recompute from here with the freshly fetched tags.
+    echo "ℹ️ ${MAIN_SHA} is a release commit for v${released}, but that tag is on ${tag_commit}; recomputing."
   fi
 
-  if ! git diff --quiet "${BASE_SHA}" "${MAIN_SHA}" -- bun.lock; then
+  if [[ "${deps_changed}" == "true" ]]; then
     bash -c "${INSTALL_CMD}"
   fi
   attempt=$((attempt + 1))

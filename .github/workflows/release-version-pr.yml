@@ -156,7 +156,9 @@ jobs:
         if: steps.guard.outputs.is_release != 'true'
         id: version
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          # Dedicated name: release-state-lib.sh moves it out of the
+          # environment, so compute, regenerate and install never see it.
+          RELEASE_GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: ./scripts/ci/prepare-version-pr.sh
 
       - name: Create or update version PR
@@ -188,7 +190,7 @@ jobs:
           steps.version.outputs.bump_needed == 'true' &&
           steps.create_pr.outcome == 'failure'
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          RELEASE_GH_TOKEN: ${{ steps.app-token.outputs.token }}
           NEXT_VERSION: ${{ steps.version.outputs.next_version }}
           RELEASE_BRANCH: release/version-${{ steps.version.outputs.next_version }}
           EXPECTED_BASE_SHA: ${{ steps.version.outputs.base_sha }}
@@ -228,10 +230,11 @@ jobs:
         if: >-
           steps.create_pr.outputs.pull-request-number != '' ||
           steps.push_retry.outputs.pull-request-number != '' ||
+          steps.revalidate_retry.outputs.equivalent_pr != '' ||
           steps.version.outputs.equivalent_pr != ''
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          PR_NUMBER: ${{ steps.create_pr.outputs.pull-request-number || steps.push_retry.outputs.pull-request-number || steps.version.outputs.equivalent_pr }}
+          RELEASE_GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR_NUMBER: ${{ steps.create_pr.outputs.pull-request-number || steps.push_retry.outputs.pull-request-number || steps.revalidate_retry.outputs.equivalent_pr || steps.version.outputs.equivalent_pr }}
           NEXT_VERSION: ${{ steps.version.outputs.next_version }}
           RELEASE_BRANCH: release/version-${{ steps.version.outputs.next_version }}
           EXPECTED_BASE_SHA: ${{ steps.version.outputs.base_sha }}
@@ -243,14 +246,14 @@ jobs:
           steps.verify_published.outputs.closed != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          PR_NUMBER: ${{ steps.create_pr.outputs.pull-request-number || steps.push_retry.outputs.pull-request-number || steps.version.outputs.equivalent_pr }}
+          PR_NUMBER: ${{ steps.create_pr.outputs.pull-request-number || steps.push_retry.outputs.pull-request-number || steps.revalidate_retry.outputs.equivalent_pr || steps.version.outputs.equivalent_pr }}
         run: ./scripts/ci/request-codeowner-review.sh
 
       - name: Enable auto-merge
         if: steps.verify_published.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          PR_NUMBER: ${{ steps.create_pr.outputs.pull-request-number || steps.push_retry.outputs.pull-request-number || steps.version.outputs.equivalent_pr }}
+          PR_NUMBER: ${{ steps.create_pr.outputs.pull-request-number || steps.push_retry.outputs.pull-request-number || steps.revalidate_retry.outputs.equivalent_pr || steps.version.outputs.equivalent_pr }}
         run: gh pr merge "${PR_NUMBER}" --auto --squash
 
       - name: Generate Version PR Summary
