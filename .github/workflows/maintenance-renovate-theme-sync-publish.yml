@@ -1,0 +1,179 @@
+name: Maintenance - Renovate Theme Sync (Publish)
+
+# Half B (trusted) of the Renovate theme sync (issue #884). Half A,
+# maintenance-renovate-theme-sync-generate.yml, runs `bun run theme:sync` on
+# the Renovate PR head under `pull_request` and uploads the regenerated
+# src/themes/packs/*.synced.ts as an artifact. This workflow commits them back
+# onto the PR branch.
+#
+# Trust model
+# -----------
+# Trigger `workflow_run`: GitHub always runs the default branch's copy of
+# this file, with access to the App secret, so nothing here is
+# head-controlled. It runs only main's scripts (sparse checkout of
+# scripts/ci) and SHA-pinned actions, and never checks out, imports or
+# executes anything from the PR head or the artifact.
+#
+# What it trusts, and from where:
+#   - workflow_run payload: run id, path (must be the generate workflow;
+#     workflow_run matches by name only), event (pull_request), conclusion
+#     (success), actor and triggering actor (renovate[bot]), head repository
+#     (this repository: forked PRs are refused), head branch and head SHA.
+#   - GitHub API: the open PR for that branch (author renovate[bot], head
+#     still at the run's head SHA, so a stale re-run is skipped) and the one
+#     artifact of the expected name recorded for that run id and SHA. It is
+#     downloaded by id from that run.
+# What it does not trust: the artifact. It is downloaded as a raw zip and
+#   validated entry by entry as data (no symlinks, absolute paths, `..`,
+#   non-regular files, oversized or corrupt entries; only
+#   src/themes/packs/<name>.synced.ts; .github/** refused outright).
+#   Branch names and other payload strings reach shell only through env.
+#
+# Token: the GitHub App token is minted last, only when the validated files
+#   differ from the PR head. It is scoped to this one repository with
+#   contents: write only, and used solely by lgtm-ci's create-signed-commit
+#   (mode: append, expected-head = the run's head SHA). The commit is
+#   GitHub-signed, and refused server-side if the branch moved. An App token
+#   (not GITHUB_TOKEN) is used so the commit re-triggers CI.
+#
+# Loop guard: the commit is pushed by the release App, so the generate run it
+#   triggers has a non-Renovate actor. Generate skips itself early, and this
+#   workflow refuses such a run in the job `if:` and again in the gate
+#   script, so a dependency that writes a changing value cannot cause a
+#   commit loop. Independently, no diff means no commit and no token.
+#
+# Limits: only existing synced files are updated; a path that does not exist
+#   at the head commit is refused. The commit carries the App's verified
+#   signature over content a dependency produced, so reviewers still read the
+#   synced-file diff. A re-run started by a person is refused (the triggering
+#   actor must be renovate[bot]); to retry, tick Renovate's rebase checkbox
+#   on the PR. Someone with push access to this repository can already run
+#   their own workflow with repository secrets; restricting the App secret to
+#   a protected environment is outside this change (#884 non-goal).
+#
+# Cache scope: this workflow uses no caches. The untrusted half runs under
+#   `pull_request`, whose cache scope is the PR's merge ref, which main never
+#   restores.
+
+on:
+  workflow_run:
+    workflows: ['Maintenance - Renovate Theme Sync (Generate)']
+    types: [completed]
+
+permissions: {}
+
+# Concurrency is set on the job, after its `if:` gate, and never cancels. At
+# workflow level an ungated run (a look-alike workflow or branch, or the skip
+# run that follows this workflow's own commit) would join the group and could
+# cancel a legitimate publish, including its token-revoke post step.
+
+jobs:
+  publish:
+    name: 📝 Commit Synced Themes (trusted)
+    if: >-
+      github.event.workflow_run.path == '.github/workflows/maintenance-renovate-theme-sync-generate.yml' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.actor.login == 'renovate[bot]' &&
+      github.event.workflow_run.triggering_actor.login == 'renovate[bot]' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (contains(github.event.workflow_run.head_branch, 'primer-primitives') ||
+       contains(github.event.workflow_run.head_branch, 'catppuccin-palette') ||
+       contains(github.event.workflow_run.head_branch, 'rose-pine-palette'))
+    concurrency:
+      group: renovate-theme-sync-publish-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Harden Runner
+        if: ${{ !env.ACT }}
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+
+      - name: Checkout main (trusted scripts only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: base
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      - name: Check run, pull request and artifact
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_PATH: ${{ github.event.workflow_run.path }}
+          RUN_ACTOR: ${{ github.event.workflow_run.actor.login }}
+          RUN_TRIGGERING_ACTOR: ${{ github.event.workflow_run.triggering_actor.login }}
+          RUN_HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: base/scripts/ci/renovate-theme-sync-gate.sh
+
+      - name: Download artifact as raw zip (data only)
+        if: steps.gate.outputs.proceed == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.gate.outputs.artifact-id }}
+          run-id: ${{ github.event.workflow_run.id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/renovate-theme-sync-zip
+          skip-decompress: true
+
+      - name: Validate and extract artifact
+        if: steps.gate.outputs.proceed == 'true'
+        run: >-
+          python3 -I base/scripts/ci/renovate_theme_sync_extract.py
+          --zip-dir "${RUNNER_TEMP}/renovate-theme-sync-zip"
+          --dest "${GITHUB_WORKSPACE}"
+          --list-out "${RUNNER_TEMP}/renovate-theme-sync-files.txt"
+
+      - name: Compare with PR head
+        if: steps.gate.outputs.proceed == 'true'
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: >-
+          base/scripts/ci/renovate-theme-sync-plan.sh
+          "${RUNNER_TEMP}/renovate-theme-sync-files.txt"
+
+      - name: Generate app token (this repository, contents only)
+        if: steps.plan.outputs.commit == 'true'
+        id: app-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      - name: Create signed commit on PR branch
+        if: steps.plan.outputs.commit == 'true'
+        uses: lgtm-hq/lgtm-ci/.github/actions/create-signed-commit@b830ca6972f0c9cbaeb1363283de594f68d66acf # v0.87.0
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          branch: ${{ github.event.workflow_run.head_branch }}
+          mode: append
+          expected-head: ${{ github.event.workflow_run.head_sha }}
+          message: 'chore(deps): regenerate synced themes'
+          body: >-
+            Regenerated by bun run theme:sync for PR
+            #${{ steps.gate.outputs.pr-number }}.
+          files: ${{ steps.plan.outputs.files }}

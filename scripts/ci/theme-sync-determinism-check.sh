@@ -12,7 +12,7 @@
 # upstream packages must reproduce the committed files byte-for-byte (issue
 # #651 was formatting drift here). Upstream package freshness is a separate
 # concern handled by the Renovate companion workflow
-# (.github/workflows/maintenance-renovate-theme-sync.yml), which regenerates
+# (.github/workflows/maintenance-renovate-theme-sync-{generate,publish}.yml), which regenerates
 # the *.synced.ts files when Renovate bumps the source packages.
 #
 # Usage: theme-sync-determinism-check.sh
