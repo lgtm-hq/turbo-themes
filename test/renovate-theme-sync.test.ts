@@ -7,11 +7,13 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { load } from 'js-yaml';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 // Scripts behind .github/workflows/maintenance-renovate-theme-sync.yml
@@ -40,31 +42,37 @@ type ZipEntry = {
   data?: string;
   /** Unix mode including file type bits, e.g. 0o100644 or 0o120777. */
   mode?: number;
-  /** Claimed uncompressed size, to forge a header that lies. */
+  /** Repeat `data` this many times (for size and bomb cases). */
   repeat?: number;
+  deflate?: boolean;
+  /** Raw bytes as a latin-1 string, for invalid UTF-8. */
+  raw?: string;
 };
 
+type ZipPatch = {
+  index: number;
+  central_size?: number;
+  local_size?: number;
+  encrypt?: boolean;
+  corrupt_stream?: boolean;
+};
+
+const ZIP_BUILDER = join(__dirname, 'fixtures/renovate-theme-sync/build_zip.py');
+
 /**
- * Build a zip with Python's zipfile so entry names, unix modes and sizes can
- * be set to values a well-behaved archiver would never produce.
+ * Build a zip with Python's zipfile, then optionally patch its bytes, so
+ * names, modes, sizes and flags can take values no well-behaved archiver
+ * would produce.
  */
-function buildZip(entries: ZipEntry[], dir = join(sandbox, 'zip')): string {
+function buildZip(
+  entries: ZipEntry[],
+  dir = join(sandbox, 'zip'),
+  extra: { patches?: ZipPatch[]; nul_marker?: string } = {},
+): string {
   mkdirSync(dir, { recursive: true });
-  const builder = [
-    'import json, sys, zipfile',
-    'path, entries = sys.argv[1], json.loads(sys.argv[2])',
-    'with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:',
-    '    for entry in entries:',
-    '        info = zipfile.ZipInfo(entry["name"])',
-    '        info.create_system = 3',
-    '        info.external_attr = entry.get("mode", 0o100644) << 16',
-    '        data = entry.get("data", "").encode() * entry.get("repeat", 1)',
-    '        archive.writestr(info, data)',
-  ].join('\n');
   const zipPath = join(dir, 'renovate-theme-sync.zip');
-  const result = spawnSync('python3', ['-I', '-c', builder, zipPath, JSON.stringify(entries)], {
-    encoding: 'utf8',
-  });
+  const spec = JSON.stringify({ entries, ...extra });
+  const result = spawnSync('python3', ['-I', ZIP_BUILDER, zipPath, spec], { encoding: 'utf8' });
   expect(result.status, result.stderr).toBe(0);
   return dir;
 }
@@ -193,6 +201,109 @@ describe('renovate_theme_sync_extract.py', () => {
     expect(empty.result.stderr).toContain('no synced theme files');
   });
 
+  test('rejects a NUL-smuggled name instead of accepting its truncation', () => {
+    const zipDir = buildZip(
+      [{ name: `${SYNCED}#../../.github/workflows/x.yml`, data: CONTENT }],
+      undefined,
+      { nul_marker: '#' },
+    );
+    const { result, dest } = extract(zipDir);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('malformed entry name');
+    expect(readdirSync(dest)).toEqual([]);
+  });
+
+  test('rejects a compression bomb by its declared size', () => {
+    // 64 MiB of one byte deflates to well under 1 MiB.
+    const zipDir = buildZip([
+      { name: SYNCED, data: 'x', repeat: 64 * 1024 * 1024, deflate: true },
+    ]);
+    expect(statSync(join(zipDir, 'renovate-theme-sync.zip')).size).toBeLessThan(1024 * 1024);
+    const { result, dest } = extract(zipDir);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('oversized entry');
+    expect(readdirSync(dest)).toEqual([]);
+  });
+
+  test.each([
+    ['central directory size forged small', { central_size: 100 }],
+    ['local and central sizes forged small', { central_size: 100, local_size: 100 }],
+  ])('rejects a compression bomb with %s', (_label, patch) => {
+    const zipDir = buildZip(
+      [{ name: SYNCED, data: 'x', repeat: 8 * 1024 * 1024, deflate: true }],
+      undefined,
+      { patches: [{ index: 0, ...patch }] },
+    );
+    const { result, dest } = extract(zipDir);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      '::error::Theme sync artifact rejected: corrupt or unsupported zip',
+    );
+    expect(result.stderr).not.toContain('Traceback');
+    expect(readdirSync(dest)).toEqual([]);
+  });
+
+  test('rejects a size header larger than the real stream', () => {
+    const zipDir = buildZip([{ name: SYNCED, data: CONTENT, deflate: true }], undefined, {
+      patches: [{ index: 0, central_size: CONTENT.length + 50 }],
+    });
+    const { result } = extract(zipDir);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('corrupt or unsupported zip');
+    expect(result.stderr).not.toContain('Traceback');
+  });
+
+  test('rejects a corrupt deflate stream with a clean error and nothing written', () => {
+    const zipDir = buildZip(
+      [
+        { name: 'src/themes/packs/ayu.synced.ts', data: CONTENT },
+        { name: SYNCED, data: CONTENT.repeat(50), deflate: true },
+      ],
+      undefined,
+      { patches: [{ index: 1, corrupt_stream: true }] },
+    );
+    const { result, dest, listOut } = extract(zipDir);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/corrupt or unsupported zip: (error|BadZipFile)/);
+    expect(result.stderr).not.toContain('Traceback');
+    expect(readdirSync(dest)).toEqual([]);
+    expect(existsSync(listOut)).toBe(false);
+  });
+
+  test('rejects a truncated archive', () => {
+    const zipDir = buildZip([{ name: SYNCED, data: CONTENT }]);
+    const zipPath = join(zipDir, 'renovate-theme-sync.zip');
+    writeFileSync(zipPath, readFileSync(zipPath).subarray(0, 40));
+    const { result } = extract(zipDir);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('corrupt or unsupported zip');
+  });
+
+  test('rejects more entries than the entry cap', () => {
+    const entries = Array.from({ length: 33 }, (_, i) => ({
+      name: `src/themes/packs/t${i}.synced.ts`,
+      data: CONTENT,
+    }));
+    const { result } = extract(buildZip(entries));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('33 entries, over the 32-entry cap');
+  });
+
+  test('rejects invalid UTF-8 content', () => {
+    const { result } = extract(buildZip([{ name: SYNCED, raw: 'ok \xff\xfe bad' }]));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('not UTF-8 text');
+  });
+
+  test('rejects an entry flagged as encrypted', () => {
+    const zipDir = buildZip([{ name: SYNCED, data: CONTENT }], undefined, {
+      patches: [{ index: 0, encrypt: true }],
+    });
+    const { result } = extract(zipDir);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('encrypted entry');
+  });
+
   test('refuses to write through a symlinked destination directory', () => {
     const zipDir = buildZip([{ name: SYNCED, data: CONTENT }]);
     const dest = join(sandbox, 'workspace');
@@ -210,6 +321,7 @@ describe('renovate_theme_sync_extract.py', () => {
 describe('renovate-theme-sync-gate.sh', () => {
   const base = {
     PR_AUTHOR: 'renovate[bot]',
+    SENDER: 'renovate[bot]',
     HEAD_REF: BRANCH,
     HEAD_REPO: 'lgtm-hq/turbo-themes',
     BASE_REPO: 'lgtm-hq/turbo-themes',
@@ -234,6 +346,21 @@ describe('renovate-theme-sync-gate.sh', () => {
       expect(result.stderr).toContain('is not renovate[bot]');
     },
   );
+
+  // Loop guard: the synchronize fired by the publisher's own commit is sent
+  // by the release App's bot account, never by renovate[bot].
+  test.each(['release-app[bot]', 'TurboCoder13', 'other-automation[bot]'])(
+    'loop guard: refuses an event sent by %s',
+    (sender) => {
+      const result = gate({ SENDER: sender });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`event sender '${sender}' is not renovate[bot]`);
+    },
+  );
+
+  test('a Renovate rebase (sender renovate[bot]) still regenerates', () => {
+    expect(gate({ SENDER: 'renovate[bot]' }).status).toBe(0);
+  });
 
   test('refuses a branch that does not name a source package', () => {
     const result = gate({ HEAD_REF: 'renovate/lock-file-maintenance' });
@@ -377,5 +504,108 @@ describe('renovate-theme-sync-plan.sh', () => {
     });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('not a full commit SHA');
+  });
+});
+
+describe('maintenance-renovate-theme-sync.yml wiring', () => {
+  type Step = { name?: string; id?: string; uses?: string; if?: string; with?: Record<string, unknown> };
+  type Job = { if: string; permissions: unknown; steps: Step[]; needs?: string[] };
+  const workflowText = readFileSync(
+    join(__dirname, '../.github/workflows/maintenance-renovate-theme-sync.yml'),
+    'utf8',
+  );
+  const workflow = load(workflowText) as {
+    on: Record<string, unknown>;
+    permissions: unknown;
+    jobs: { generate: Job; publish: Job };
+  };
+  const { generate, publish } = workflow.jobs;
+  const stepIndex = (job: Job, predicate: (step: Step) => boolean) => {
+    const index = job.steps.findIndex(predicate);
+    expect(index).toBeGreaterThanOrEqual(0);
+    return index;
+  };
+  const runs = (job: Job, script: string) => (step: Step) =>
+    JSON.stringify(step).includes(script);
+
+  test('runs from main under pull_request_target with no default permissions', () => {
+    expect(Object.keys(workflow.on)).toEqual(['pull_request_target']);
+    expect(workflow.permissions).toEqual({});
+    expect(generate.permissions).toEqual({ contents: 'read' });
+    expect(publish.permissions).toEqual({ contents: 'read' });
+    expect(publish.needs).toEqual(['generate']);
+  });
+
+  test('both job gates are identical and check author, sender and repository', () => {
+    expect(generate.if).toBe(publish.if);
+    for (const gate of [generate.if, publish.if]) {
+      expect(gate).toContain("github.event.pull_request.user.login == 'renovate[bot]'");
+      expect(gate).toContain("github.event.sender.login == 'renovate[bot]'");
+      expect(gate).toContain('github.event.pull_request.head.repo.full_name == github.repository');
+    }
+  });
+
+  test('the gate script and both if: blocks list the same source packages', () => {
+    const script = readFileSync(GATE, 'utf8');
+    const declared = script.match(/^readonly SOURCE_PACKAGES=\(([^)]*)\)$/m);
+    expect(declared).not.toBeNull();
+    const scriptPackages = declared![1].trim().split(/\s+/).sort();
+    for (const gate of [generate.if, publish.if]) {
+      const ifPackages = [...gate.matchAll(/contains\(github\.event\.pull_request\.head\.ref, '([^']+)'\)/g)]
+        .map((match) => match[1])
+        .sort();
+      expect(ifPackages).toEqual(scriptPackages);
+    }
+  });
+
+  test('generate holds no secrets, persists no credentials and runs without sudo', () => {
+    expect(JSON.stringify(generate)).not.toMatch(/secrets\.|github\.token/);
+    const harden = generate.steps[0];
+    expect(harden.uses).toMatch(/^step-security\/harden-runner@[0-9a-f]{40}$/);
+    expect(harden.with).toMatchObject({
+      'egress-policy': 'block',
+      'disable-sudo-and-containers': true,
+    });
+    const checkouts = generate.steps.filter((step) => step.uses?.startsWith('actions/checkout@'));
+    expect(checkouts).toHaveLength(2);
+    for (const checkout of checkouts) {
+      expect(checkout.with?.['persist-credentials']).toBe(false);
+    }
+    // Nothing is loaded from the head checkout as an action.
+    expect(generate.steps.some((step) => step.uses?.startsWith('./'))).toBe(false);
+  });
+
+  test('publish mints the token only after gate, validation and planning', () => {
+    const harden = publish.steps[0];
+    expect(harden.with).toMatchObject({ 'egress-policy': 'block' });
+    const gate = stepIndex(publish, runs(publish, 'renovate-theme-sync-gate.sh'));
+    const download = stepIndex(publish, (s) => !!s.uses?.startsWith('actions/download-artifact@'));
+    const extract = stepIndex(publish, runs(publish, 'renovate_theme_sync_extract.py'));
+    const plan = stepIndex(publish, runs(publish, 'renovate-theme-sync-plan.sh'));
+    const token = stepIndex(publish, (s) => !!s.uses?.startsWith('actions/create-github-app-token@'));
+    const commit = stepIndex(publish, (s) => !!s.uses?.includes('/create-signed-commit@'));
+    expect([gate, download, extract, plan, token, commit]).toEqual(
+      [gate, download, extract, plan, token, commit].slice().sort((a, b) => a - b),
+    );
+    expect(token).toBeGreaterThan(plan);
+    expect(publish.steps[download].with?.['skip-decompress']).toBe(true);
+    // Secrets appear only in the token step.
+    publish.steps.forEach((step, index) => {
+      if (index !== token) expect(JSON.stringify(step)).not.toContain('secrets.');
+    });
+    const tokenStep = publish.steps[token];
+    expect(tokenStep.if).toBe("steps.plan.outputs.commit == 'true'");
+    expect(tokenStep.with?.repositories).toBe('${{ github.event.repository.name }}');
+    expect(tokenStep.with?.['permission-contents']).toBe('write');
+  });
+
+  test('the commit appends with expected-head from the event payload', () => {
+    const commit = publish.steps.find((s) => s.uses?.includes('/create-signed-commit@'))!;
+    expect(commit.uses).toMatch(/^lgtm-hq\/lgtm-ci\/\.github\/actions\/create-signed-commit@[0-9a-f]{40}$/);
+    expect(commit.if).toBe("steps.plan.outputs.commit == 'true'");
+    expect(commit.with?.mode).toBe('append');
+    expect(commit.with?.['expected-head']).toBe('${{ github.event.pull_request.head.sha }}');
+    expect(commit.with?.branch).toBe('${{ github.event.pull_request.head.ref }}');
+    expect(commit.with?.files).toBe('${{ steps.plan.outputs.files }}');
   });
 });

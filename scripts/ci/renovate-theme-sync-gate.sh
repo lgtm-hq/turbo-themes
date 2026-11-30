@@ -9,6 +9,12 @@
 #
 # The rule (same meaning as the original single-job workflow):
 #   - the pull request was opened by renovate[bot];
+#   - this event was sent by renovate[bot] (loop guard): Renovate opening,
+#     rebasing or force-pushing its branch still regenerates, but a run
+#     triggered by the publisher's own commit (sender: the release App's
+#     bot account) or by anyone else never publishes. Without this, a
+#     dependency that writes a changing value into an allowlisted file
+#     would make every bot commit trigger another commit;
 #   - the head branch name contains one of the source package names;
 #   - the head branch lives in this repository (no forks): the commit is
 #     written to the branch of that name in this repository.
@@ -19,6 +25,7 @@
 #
 # Environment:
 #   PR_AUTHOR   - github.event.pull_request.user.login
+#   SENDER      - github.event.sender.login
 #   HEAD_REF    - github.event.pull_request.head.ref
 #   HEAD_REPO   - github.event.pull_request.head.repo.full_name
 #   BASE_REPO   - github.repository
@@ -26,6 +33,7 @@
 set -euo pipefail
 
 : "${PR_AUTHOR:?PR_AUTHOR is required}"
+: "${SENDER:?SENDER is required}"
 : "${HEAD_REF:?HEAD_REF is required}"
 : "${HEAD_REPO:?HEAD_REPO is required}"
 : "${BASE_REPO:?BASE_REPO is required}"
@@ -40,6 +48,10 @@ fail() {
 
 if [[ "$PR_AUTHOR" != "$EXPECTED_AUTHOR" ]]; then
   fail "pull request author '${PR_AUTHOR}' is not ${EXPECTED_AUTHOR}"
+fi
+
+if [[ "$SENDER" != "$EXPECTED_AUTHOR" ]]; then
+  fail "event sender '${SENDER}' is not ${EXPECTED_AUTHOR}; only Renovate's own pushes regenerate"
 fi
 
 if [[ "$HEAD_REPO" != "$BASE_REPO" ]]; then

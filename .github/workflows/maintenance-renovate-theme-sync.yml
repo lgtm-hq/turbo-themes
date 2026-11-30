@@ -21,7 +21,7 @@ name: Maintenance - Renovate Theme Sync
 #
 # publish (trusted): runs only base-branch scripts and SHA-pinned actions.
 #   It never checks out, imports or executes anything from the PR head or the
-#   artifact. It re-checks the author gate on base code, downloads the
+#   artifact. It re-checks the author and sender gate on base code, downloads the
 #   artifact as a raw zip and validates every entry (no symlinks, absolute
 #   paths, `..`, non-regular files or oversized entries; only
 #   src/themes/packs/<name>.synced.ts; .github/** refused outright). The head
@@ -35,9 +35,25 @@ name: Maintenance - Renovate Theme Sync
 #   the commit is GitHub-signed and refused server-side if the branch moved.
 #   An App token (not GITHUB_TOKEN) is used so the commit re-triggers CI.
 #
-# Recursion: our commit fires another `synchronize`. The follow-up run
-# regenerates, finds no diff against the new head, and stops without minting
-# a token. One extra cycle, no loop.
+# Loop guard: both `if:` gates and the publish gate script require the event
+#   sender to be renovate[bot]. Renovate opening, rebasing or force-pushing
+#   its branch regenerates; the `synchronize` fired by our own commit (sender:
+#   the release App) is skipped before any job runs, so even a dependency that
+#   writes a changing value into a synced file cannot cause a commit loop.
+#   Separately, no diff against the head means no commit and no token.
+#
+# Cache scope and residual risk: under pull_request_target, caches written by
+#   `generate` land in the base branch's scope, where main's workflows restore
+#   them. generate uses no cache actions, and harden-runner removes sudo and
+#   container access before any head code runs, so head code cannot read the
+#   runner worker's memory to lift the Actions runtime token. Residual risk:
+#   head code still runs as the runner user. It can rewrite files of actions
+#   that run after it in the same job (upload-artifact, and the post steps of
+#   checkout, setup-bun, setup-node and harden-runner under the runner's
+#   _actions directory). Those actions receive the runtime token, so a
+#   tampered one could write a cache entry. A local kernel privilege
+#   escalation would also bypass the sudo block. Hardening the cache keys that
+#   main restores (setup-env) is tracked separately.
 
 on:
   pull_request_target:
@@ -57,6 +73,7 @@ jobs:
     name: 🔄 Regenerate Synced Themes (untrusted)
     if: >-
       github.event.pull_request.user.login == 'renovate[bot]' &&
+      github.event.sender.login == 'renovate[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       (contains(github.event.pull_request.head.ref, 'primer-primitives') ||
        contains(github.event.pull_request.head.ref, 'catppuccin-palette') ||
@@ -71,6 +88,9 @@ jobs:
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
         with:
           egress-policy: block
+          # Head-controlled code runs in this job. Without sudo it cannot read
+          # the runner worker's memory for the Actions runtime token.
+          disable-sudo-and-containers: true
           allowed-endpoints: >
             api.github.com:443
             bun.sh:443
@@ -137,6 +157,7 @@ jobs:
     needs: [generate]
     if: >-
       github.event.pull_request.user.login == 'renovate[bot]' &&
+      github.event.sender.login == 'renovate[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       (contains(github.event.pull_request.head.ref, 'primer-primitives') ||
        contains(github.event.pull_request.head.ref, 'catppuccin-palette') ||
@@ -165,6 +186,7 @@ jobs:
       - name: Check author gate
         env:
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          SENDER: ${{ github.event.sender.login }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           BASE_REPO: ${{ github.repository }}

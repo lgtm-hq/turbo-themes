@@ -17,6 +17,8 @@ any entry:
   total cap (sizes are enforced on the bytes actually read, not only the
   sizes the zip header claims);
 - is a duplicate, is not UTF-8 text, or contains NUL bytes;
+- has a NUL in its stored name (zipfile would silently truncate it);
+- cannot be decompressed cleanly (corrupt data, forged sizes, bad CRC);
 - is not on the allowlist ``src/themes/packs/<name>.synced.ts``.
 
 Only after every entry passes are the files written under ``--dest`` and
@@ -34,6 +36,7 @@ import re
 import stat
 import sys
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -163,6 +166,11 @@ def read_entry(archive: zipfile.ZipFile, info: zipfile.ZipInfo, cap: int) -> byt
         raise ArtifactRejectedError(
             f"oversized entry: {info.filename} exceeds {cap} bytes",
         )
+    if len(data) != info.file_size:
+        raise ArtifactRejectedError(
+            f"corrupt or unsupported zip: {info.filename} declares "
+            f"{info.file_size} bytes but holds {len(data)}",
+        )
     if b"\x00" in data:
         raise ArtifactRejectedError(f"entry contains NUL bytes: {info.filename}")
     try:
@@ -174,8 +182,63 @@ def read_entry(archive: zipfile.ZipFile, info: zipfile.ZipInfo, cap: int) -> byt
     return data
 
 
+def check_entries(
+    archive: zipfile.ZipFile,
+    limits: Limits,
+) -> dict[str, bytes]:
+    """Check every entry of an open archive.
+
+    Args:
+        archive: Open artifact zip.
+        limits: Size and count caps.
+
+    Returns:
+        Mapping of repository path to file contents.
+
+    Raises:
+        ArtifactRejectedError: If any entry fails validation.
+    """
+    accepted: dict[str, bytes] = {}
+    infos = archive.infolist()
+    if len(infos) > limits.max_entries:
+        raise ArtifactRejectedError(
+            f"{len(infos)} entries, over the {limits.max_entries}-entry cap",
+        )
+    total = 0
+    for info in infos:
+        # zipfile truncates names at the first NUL; orig_filename keeps the
+        # name as stored, so a NUL-smuggled name is rejected, not shortened.
+        if info.orig_filename != info.filename:
+            raise ArtifactRejectedError(
+                f"malformed entry name: {info.orig_filename!r}",
+            )
+        name = info.filename
+        check_name(name)
+        check_type(info)
+        if info.is_dir():
+            if name not in ALLOWED_DIRS:
+                raise ArtifactRejectedError(f"path outside allowlist: {name}")
+            continue
+        data = read_entry(archive, info, limits.max_file_bytes)
+        total += len(data)
+        if total > limits.max_total_bytes:
+            raise ArtifactRejectedError(
+                f"artifact exceeds the {limits.max_total_bytes}-byte total cap",
+            )
+        if not ALLOWED_PATH.fullmatch(name):
+            raise ArtifactRejectedError(f"path outside allowlist: {name}")
+        if name in accepted:
+            raise ArtifactRejectedError(f"duplicate entry: {name}")
+        accepted[name] = data
+    return accepted
+
+
 def validate(zip_path: Path, limits: Limits) -> dict[str, bytes]:
     """Validate every entry of the artifact zip.
+
+    Corrupt archives (bad structure, CRC mismatch, a size header that does
+    not match the stream, broken deflate data, truncation, unsupported
+    compression) are reported as rejections, never as a traceback.
 
     Args:
         zip_path: Path to the raw artifact zip.
@@ -188,36 +251,18 @@ def validate(zip_path: Path, limits: Limits) -> dict[str, bytes]:
         ArtifactRejectedError: If any entry fails validation.
     """
     try:
-        archive = zipfile.ZipFile(zip_path)
-    except zipfile.BadZipFile as error:
-        raise ArtifactRejectedError(f"not a zip archive: {error}") from error
-    accepted: dict[str, bytes] = {}
-    with archive:
-        infos = archive.infolist()
-        if len(infos) > limits.max_entries:
-            raise ArtifactRejectedError(
-                f"{len(infos)} entries, over the {limits.max_entries}-entry cap",
-            )
-        total = 0
-        for info in infos:
-            name = info.filename
-            check_name(name)
-            check_type(info)
-            if info.is_dir():
-                if name not in ALLOWED_DIRS:
-                    raise ArtifactRejectedError(f"path outside allowlist: {name}")
-                continue
-            data = read_entry(archive, info, limits.max_file_bytes)
-            total += len(data)
-            if total > limits.max_total_bytes:
-                raise ArtifactRejectedError(
-                    f"artifact exceeds the {limits.max_total_bytes}-byte total cap",
-                )
-            if not ALLOWED_PATH.fullmatch(name):
-                raise ArtifactRejectedError(f"path outside allowlist: {name}")
-            if name in accepted:
-                raise ArtifactRejectedError(f"duplicate entry: {name}")
-            accepted[name] = data
+        with zipfile.ZipFile(zip_path) as archive:
+            accepted = check_entries(archive, limits)
+    except (
+        zipfile.BadZipFile,
+        zipfile.LargeZipFile,
+        zlib.error,
+        EOFError,
+        NotImplementedError,
+    ) as error:
+        raise ArtifactRejectedError(
+            f"corrupt or unsupported zip: {type(error).__name__}: {error}",
+        ) from error
     if not accepted:
         raise ArtifactRejectedError("artifact contains no synced theme files")
     return accepted
