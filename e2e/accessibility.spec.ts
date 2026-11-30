@@ -405,6 +405,95 @@ test.describe('Accessibility Tests @a11y', () => {
   });
 
   /**
+   * Regression for #1427: Noir painted every page body near-black with
+   * near-white ink whatever the theme, so light themes put dark theme ink on a
+   * black page and near-white docs headings on light article surfaces. The
+   * page surface and ink must come from the active theme's tokens on every
+   * page type, and body text and headings must clear WCAG 2.2 AA.
+   */
+  test.describe('Body and headings follow the theme', () => {
+    const bodyThemes = ['catppuccin-latte', 'github-light', 'catppuccin-mocha'] as const;
+    const bodyPages = [
+      { name: 'home', path: '/' },
+      { name: 'components', path: '/components/' },
+      { name: 'docs', path: '/docs/' },
+      { name: 'docs-quick-start', path: '/docs/getting-started/quick-start/' },
+      { name: 'examples', path: '/examples/' },
+      { name: 'themes', path: '/themes/' },
+    ] as const;
+
+    /** WCAG 2.x AA minimum contrast ratio for large text (24px, or 18.66px bold). */
+    const MIN_CONTRAST_LARGE_TEXT = 3;
+
+    for (const theme of bodyThemes) {
+      for (const pageInfo of bodyPages) {
+        test(`should paint ${pageInfo.name} body and headings from ${theme} tokens`, async ({
+          basePage,
+        }) => {
+          const page = basePage.page;
+          await page.emulateMedia({ reducedMotion: 'reduce' });
+          await page.addInitScript((id) => {
+            localStorage.setItem('turbo-theme', id);
+          }, theme);
+          await page.goto(pageInfo.path);
+          await page.waitForLoadState('domcontentloaded');
+          expect(await waitForThemeApplied(page, theme)).toBe(true);
+
+          await test.step('Body background and ink equal the theme tokens', async () => {
+            // Resolve the tokens through the cascade so hex and rgb() compare equal.
+            const tokens = await page.evaluate(() => {
+              const probe = document.createElement('span');
+              probe.style.color = 'var(--turbo-text-primary)';
+              probe.style.backgroundColor = 'var(--turbo-bg-base)';
+              document.documentElement.appendChild(probe);
+              const style = getComputedStyle(probe);
+              const resolved = { bg: style.backgroundColor, text: style.color };
+              probe.remove();
+              return resolved;
+            });
+            const body = page.locator('body');
+            await expect(body).toHaveCSS('background-color', tokens.bg);
+            await expect(body).toHaveCSS('color', tokens.text);
+          });
+
+          await test.step('Body text meets AA contrast', async () => {
+            const ratio = await getContrastRatio(page.locator('body'));
+            expect(
+              ratio,
+              `body text on ${pageInfo.path} under ${theme} (got ${ratio.toFixed(2)})`
+            ).toBeGreaterThanOrEqual(MIN_CONTRAST_NORMAL_TEXT);
+          });
+
+          await test.step('Visible headings meet AA contrast', async () => {
+            const headings = page.locator('main :is(h1, h2, h3, h4, h5, h6):visible');
+            const count = await headings.count();
+            expect(count, `headings on ${pageInfo.path}`).toBeGreaterThan(0);
+
+            const failures: string[] = [];
+            for (const heading of await headings.all()) {
+              const { isLarge, label } = await heading.evaluate((el) => {
+                const style = getComputedStyle(el);
+                const px = Number.parseFloat(style.fontSize);
+                const bold = Number(style.fontWeight) >= 700;
+                return {
+                  isLarge: px >= 24 || (bold && px >= 18.66),
+                  label: `${el.tagName.toLowerCase()} "${(el.textContent ?? '').trim().slice(0, 40)}"`,
+                };
+              });
+              const minimum = isLarge ? MIN_CONTRAST_LARGE_TEXT : MIN_CONTRAST_NORMAL_TEXT;
+              const ratio = await getContrastRatio(heading);
+              if (ratio < minimum) {
+                failures.push(`${label} ${ratio.toFixed(2)} < ${minimum}`);
+              }
+            }
+            expect(failures, `headings below AA on ${pageInfo.path} under ${theme}`).toEqual([]);
+          });
+        });
+      }
+    }
+  });
+
+  /**
    * Regression for #741: Noir `html:root a` used to paint accent ink on
    * `<a class="btn btn-primary">`, making pastel-gradient CTAs unreadable.
    *
