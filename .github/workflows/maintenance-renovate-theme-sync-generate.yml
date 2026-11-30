@@ -72,8 +72,9 @@ jobs:
           # run 46371668930): checkout and the Bun download (github.com,
           # release-assets), and bun install (registry.npmjs.org). Artifact
           # upload goes to GitHub's own Actions endpoints, which harden-runner
-          # allows itself. Node 22 came from the runner's tool cache; a cache
-          # miss would be blocked here, which is the intended failure.
+          # allows itself. Node comes from the runner's tool cache (the
+          # ubuntu-26.04 image caches 22, 24 and 26); a cache miss would be
+          # blocked here, which is the intended failure.
           allowed-endpoints: >
             github.com:443
             registry.npmjs.org:443
@@ -103,7 +104,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22'
+          node-version: '26'
           package-manager-cache: false
 
       - name: Install dependencies (lifecycle scripts disabled)
