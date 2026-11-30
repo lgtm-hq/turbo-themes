@@ -1,7 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["local>lgtm-hq/.github:renovate-config"],
-  "enabled": false,
   "ignorePaths": [
     "**/node_modules/**",
     "**/bower_components/**",
