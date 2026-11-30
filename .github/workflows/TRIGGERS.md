@@ -25,7 +25,7 @@ turbo-themes, their triggers, and purposes.
 | release-auto-tag                |             |             |              |           | ✅     |              |
 | maintenance-auto-bump-refs      |             |             |              | ✅ Weekly |        |              |
 | pr-labeler                      |             |             | ✅           |           |        |              |
-| pr-auto-assign                  |             |             | ✅ (opened)  |           |        |              |
+| pr-auto-assign                  |             |             | ✅ (opened, labeled) |           |        |              |
 
 ## Workflow Categories
 
@@ -279,8 +279,17 @@ publish testing
 
 #### pr-auto-assign.yml
 
-**Triggers:** Pull request opened (pull_request_target)
+**Triggers:** Pull request opened or labeled (pull_request_target)
 **Purpose:** Auto-assign a random CODEOWNER to new pull requests
+
+**Concurrency:** none, on purpose (#1352). Renovate and the release bot add
+labels seconds after opening a PR. A per-PR group cancelled the `opened` run
+(with `cancel-in-progress: true`), and any group cancels all but the newest
+pending run, leaving a cancelled check that the all-checks gate (#1269)
+counts as failed. Concurrent runs are idempotent because CODEOWNERS names one
+individual owner, so every run adds the same assignee. On `labeled` the job
+runs only while the PR has no assignee and reports skipped otherwise;
+release-bump PRs are always skipped (the release workflow assigns them).
 
 ## Workflow Dependencies
 

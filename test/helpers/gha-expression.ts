@@ -1,0 +1,237 @@
+/**
+ * A small evaluator for the subset of GitHub Actions expressions used in this
+ * repository's job `if:` conditions, so workflow tests can run event fixtures
+ * through the real condition text instead of a copy of it.
+ *
+ * Supported: `${{ }}` wrapping, `!`, `&&`, `||`, `==`, `!=`, parentheses,
+ * string/number/boolean/null literals, property paths with `.name`, `[n]` and
+ * the `.*` object filter, and the functions `contains`, `startsWith` and
+ * `toJSON`. Anything else throws, so an unsupported condition fails the test
+ * rather than being evaluated wrongly.
+ */
+
+type Value = unknown;
+
+type Token =
+  | { kind: 'op'; value: string }
+  | { kind: 'str'; value: string }
+  | { kind: 'num'; value: number }
+  | { kind: 'ident'; value: string };
+
+function tokenize(source: string): Token[] {
+  const tokens: Token[] = [];
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    if (/\s/.test(ch)) {
+      i += 1;
+      continue;
+    }
+    const two = source.slice(i, i + 2);
+    if (['&&', '||', '==', '!='].includes(two)) {
+      tokens.push({ kind: 'op', value: two });
+      i += 2;
+      continue;
+    }
+    if ('!().,[]*'.includes(ch)) {
+      tokens.push({ kind: 'op', value: ch });
+      i += 1;
+      continue;
+    }
+    if (ch === "'") {
+      let value = '';
+      i += 1;
+      for (;;) {
+        if (i >= source.length) throw new Error('unterminated string literal');
+        if (source[i] === "'") {
+          if (source[i + 1] === "'") {
+            value += "'";
+            i += 2;
+            continue;
+          }
+          i += 1;
+          break;
+        }
+        value += source[i];
+        i += 1;
+      }
+      tokens.push({ kind: 'str', value });
+      continue;
+    }
+    const num = /^\d+/.exec(source.slice(i));
+    if (num) {
+      tokens.push({ kind: 'num', value: Number(num[0]) });
+      i += num[0].length;
+      continue;
+    }
+    const ident = /^[A-Za-z_][A-Za-z0-9_-]*/.exec(source.slice(i));
+    if (ident) {
+      tokens.push({ kind: 'ident', value: ident[0] });
+      i += ident[0].length;
+      continue;
+    }
+    throw new Error(`unsupported character ${JSON.stringify(ch)} in expression`);
+  }
+  return tokens;
+}
+
+function truthy(value: Value): boolean {
+  return !(value === null || value === undefined || value === false || value === 0 || value === '');
+}
+
+function equal(a: Value, b: Value): boolean {
+  if (typeof a === 'string' && typeof b === 'string') return a.toLowerCase() === b.toLowerCase();
+  if ((a === null || a === undefined) && (b === null || b === undefined)) return true;
+  return a === b;
+}
+
+function toJSON(value: Value): string {
+  return JSON.stringify(value === undefined ? null : value, null, 2);
+}
+
+const FUNCTIONS: Record<string, (...args: Value[]) => Value> = {
+  contains: (haystack, needle) => {
+    if (Array.isArray(haystack)) return haystack.some((item) => equal(item, needle));
+    return String(haystack ?? '')
+      .toLowerCase()
+      .includes(String(needle ?? '').toLowerCase());
+  },
+  startsWith: (text, prefix) =>
+    String(text ?? '')
+      .toLowerCase()
+      .startsWith(String(prefix ?? '').toLowerCase()),
+  toJSON: (value) => toJSON(value),
+};
+
+/** Evaluates `expression` against `context` (e.g. `{ github: { event } }`). */
+export function evaluate(expression: string, context: Record<string, Value>): Value {
+  const trimmed = expression.trim();
+  const inner = /^\$\{\{([\s\S]*)\}\}$/.exec(trimmed);
+  const tokens = tokenize(inner ? inner[1] : trimmed);
+  let pos = 0;
+
+  const peek = (): Token | undefined => tokens[pos];
+  const isOp = (value: string): boolean => {
+    const t = peek();
+    return t !== undefined && t.kind === 'op' && t.value === value;
+  };
+  const expectOp = (value: string): void => {
+    if (!isOp(value)) throw new Error(`expected ${value} at token ${pos}`);
+    pos += 1;
+  };
+
+  function parseOr(): Value {
+    let left = parseAnd();
+    while (isOp('||')) {
+      pos += 1;
+      const right = parseAnd();
+      left = truthy(left) ? left : right;
+    }
+    return left;
+  }
+
+  function parseAnd(): Value {
+    let left = parseUnary();
+    while (isOp('&&')) {
+      pos += 1;
+      const right = parseUnary();
+      left = truthy(left) ? right : left;
+    }
+    return left;
+  }
+
+  function parseUnary(): Value {
+    if (isOp('!')) {
+      pos += 1;
+      return !truthy(parseUnary());
+    }
+    return parseComparison();
+  }
+
+  function parseComparison(): Value {
+    const left = parsePrimary();
+    if (isOp('==') || isOp('!=')) {
+      const op = (peek() as Token).value;
+      pos += 1;
+      const right = parsePrimary();
+      return op === '==' ? equal(left, right) : !equal(left, right);
+    }
+    return left;
+  }
+
+  function parsePrimary(): Value {
+    const t = peek();
+    if (t === undefined) throw new Error('unexpected end of expression');
+    if (t.kind === 'op' && t.value === '(') {
+      pos += 1;
+      const value = parseOr();
+      expectOp(')');
+      return value;
+    }
+    if (t.kind === 'str' || t.kind === 'num') {
+      pos += 1;
+      return t.value;
+    }
+    if (t.kind !== 'ident') throw new Error(`unexpected token ${t.value}`);
+    pos += 1;
+    if (t.value === 'true') return true;
+    if (t.value === 'false') return false;
+    if (t.value === 'null') return null;
+    if (isOp('(')) {
+      const fn = FUNCTIONS[t.value];
+      if (!fn) throw new Error(`unsupported function ${t.value}`);
+      pos += 1;
+      const args: Value[] = [];
+      if (!isOp(')')) {
+        args.push(parseOr());
+        while (isOp(',')) {
+          pos += 1;
+          args.push(parseOr());
+        }
+      }
+      expectOp(')');
+      return fn(...args);
+    }
+    let value: Value = context[t.value];
+    let projected = false;
+    const step = (v: Value, key: string | number): Value =>
+      v !== null && typeof v === 'object' ? (v as Record<string, Value>)[key] : undefined;
+    for (;;) {
+      if (isOp('.')) {
+        pos += 1;
+        if (isOp('*')) {
+          pos += 1;
+          value = Array.isArray(value) ? value : value && typeof value === 'object' ? Object.values(value) : [];
+          projected = true;
+          continue;
+        }
+        const name = peek();
+        if (name === undefined || name.kind !== 'ident') throw new Error('expected property name');
+        pos += 1;
+        value = projected
+          ? (value as Value[]).map((item) => step(item, name.value)).filter((v) => v !== undefined)
+          : step(value, name.value);
+        continue;
+      }
+      if (isOp('[')) {
+        pos += 1;
+        const index = parsePrimary();
+        expectOp(']');
+        value = step(value, index as string | number);
+        continue;
+      }
+      break;
+    }
+    return value;
+  }
+
+  const result = parseOr();
+  if (pos !== tokens.length) throw new Error(`unexpected trailing token at ${pos}`);
+  return result;
+}
+
+/** Whether a job `if:` condition passes; an absent condition always runs. */
+export function jobRuns(condition: string | undefined, context: Record<string, Value>): boolean {
+  if (condition === undefined) return true;
+  return truthy(evaluate(condition, context));
+}
