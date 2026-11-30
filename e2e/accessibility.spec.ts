@@ -424,6 +424,14 @@ test.describe('Accessibility Tests @a11y', () => {
       { name: 'themes', path: '/themes/' },
       { name: 'demo', path: '/demo/' },
     ] as const;
+    /** Pages whose main content has at least one visible `.btn-outline`. */
+    const PAGES_WITH_OUTLINE_BUTTONS: ReadonlySet<string> = new Set([
+      '/',
+      '/components/',
+      '/examples/',
+      '/themes/',
+      '/demo/',
+    ]);
     const bodyViewports = [
       { name: 'desktop', width: 1280, height: 800 },
       { name: 'mobile', width: 390, height: 844 },
@@ -559,6 +567,14 @@ test.describe('Accessibility Tests @a11y', () => {
               // `.btn-outline` is transparent, so its ink, border and focus ring
               // all sit on the page surface this issue changed.
               const outlines = page.locator('main .btn-outline:visible');
+              // Pages known to carry outline buttons must find some, so this
+              // step cannot pass because a selector stopped matching.
+              if (PAGES_WITH_OUTLINE_BUTTONS.has(pageInfo.path)) {
+                expect(
+                  await outlines.count(),
+                  `visible outline buttons on ${pageInfo.path}`
+                ).toBeGreaterThan(0);
+              }
               const failures: string[] = [];
               for (const button of await outlines.all()) {
                 const label = ((await button.textContent()) ?? '').trim().slice(0, 30);
