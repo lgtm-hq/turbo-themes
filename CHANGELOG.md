@@ -10,6 +10,18 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 - TBD
 
+## [0.44.105] - 2026-11-30
+
+### 🔧 Changed
+
+- Update bun to 1.4.5 (patch) (#1487)
+
+## [0.44.104] - 2026-11-30
+
+### 🔧 Changed
+
+- Update dependency postcss to 8.5.34 (patch) (#1486)
+
 ## [0.44.103] - 2026-11-30
 
 ### 🔧 Changed
