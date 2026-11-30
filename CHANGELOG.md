@@ -10,6 +10,12 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 - TBD
 
+## [0.44.113] - 2026-11-30
+
+### 🐛 Fixed
+
+- Isolate example tests from third-party hosts (#1511)
+
 ## [0.44.112] - 2026-11-30
 
 ### 🐛 Fixed
