@@ -15,11 +15,13 @@ export class HomePage extends BasePage {
   }
 
   /**
-   * Switch to a specific theme with full verification.
+   * Switch to a specific theme and wait until it has painted.
+   *
+   * `selectTheme` checks `data-theme`, storage and the link href, then
+   * fails unless the theme's stylesheet has loaded and painted.
    */
   async switchToTheme(themeId: string): Promise<void> {
     await this.selectTheme(themeId);
-    await this.expectThemeApplied(themeId);
   }
 
   /**
