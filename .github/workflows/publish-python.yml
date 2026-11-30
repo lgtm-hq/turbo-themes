@@ -181,6 +181,10 @@ jobs:
           version: '0.13.9'
           require-checksums: true
           enable-cache: false
+          # Both inputs keep setup-uv off the Astral mirror, which this job
+          # blocks: the flag covers the binary, the manifest URL covers the
+          # version list (#1506).
+          manifest-file: https://raw.githubusercontent.com/astral-sh/versions/main/v1/uv.ndjson
           download-from-astral-mirror: false
 
       - name: Publish to PyPI (trusted publishing)
