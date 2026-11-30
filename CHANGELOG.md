@@ -10,6 +10,16 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 - TBD
 
+## [0.44.110] - 2026-11-30
+
+### 🐛 Fixed
+
+- Fail closed until the theme's own stylesheet has painted (#1081)
+
+### 🤖 Internal
+
+- Stop assignment events cancelling each other (#1501)
+
 ## [0.44.109] - 2026-11-30
 
 ### 🤖 Internal
