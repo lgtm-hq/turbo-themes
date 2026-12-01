@@ -210,7 +210,8 @@ jobs:
   # nothing is uploaded. The gate stays Vitest's four thresholds
   # (vitest.config.ts): the reusable's threshold takes one number, so it is
   # left at 0 (off). The comment is posted on same-repository pull requests
-  # only, under the coverage-report marker the old comment used.
+  # only, under lgtm-ci's <!-- lgtm-ci:coverage-report --> marker; a pull
+  # request that has the old local comment keeps it as well.
   coverage:
     needs: reporting
     if: ${{ !cancelled() && needs.reporting.outputs.coverage-artifact-id != '' }}

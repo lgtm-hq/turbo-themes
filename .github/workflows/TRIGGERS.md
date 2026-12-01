@@ -55,7 +55,9 @@ turbo-themes, their triggers, and purposes.
   `reusable-coverage.yml`, which writes the run summary, generates the coverage
   badge (`coverage/badge.svg` in its `coverage-report` artifact) and, on
   same-repository pull requests, posts or updates the PR comment under its
-  `<!-- lgtm-ci:coverage-report -->` marker. The `reporting` job also uploads the coverage HTML for
+  `<!-- lgtm-ci:coverage-report -->` marker. The old local comment used
+  `<!-- coverage-report -->`, so a pull request that already had it keeps that
+  comment, stale, beside the new one. The `reporting` job also uploads the coverage HTML for
   Pages (`coverage-html`, main only), which stays local until lgtm-ci's
   `coverage-report` artifact carries the HTML report.
 - The hand-off upload, and with it the `coverage` job, runs when the CI pipeline
