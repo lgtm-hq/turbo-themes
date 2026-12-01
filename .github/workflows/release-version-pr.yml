@@ -1,11 +1,12 @@
 ---
 # Version PRs come from lgtm-ci's reusable-release-version-pr.yml (#1526).
 # It computes the next version on the live default-branch tip (features and
-# fixes only), runs scripts/ci/release-version-update-hook.sh in a job with
-# no secrets and no token, and opens, verifies and reports the PR from its
-# own jobs. Outcomes, failure reasons and recovery: lgtm-ci
-# docs/workflow-contract.md, "Live release state, duplicate-PR guard and
-# recovery". This repository's side: docs/RELEASE-TRAIN.md.
+# fixes only), writes the version files and CHANGELOG.md, runs
+# scripts/ci/release-version-update-hook.sh in a job with no secrets and no
+# token, and opens, verifies and reports the PR from its own jobs. Outcomes,
+# failure reasons and recovery: lgtm-ci docs/workflow-contract.md, "Live
+# release state, duplicate-PR guard and recovery". This repository's side:
+# docs/RELEASE-TRAIN.md.
 name: Release - Version PR
 
 on:
@@ -33,38 +34,42 @@ jobs:
       issues: write
       pull-requests: write
     with:
-      # The hook writes CHANGELOG.md in this repository's format.
-      changelog: false
+      # Version files: lgtm-ci's built-in updaters (byte-identical to the old
+      # local sync for every file, #1526). Paths outside their defaults:
+      # the Python package under python/, the gem's version.rb (the default
+      # would be lib/turbo/themes/version.rb for a hyphenated gem name) and
+      # Swift's Version.swift.
+      ecosystems: node,python,ruby,swift
+      ecosystem-config: >-
+        {"python": {"pyproject": "python/pyproject.toml",
+        "init": "python/src/turbo_themes/__init__.py"},
+        "ruby": {"version-rb": "lib/turbo-themes/version.rb"},
+        "swift": {"version-swift": "swift/Sources/TurboThemes/Version.swift"}}
+      manifests: '{"VERSION":"raw"}'
       # As py-lintro: off until lgtm-ci turns auto-merge off after a failed
       # or cancelled run; version PRs are merged once checked current and
       # green. Then winnow's setting (true, patch only) is the target.
       auto-merge: false
       egress-policy: block
+      # Rebuilds what the build stamps with package.json's version: the three
+      # tokens.json files and the JavaScript bundles.
       version-update-script: scripts/ci/release-version-update-hook.sh
       hook-bun-version-file: package.json
       hook-node-version: 26.13.1
       # For `bun install`; the Bun and Node downloads are in the default preset.
       hook-allowed-endpoints: registry.npmjs.org:443
-      # Every file the hook changes, exactly; the reusable refuses any other.
+      # Exactly the files the hook writes; the reusable refuses any other.
+      # Files only the updaters and the changelog write need no entry.
       # test/release-version-update-hook.test.ts runs the hook and compares.
       hook-allowed-paths: |
-        CHANGELOG.md
-        Gemfile.lock
-        VERSION
         assets/js/homepage-showcase.js
         assets/js/homepage-showcase.min.js
         assets/js/theme-selector.js
         assets/js/theme-selector.js.map
         assets/js/theme-selector.min.js
-        lib/turbo-themes/version.rb
-        package.json
         packages/core/src/themes/tokens.json
-        python/pyproject.toml
-        python/src/turbo_themes/__init__.py
         python/src/turbo_themes/tokens.json
-        python/uv.lock
         swift/Sources/TurboThemes/Resources/tokens.json
-        swift/Sources/TurboThemes/Version.swift
     secrets:
       RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}

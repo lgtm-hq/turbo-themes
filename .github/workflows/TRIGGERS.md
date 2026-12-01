@@ -223,13 +223,17 @@ lgtm-ci pin (#1526).
 
 - Triggered automatically on every push to main (or manually via workflow_dispatch);
   every run computes on the tip of `main` and the tags as they are when it starts
-- Releases only for features and fixes: `feat:` → minor, `fix:` → patch, a breaking
-  change → minor (the shared cap). `docs:`, `style:`, `refactor:`, `perf:`, `test:`,
-  `chore:`, `ci:` and `build:` release nothing and ship with the next release; a
-  docs-only README change reaches npm and PyPI that way
+- Releases only for features and fixes, with lgtm-ci's shared rules: `feat`/`feature`
+  → minor, `fix`/`bugfix`/`hotfix` → patch, a breaking change → minor (the shared
+  `max-bump`). Every other type releases nothing and ships with the next release; a
+  docs-only README change reaches npm and PyPI that way. The full list is in
+  `docs/RELEASE-TRAIN.md`
+- Writes the version files with lgtm-ci's built-in updaters (`ecosystems`, `manifests`,
+  `ecosystem-config`) and the `CHANGELOG.md` section in lgtm-ci's format
 - Runs `scripts/ci/release-version-update-hook.sh` in a job with no secrets and no token
-  (Bun from `package.json`, Node 26, `registry.npmjs.org` as its only extra host); the
-  reusable accepts only changes to the files in `hook-allowed-paths`
+  (Bun from `package.json`, Node 26, `registry.npmjs.org` as its only extra host) to
+  rebuild the three `tokens.json` files and the JavaScript bundles; the reusable accepts
+  only changes to the files in `hook-allowed-paths`
 - Opens the PR from `release/v<version>` with label `release-bump`, requests the code
   owner's review, leaves auto-merge off, and reports its own failures in a
   `release automation failed` issue

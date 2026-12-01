@@ -57,10 +57,11 @@ trigger (workflow_dispatch)
 
 **Process:** the workflow calls lgtm-ci's `reusable-release-version-pr.yml` (#1526). It
 computes the next version from the commits since the last tag on the current tip of
-`main`, then runs `scripts/ci/release-version-update-hook.sh` in a job with no secrets
-and no token. That hook writes the version into every version file and `CHANGELOG.md`
-and rebuilds the committed artifacts that embed it. The reusable opens the PR from
-`release/v<version>` with that diff and requests the code owner's review.
+`main`, writes it into every version file with its built-in updaters and adds the
+release section to `CHANGELOG.md`. Then it runs
+`scripts/ci/release-version-update-hook.sh` in a job with no secrets and no token, which
+rebuilds the committed artifacts that embed the version. The reusable opens the PR from
+`release/v<version>` and requests the code owner's review.
 
 **Requirements:**
 
@@ -227,7 +228,7 @@ PR title validation using `lgtm-hq/py-lintro` action
 
 ### `.github/workflows/quality-ci-main.yml`
 
-Main CI pipeline with commit validation and release trigger verification
+Main CI pipeline with commit validation and the version sync check
 
 ### `.github/workflows/release-version-pr.yml`
 
@@ -237,25 +238,46 @@ before it publishes and before it requests review. Every outcome, its `failure-r
 and its recovery are listed in lgtm-ci's `docs/workflow-contract.md`, section "Live
 release state, duplicate-PR guard and recovery"; this repository adds none of its own.
 
+What lgtm-ci writes, with its shared code:
+
+- The version files, with its built-in updaters (`ecosystems: node,python,ruby,swift`,
+  `manifests: {"VERSION":"raw"}`): `package.json`, `VERSION`, `python/pyproject.toml`,
+  `python/uv.lock`, `python/src/turbo_themes/__init__.py`,
+  `lib/turbo-themes/version.rb`, `Gemfile.lock` and
+  `swift/Sources/TurboThemes/Version.swift`. `ecosystem-config` points the Python, Ruby
+  and Swift updaters at this repository's paths.
+- `CHANGELOG.md`: the release section in lgtm-ci's format (Keep a Changelog headings,
+  scope in bold, short commit SHA), inserted under `## [Unreleased]`. Anything written
+  under `## [Unreleased]` is merged into that section, and the Unreleased section is
+  reset to its empty headings. Entries up to 0.44.121 keep their earlier format.
+
 What this repository supplies:
 
-- `scripts/ci/release-version-update-hook.sh`, run with the version the reusable
-  computed (`NEXT_VERSION`). It installs with
-  `bun install --frozen-lockfile --ignore-scripts`, writes the version
-  (`scripts/ci/apply-release-version.mjs`, which uses `scripts/sync-version.mjs` and the
-  changelog format in `scripts/ci/version-bump.mjs`) and rebuilds the artifacts
-  (`scripts/ci/regenerate-release-artifacts.sh`). It runs with no secrets and no token;
-  its only extra host is `registry.npmjs.org`.
-- `hook-allowed-paths`: the exact files the hook may change. The reusable refuses a hook
-  diff that touches any other file. `test/release-version-update-hook.test.ts` runs the
-  hook and checks that it changes exactly these files. A build change that makes a
-  release write another file fails the version PR run until the list is updated.
+- `scripts/ci/release-version-update-hook.sh`. The build stamps `package.json`'s version
+  into the three `tokens.json` files (`$version` and the `$generated` hash) and the
+  JavaScript bundles that embed them, so the hook checks that `package.json` holds
+  `NEXT_VERSION`, installs with `bun install --frozen-lockfile --ignore-scripts` and
+  runs the build. It runs with no secrets and no token; its only extra host is
+  `registry.npmjs.org`.
+- `hook-allowed-paths`: exactly the files the hook writes. The reusable refuses a hook
+  diff that touches any other file; files only the updaters and the changelog step write
+  need no entry. `test/release-version-update-hook.test.ts` runs the hook and checks
+  that it changes exactly these files. A build change that makes a release write another
+  file fails the version PR run until the list is updated.
 
-**Releases happen only for features and fixes** (`feat`, `fix` and their aliases, and
-breaking changes). A merge that is only `docs`, `chore`, `refactor`, `perf`, `style`,
-`test`, `ci` or `build` releases nothing; it ships with the next feature or fix release.
-This includes a docs-only change to the README shown on npm or PyPI: the package pages
-show it from the next release on.
+**Releases happen only for features and fixes**, with lgtm-ci's shared rules (its
+`lib/release/conventional.sh` and `lib/release/analyze.sh`); this repository passes no
+commit-type lists:
+
+- `feat:` / `feature:` → minor release;
+- `fix:` / `bugfix:` / `hotfix:` → patch release;
+- a breaking change (`type!:` in the subject, or `BREAKING CHANGE` / `BREAKING-CHANGE`
+  in the message, with any type) → minor release: the shared default `max-bump: minor`
+  caps it;
+- every other type (`docs`, `chore`, `refactor`, `perf`, `style`, `test`, `ci`, `build`,
+  `revert`, …) releases nothing and ships with the next release. This includes a
+  docs-only change to the README shown on npm or PyPI: the package pages show it from
+  the next release on.
 
 **Recovery:** a green run without a PR states its reason in the summary and needs no
 action. A red run names its `failure-reason` and the recovery in its summary and opens
@@ -274,8 +296,11 @@ or comments on a `release automation failed` issue. In particular:
 
 Between the last check and GitHub's merge, commits can still land on `main` and ship
 inside the release but outside its changelog. Requiring branches to be up to date before
-merging, or a merge queue, for version PRs would close that; it is a repository setting
-and not part of this workflow.
+merging, or a merge queue, for version PRs closes that; it is a repository setting.
+
+Upstream in lgtm-ci, with no local patch: the hook job runs without harden-runner's
+`disable-sudo-and-containers` (#1473 has it on this repository's own jobs), and a
+version-PR job that is cancelled or times out files no failure issue.
 
 ### `.github/workflows/release-auto-tag.yml`
 
@@ -407,30 +432,9 @@ dist-tag (for example, `beta`).
 
 ## 📋 Release Types
 
-The rules are lgtm-ci's shared defaults; this repository passes no commit-type lists.
-
-### Minor Release (`v1.2.0`)
-
-Triggered by:
-
-- `feat:` / `feature:` commits
-- breaking changes (`type!:` or `BREAKING CHANGE` in the message): the shared default
-  caps a bump at minor, so a breaking change also makes a minor release
-
-### Patch Release (`v1.1.1`)
-
-Triggered by:
-
-- `fix:` / `bugfix:` / `hotfix:` commits
-
-### No Release
-
-Every other type releases nothing on its own and ships with the next feature or fix:
-
-- `docs:` - Documentation updates, including the README shown on npm and PyPI
-- `style:`, `refactor:`, `perf:`, `test:` - Code changes without a feature or fix
-- `ci:`, `build:` - CI and build changes
-- `chore:` - Maintenance tasks
+Features and fixes release; every other type ships with the next release. The exact
+rules are listed under
+[`.github/workflows/release-version-pr.yml`](#githubworkflowsrelease-version-pryml).
 
 ## 🚨 Validation Failures
 
@@ -445,12 +449,6 @@ Every other type releases nothing on its own and ships with the next feature or 
 - CI pipeline fails
 - Must fix commit messages
 - Use `git rebase -i` to amend commit messages
-
-### Release Trigger Verification
-
-- Informational only
-- Shows whether commits will trigger a release
-- Does not block PR merging
 
 ## 🔍 Troubleshooting
 

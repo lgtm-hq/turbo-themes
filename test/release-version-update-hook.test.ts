@@ -1,32 +1,19 @@
-import { spawnSync, execFileSync } from 'node:child_process';
-import {
-  chmodSync,
-  copyFileSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readlinkSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { hookAllowedPaths, loadVersionPrCaller, ROOT } from './helpers/release-version-pr-caller';
 import { scrubbedEnv } from './helpers/scrubbed-env';
+import { copyTrackedFiles } from './helpers/tracked-copy';
 
 // Issue #1526: the version-update hook, run as lgtm-ci runs it: from the root
-// of a checkout of the default branch, with NEXT_VERSION and
-// RELEASE_METADATA_PATH, no token and no CI variables. The repository is a
-// copy of this working tree (tracked files, including tracked files that
-// .gitignore matches, plus new unignored ones), so the real install and
-// build run. It needs Bun's package cache or the npm registry.
+// of a checkout whose version files lgtm-ci's updaters already wrote, with
+// NEXT_VERSION and RELEASE_METADATA_PATH, no token and no CI variables. The
+// checkout is a copy of this repository's tracked files, so the real install
+// and build run. It needs Bun's package cache or the npm registry.
 
 const HOOK = String(loadVersionPrCaller().jobs[0].with['version-update-script']);
-const FEATURE = 'feat: add a theme for the hook test';
 
 // A clean runner: no user or system git config (signing, hooks, aliases).
 function gitEnv(): NodeJS.ProcessEnv {
@@ -38,41 +25,27 @@ function git(cwd: string, args: string[]): string {
   return execFileSync('git', [...identity, ...args], { cwd, env: gitEnv(), encoding: 'utf8' });
 }
 
-function repositoryFiles(): string[] {
-  return execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
-    cwd: ROOT,
-    encoding: 'utf8',
-  })
-    .split('\0')
-    .filter((file) => file !== '' && existsSync(join(ROOT, file)));
+function packageVersion(dir: string): string {
+  return (JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { version: string }).version;
 }
 
-/** A repository at the current VERSION, tagged, with one feature on top. */
-function makeRepository(): { dir: string; current: string; next: string } {
+/**
+ * A checkout at the next minor version, as lgtm-ci's node updater leaves
+ * package.json, committed so that `git status` shows only the hook's changes
+ * (the reusable diffs the hook against the same prepared state).
+ */
+function preparedCheckout(): { dir: string; current: string; next: string } {
   const dir = join(mkdtempSync(join(tmpdir(), 'release-hook-')), 'repo');
-  const files = repositoryFiles();
-  for (const file of files) {
-    const source = join(ROOT, file);
-    const target = join(dir, file);
-    const stat = lstatSync(source);
-    mkdirSync(dirname(target), { recursive: true });
-    if (stat.isSymbolicLink()) {
-      symlinkSync(readlinkSync(source), target);
-    } else {
-      copyFileSync(source, target);
-      chmodSync(target, stat.mode);
-    }
-  }
-  const current = readFileSync(join(dir, 'VERSION'), 'utf8').trim();
+  copyTrackedFiles(ROOT, dir);
+  const current = packageVersion(dir);
   const [major, minor] = current.split('.').map(Number);
-  const listFile = join(dirname(dir), 'files');
-  writeFileSync(listFile, files.join('\0'));
+  const next = `${major}.${minor + 1}.0`;
+  const manifest = readFileSync(join(dir, 'package.json'), 'utf8');
+  writeFileSync(join(dir, 'package.json'), manifest.replace(`"version": "${current}"`, `"version": "${next}"`));
   git(dir, ['init', '-q', '-b', 'main']);
-  git(dir, ['add', '-f', `--pathspec-from-file=${listFile}`, '--pathspec-file-nul']);
-  git(dir, ['commit', '-q', '--no-verify', '-m', `chore(release): version ${current}`]);
-  git(dir, ['tag', `v${current}`]);
-  git(dir, ['commit', '-q', '--no-verify', '--allow-empty', '-m', FEATURE]);
-  return { dir, current, next: `${major}.${minor + 1}.0` };
+  git(dir, ['add', '-A', '-f']);
+  git(dir, ['commit', '-q', '--no-verify', '-m', `chore(release): version ${next}`]);
+  return { dir, current, next };
 }
 
 function runHook(dir: string, env: NodeJS.ProcessEnv) {
@@ -85,7 +58,7 @@ function runHook(dir: string, env: NodeJS.ProcessEnv) {
   });
 }
 
-/** Paths that differ from HEAD, new files included. */
+/** Paths that differ from the prepared commit, new files included. */
 function changedPaths(dir: string): string[] {
   return git(dir, ['status', '--porcelain', '--untracked-files=all', '--no-renames'])
     .split('\n')
@@ -95,35 +68,47 @@ function changedPaths(dir: string): string[] {
 }
 
 describe('release-version-update-hook.sh (issue #1526)', () => {
-  let repo: ReturnType<typeof makeRepository>;
+  let checkout: ReturnType<typeof preparedCheckout>;
 
   beforeAll(() => {
-    repo = makeRepository();
+    checkout = preparedCheckout();
   }, 60_000);
 
   afterAll(() => {
-    rmSync(dirname(repo.dir), { recursive: true, force: true });
+    rmSync(dirname(checkout.dir), { recursive: true, force: true });
+  });
+
+  test('the prepared checkout carries the next version in package.json', () => {
+    expect(packageVersion(checkout.dir)).toBe(checkout.next);
+    expect(checkout.next).not.toBe(checkout.current);
   });
 
   test.each(['GH_TOKEN', 'GITHUB_TOKEN'])('refuses to run with %s set and changes nothing', (variable) => {
-    const result = runHook(repo.dir, { NEXT_VERSION: repo.next, [variable]: 'planted-token' });
+    const result = runHook(checkout.dir, { NEXT_VERSION: checkout.next, [variable]: 'planted-token' });
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain(`${variable} is set`);
-    expect(changedPaths(repo.dir)).toEqual([]);
+    expect(changedPaths(checkout.dir)).toEqual([]);
   });
 
-  test('refuses to run without NEXT_VERSION', () => {
-    const result = runHook(repo.dir, {});
+  test('refuses to run without NEXT_VERSION and changes nothing', () => {
+    const result = runHook(checkout.dir, {});
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('NEXT_VERSION');
-    expect(changedPaths(repo.dir)).toEqual([]);
+    expect(changedPaths(checkout.dir)).toEqual([]);
   });
 
-  describe('with the version the reusable computed', () => {
+  test('refuses a checkout whose package.json does not carry NEXT_VERSION, and changes nothing', () => {
+    const result = runHook(checkout.dir, { NEXT_VERSION: checkout.current });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(`package.json has version ${checkout.next}, expected ${checkout.current}`);
+    expect(changedPaths(checkout.dir)).toEqual([]);
+  });
+
+  describe('on the checkout lgtm-ci prepared', () => {
     let result: ReturnType<typeof runHook>;
 
     beforeAll(() => {
-      result = runHook(repo.dir, { NEXT_VERSION: repo.next });
+      result = runHook(checkout.dir, { NEXT_VERSION: checkout.next });
     }, 300_000);
 
     test('succeeds', () => {
@@ -132,29 +117,16 @@ describe('release-version-update-hook.sh (issue #1526)', () => {
     });
 
     test('changes exactly the files the caller allows, and nothing else', () => {
-      expect(changedPaths(repo.dir)).toEqual(hookAllowedPaths());
+      expect(changedPaths(checkout.dir)).toEqual(hookAllowedPaths());
     });
 
     test('writes the given version into every file it changes', () => {
-      for (const file of changedPaths(repo.dir)) {
-        const added = git(repo.dir, ['diff', '-U0', '--', file])
+      for (const file of changedPaths(checkout.dir)) {
+        const added = git(checkout.dir, ['diff', '-U0', '--', file])
           .split('\n')
           .filter((line) => line.startsWith('+') && !line.startsWith('+++'));
-        expect(added.some((line) => line.includes(repo.next)), file).toBe(true);
+        expect(added.some((line) => line.includes(checkout.next)), file).toBe(true);
       }
-    });
-
-    test('leaves no trace of the old version in VERSION and package.json', () => {
-      expect(readFileSync(join(repo.dir, 'VERSION'), 'utf8')).toBe(`${repo.next}\n`);
-      const manifest = JSON.parse(readFileSync(join(repo.dir, 'package.json'), 'utf8')) as { version: string };
-      expect(manifest.version).toBe(repo.next);
-      expect(repo.next).not.toBe(repo.current);
-    });
-
-    test('adds a changelog section for the commits since the last tag', () => {
-      const changelog = readFileSync(join(repo.dir, 'CHANGELOG.md'), 'utf8');
-      const section = changelog.slice(changelog.indexOf(`## [${repo.next}] - `));
-      expect(section.split(`## [${repo.current}]`)[0]).toContain('- Add a theme for the hook test');
     });
   });
 });

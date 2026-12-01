@@ -135,10 +135,6 @@ jobs:
         if: github.event_name == 'pull_request'
         run: ./scripts/ci/validate-commit-messages.sh
 
-      - name: Verify semantic release trigger
-        if: github.event_name == 'pull_request'
-        run: ./scripts/ci/verify-semantic-release-trigger.sh
-
       - name: Validate version sync
         run: ./scripts/ci/validate-version-sync.sh
 

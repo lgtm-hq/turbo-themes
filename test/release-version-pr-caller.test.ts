@@ -17,6 +17,12 @@ const [job] = caller.jobs;
 const inputs = job.with;
 const EXACT = /^\d+\.\d+\.\d+$/;
 
+/** Every path value of the ecosystem-config overrides. */
+function updaterOverridePaths(): string[] {
+  const config = JSON.parse(String(inputs['ecosystem-config'])) as Record<string, Record<string, string>>;
+  return Object.values(config).flatMap((overrides) => Object.values(overrides));
+}
+
 function pushContext(eventName: string): Record<string, unknown> {
   return { github: { event_name: eventName, ref: 'refs/heads/main', repository: 'lgtm-hq/turbo-themes' } };
 }
@@ -67,25 +73,58 @@ describe(`${CALLER_FILE} (issue #1526)`, () => {
     });
   });
 
-  test('sets only the decided inputs; release rules, labels, branch and egress stay shared defaults', () => {
+  test('sets only the decided inputs; release rules, changelog, labels, branch and egress stay shared defaults', () => {
     expect(Object.keys(inputs).sort()).toEqual(
       [
         'auto-merge',
-        'changelog',
+        'ecosystem-config',
+        'ecosystems',
         'egress-policy',
         'hook-allowed-endpoints',
         'hook-allowed-paths',
         'hook-bun-version-file',
         'hook-node-version',
+        'manifests',
         'version-update-script',
       ].sort(),
     );
-    // The hook writes the changelog in this repository's format.
-    expect(inputs.changelog).toBe(false);
     // Off, as in py-lintro, until lgtm-ci holds auto-merge off after a
     // failed or cancelled run.
     expect(inputs['auto-merge']).toBe(false);
     expect(inputs['egress-policy']).toBe('block');
+  });
+
+  test("writes every version file with lgtm-ci's built-in updaters", () => {
+    expect(inputs.ecosystems).toBe('node,python,ruby,swift');
+    expect(JSON.parse(String(inputs.manifests))).toEqual({ VERSION: 'raw' });
+  });
+
+  test('points each updater path override at a tracked file', () => {
+    const overrides = updaterOverridePaths();
+    expect(overrides.length).toBeGreaterThan(0);
+    const tracked = execFileSync('git', ['ls-files', '--', ...overrides], { cwd: ROOT, encoding: 'utf8' })
+      .split('\n')
+      .filter(Boolean);
+    expect(tracked.sort()).toEqual([...overrides].sort());
+  });
+
+  test('lets the hook write nothing the updaters or the changelog step write', () => {
+    // package.json and CHANGELOG.md are the node updater's and the changelog
+    // step's default paths; the rest is configured above.
+    const builtIn = [
+      ...updaterOverridePaths(),
+      ...Object.keys(JSON.parse(String(inputs.manifests))),
+      'package.json',
+      'CHANGELOG.md',
+    ];
+    expect(hookAllowedPaths(caller).filter((path) => builtIn.includes(path))).toEqual([]);
+  });
+
+  test('leaves no placeholder in CHANGELOG.md that lgtm-ci would carry into a release', () => {
+    // lgtm-ci merges whatever is under "## [Unreleased]" into the new section.
+    const changelog = readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8');
+    const unreleased = changelog.slice(changelog.indexOf('## [Unreleased]'), changelog.indexOf('\n## [', 1));
+    expect(unreleased.split('\n').filter((line) => /^- TBD\b/.test(line))).toEqual([]);
   });
 
   test('adds the npm registry to the tokenless hook job only', () => {

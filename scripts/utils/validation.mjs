@@ -11,12 +11,6 @@
 const VALID_THEME_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
 
 /**
- * Regex pattern for valid semantic version strings.
- * Matches: major.minor.patch with optional pre-release and build metadata.
- */
-const VALID_VERSION_PATTERN = /^\d+\.\d+\.\d+(-[a-zA-Z0-9.-]+)?(\+[a-zA-Z0-9.-]+)?$/;
-
-/**
  * Swift reserved keywords that need backtick escaping when used as identifiers.
  * This set is at module scope to avoid recreation on each call.
  */
@@ -64,36 +58,6 @@ export function validateThemeId(themeId) {
     );
   }
   return themeId;
-}
-
-/**
- * Validates a version string to ensure it follows semantic versioning.
- *
- * @param {string} version - The version string to validate
- * @returns {boolean} True if the version is valid
- */
-export function isValidVersion(version) {
-  if (typeof version !== 'string' || version.length === 0 || version.length > 64) {
-    return false;
-  }
-  return VALID_VERSION_PATTERN.test(version);
-}
-
-/**
- * Validates and returns a version string.
- * Throws an error if the version is invalid.
- *
- * @param {string} version - The version string to validate
- * @returns {string} The validated version string
- * @throws {Error} If the version is invalid
- */
-export function validateVersion(version) {
-  if (!isValidVersion(version)) {
-    throw new Error(
-      `Invalid version: "${version}". Version must follow semantic versioning (e.g., 1.0.0, 1.0.0-beta.1).`
-    );
-  }
-  return version;
 }
 
 /**
