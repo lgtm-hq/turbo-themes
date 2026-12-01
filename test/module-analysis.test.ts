@@ -35,6 +35,7 @@ describe('analyseModule: module loading', () => {
     ['type-only child_process names', "import { type ChildProcess, execSync } from 'node:child_process';\n"],
     ['a type-only child_process clause', "import type { SpawnOptions } from 'node:child_process';\n"],
     ['import.meta url, dirname and filename', 'const a = import.meta.url;\nconst b = import.meta.dirname;\nconst c = import.meta.filename;\n'],
+    ['process properties and typeof process', "const prod = typeof process !== 'undefined' && process.env.NODE_ENV === 'production';\n"],
     ['loading forms inside comments, strings and generated source', "// import x from 'bun';\nconst s = `import y from 'worker_threads';`;\n"],
   ])('accepts %s', (_, text) => {
     expect(analyse(text).imports).toEqual([]);
@@ -85,6 +86,8 @@ describe('analyseModule: module loading', () => {
     ['an escaped require', "\\u0072equire('child_process');", 'an escape in an identifier is not read'],
     ['an escaped Bun', "B\\u0075n.spawnSync(['ls']);", 'an escape in an identifier is not read'],
     ['a worker_threads namespace import', "import * as wt from 'node:worker_threads';", 'module "node:worker_threads" is not in the allowed set'],
+    ['destructured process', 'const { getBuiltinModule } = process;', 'process is read only through a property access or typeof'],
+    ['aliased process', "const p = process;\np.getBuiltinModule('node:child_process');", 'process is read only through a property access or typeof'],
     ['an export-from that does not start its line', "const v = 1; export * from './launcher.mjs';", 'a module loading form the walker does not read'],
     ['an import-from that does not start its line', "const v = 1; import x from './x.mjs';", 'a module loading form the walker does not read'],
   ])('refuses %s', (_, text, message) => {
@@ -150,6 +153,12 @@ describe('analyseModule: launches', () => {
     ['a launcher passed around', 'const run = execSync;', 'execSync is used other than by a direct call'],
     ['a constant shadowed by a local', "const T = 'a';\nfunction f() {\n  const T = pick();\n  execSync(T);\n}", 'not a literal: T'],
     ['a constant shadowed by a parameter', "const T = 'a';\nconst f = (T) => execSync(T);", 'not a literal: T'],
+    [
+      'a parameter beside a parenthesised one',
+      "const T = 'bun run a';\nexport function f(T: string, make: () => void) { execSync(T); }",
+      'not a literal: T',
+    ],
+    ['an arrow parameter beside a call default', "const T = 'bun run a';\nconst f = (T, cb = g()) => execSync(T);", 'not a literal: T'],
     ['a reassigned constant', "const T = 'a';\nfunction f() {\n  T = pick();\n}\nexecSync(T);", 'not a literal: T'],
     ['a declaration that only exists in generated source', "const g = `\nconst T = 'a';\n`;\nexecSync(T);", 'not a literal: T'],
     ['a relative cwd', "execSync('bun run a', { cwd: 'packages/css' });", 'a cwd that is not absolute: packages/css'],

@@ -207,11 +207,6 @@ describe('scriptGraph', () => {
       expect(() => offenders(root, 'hook.sh')).toThrow('cannot analyse "wrap -q bun run build"');
     });
 
-    test('refuse a command named through a variable', () => {
-      write('hook.sh', '#!/usr/bin/env bash\n"${DIR}/build.sh" --all\n');
-      expect(() => offenders(root, 'hook.sh')).toThrow('cannot analyse ""${DIR}/build.sh" --all"');
-    });
-
     test('ignore runner names inside quoted text', () => {
       write('hook.sh', '#!/usr/bin/env bash\necho "run bun or node by hand"\n');
       expect(offenders(root, 'hook.sh')).toEqual([]);
@@ -228,6 +223,7 @@ describe('scriptGraph', () => {
       ['a build tool', 'make release'],
       ['sudo', 'sudo true'],
       ['eval', 'eval "$command"'],
+      ['a case statement', 'case "$1" in'],
       ['xargs', 'xargs ./tools/check.sh'],
       ['a command named through a variable', '"${DIR}/build.sh" --all'],
     ])('refuse %s, which is not on the command allowlist', (_, line) => {
@@ -263,7 +259,6 @@ describe('scriptGraph', () => {
     test.each([
       ['a sourced path built from a variable', 'source "${DIR}/lib.sh"', 'cannot resolve "source "${DIR}/lib.sh""'],
       ['a cd to a variable', 'cd "$somewhere"', 'cannot follow "cd "$somewhere""'],
-      ['eval', 'eval "$command"', 'cannot analyse "eval "$command""'],
     ])('refuse %s', (_, line, message) => {
       write('hook.sh', `#!/usr/bin/env bash\n${line}\n`);
       expect(() => offenders(root, 'hook.sh')).toThrow(message);

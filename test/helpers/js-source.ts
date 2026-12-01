@@ -88,11 +88,16 @@ const BINDINGS = [
   /\bcatch\s*\(([^()]*)\)/g,
   /\bimport\s+(?:type\s+)?([^'"`;]*?)\bfrom\b/g,
 ];
-// Parameter lists: function and method heads (not if/for/while/... heads) and arrows.
+// Parameter lists: function and method heads (not if/for/while/... heads) and
+// arrows. A list may hold one level of parentheses (`cb: () => void`, `a = f()`).
+const PARAMETER_LIST = String.raw`((?:[^()]|\([^()]*\))*)`;
 const PARAMETERS = [
-  /\bfunction\b[^(]*\(([^()]*)\)/g,
-  /(?<![\w.$])(?!(?:if|for|while|switch|catch|with|return|function)\b)[A-Za-z_$][\w$]*\s*\(([^()]*)\)\s*\{/g,
-  /\(([^()]*)\)\s*=>/g,
+  new RegExp(String.raw`\bfunction\b[^(]*\(${PARAMETER_LIST}\)`, 'g'),
+  new RegExp(
+    String.raw`(?<![\w.$])(?!(?:if|for|while|switch|catch|with|return|function)\b)[A-Za-z_$][\w$]*\s*\(${PARAMETER_LIST}\)\s*(?::[^{=;]*)?\{`,
+    'g',
+  ),
+  new RegExp(String.raw`\(${PARAMETER_LIST}\)\s*(?::[^=;{]*)?=>`, 'g'),
   /(?<![\w.$])([A-Za-z_$][\w$]*)\s*=>/g,
 ];
 const ASSIGNMENT = /(?<![\w.$])([A-Za-z_$][\w$]*)\s*=(?![=>])/g;

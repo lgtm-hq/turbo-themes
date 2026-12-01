@@ -48,8 +48,8 @@ function placeholders(section: string): string[] {
   return section.split('\n').filter((line) => /^- TBD\b/.test(line));
 }
 
-function eventContext(eventName: string): Record<string, unknown> {
-  return { github: { event_name: eventName, ref: 'refs/heads/main', repository: 'lgtm-hq/turbo-themes' } };
+function eventContext(eventName: string, ref: string): Record<string, unknown> {
+  return { github: { event_name: eventName, ref, repository: 'lgtm-hq/turbo-themes' } };
 }
 
 describe(`${CALLER_FILE} (issue #1526)`, () => {
@@ -73,7 +73,12 @@ describe(`${CALLER_FILE} (issue #1526)`, () => {
   });
 
   test('serialises every run in one group without cancelling a pending one', () => {
-    const groups = ['push', 'workflow_dispatch'].map((event) => render(caller.concurrency.group, eventContext(event)));
+    // A manual run may start from any branch: it must still share the group.
+    const groups = [
+      eventContext('push', 'refs/heads/main'),
+      eventContext('workflow_dispatch', 'refs/heads/main'),
+      eventContext('workflow_dispatch', 'refs/heads/some-branch'),
+    ].map((context) => render(caller.concurrency.group, context));
     expect(new Set(groups).size).toBe(1);
     expect(caller.concurrency['cancel-in-progress']).toBe(false);
   });

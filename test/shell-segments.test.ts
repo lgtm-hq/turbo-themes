@@ -21,6 +21,13 @@ describe('commandSegments', () => {
     ['a here-string, and the command after it', 'jq . <<< word\n./tools/check.sh', ['jq . <<< word', './tools/check.sh']],
     ['a quoted heredoc with substitutions in its body', "cat <<'EOF'\n$(./x.sh) \x60y\x60 ${z}\nEOF\nnode a.mjs", ["cat <<'EOF'", 'node a.mjs']],
     ['command -p and command -V', 'command -p ./x.sh; command -V bun', ['./x.sh', 'command -V bun']],
+    ['a comment ending in a backslash, and the line after it', '# note \\\nbun run build', ['bun run build']],
+    [
+      'a quoted heredoc line ending in a backslash, and the command after it',
+      "cat <<'EOF'\nliteral \\\nEOF\nnode a.mjs",
+      ["cat <<'EOF'", 'node a.mjs'],
+    ],
+    ['[[ inside quotes, and the command after &&', "echo '[[a]' && ./x.sh", ["echo '[[a]'", './x.sh']],
   ])('splits %s', (_, text, expected) => {
     expect(commandSegments(text)).toEqual(expected);
   });

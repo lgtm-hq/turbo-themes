@@ -12,7 +12,7 @@
 
 // Words that may precede a command, or end a block, without being one.
 const PREFIXES = new Set([
-  'if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'esac',
+  'if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until',
   'time', '!', '{', '}', 'exec', 'nohup',
 ]);
 const ASSIGNMENT = /^[A-Za-z_]\w*=/;
@@ -55,23 +55,26 @@ export function commandSegments(text: string): string[] {
   const outer: { current: string; quote: string }[] = [];
   let current = '';
   let quote = '';
+  // Depth of unquoted `[[ ... ]]`: inside, `&&`, `||` and parentheses are test operators.
+  let testDepth = 0;
   const flush = (): void => {
     const command = normalise(current);
     if (command !== '') segments.push(command);
     current = '';
+    testDepth = 0;
   };
   const open = (): void => {
     outer.push({ current, quote });
     current = '';
     quote = '';
   };
-  // Inside `[[ ... ]]`, `&&`, `||` and parentheses are test operators.
-  const inTest = (): boolean => (current.match(/\[\[/g)?.length ?? 0) > (current.match(/\]\]/g)?.length ?? 0);
   // A heredoc's body (from the next line to its delimiter) is data, not commands.
   // An unquoted heredoc expands `$(...)`, backticks and `${...}` in its body,
   // which would run commands; such a body is refused rather than skipped.
   let heredoc: { delimiter: string; expands: boolean } | undefined;
-  const source = text.replace(/\\\n/g, ' ');
+  // Line continuations are joined where bash joins them (in code and double
+  // quotes), not inside comments, single quotes or heredoc bodies.
+  const source = text;
   for (let i = 0; i < source.length; i += 1) {
     const ch = source[i];
     const two = source.slice(i, i + 2);
@@ -98,7 +101,7 @@ export function commandSegments(text: string): string[] {
       if (ch === "'") quote = '';
       current += ch;
     } else if (ch === '\\') {
-      current += two;
+      current += source[i + 1] === '\n' ? ' ' : two;
       i += 1;
     } else if (ch === '#' && quote === '' && /(^|\s)$/.test(current)) {
       const end = source.indexOf('\n', i);
@@ -122,10 +125,18 @@ export function commandSegments(text: string): string[] {
     } else if (ch === "'" || ch === '"') {
       quote = ch;
       current += ch;
-    } else if ((two === '&&' || two === '||') && inTest()) {
+    } else if (two === '[[' && /(^|\s)$/.test(current)) {
+      testDepth += 1;
       current += two;
       i += 1;
-    } else if ((ch === '(' || ch === ')') && inTest()) {
+    } else if (two === ']]' && testDepth > 0) {
+      testDepth -= 1;
+      current += two;
+      i += 1;
+    } else if ((two === '&&' || two === '||') && testDepth > 0) {
+      current += two;
+      i += 1;
+    } else if ((ch === '(' || ch === ')') && testDepth > 0) {
       current += ch;
     } else if (ch === '&' && (source[i - 1] === '>' || source[i - 1] === '<' || source[i + 1] === '>')) {
       current += ch; // a redirection such as >&2 or &>file

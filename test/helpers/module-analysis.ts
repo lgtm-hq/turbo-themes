@@ -36,7 +36,7 @@ export interface Launch {
 }
 
 export interface ModuleReads {
-  /** Relative specifiers of the modules it loads. */
+  /** Specifiers to follow: relative ones and bare imports of this repository's own workspace packages. */
   imports: string[];
   launches: Launch[];
 }
@@ -67,6 +67,7 @@ const NEVER_READ: [RegExp, string][] = [
   [/(?<![\w.$])import\s*\.\s*meta\b(?!\s*\.\s*(?:url|dirname|filename)\b)/g, 'import.meta is read only as url, dirname or filename'],
   [/\.\s*require\s*\(/g, 'a .require( member call is not read'],
   [/(?<![\w.$])process\s*(?:\[|\??\.\s*(?:binding|_linkedBinding|dlopen|getBuiltinModule)\b)/g, 'process bindings are not read'],
+  [/(?<![\w.$])(?<!\btypeof\s+)process\b(?!\s*\??\.)/g, 'process is read only through a property access or typeof'],
   [/(?<![\w.$])Worker\b/g, 'Worker is not read'],
   [/\\u[0-9A-Fa-f{]/g, 'an escape in an identifier is not read'],
   [/(?<![\w.$])(?:eval|Function)\s*\(|\bnew\s+Function\b/g, 'code built from strings is not read'],
