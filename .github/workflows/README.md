@@ -174,7 +174,8 @@ jobs:
 3. Lint markdown files
 4. Build TypeScript
 5. Run tests with coverage
-6. Generate coverage badges
+6. Report coverage through lgtm-ci `reusable-coverage.yml` (summary, PR comment,
+   badge)
 7. Check CSS budget
 8. Build Jekyll site
 9. Run HTMLProofer

@@ -59,22 +59,6 @@ task used in the gem publishing workflow.
 
 Scripts intended to run in CI/CD pipelines:
 
-### `coverage-badges.mjs`
-
-Generate coverage badges from test results.
-
-**Usage:**
-
-```bash
-node scripts/ci/coverage-badges.mjs
-```
-
-**Environment:**
-
-- Requires: Node.js
-- Inputs: Coverage data from test execution
-- Outputs: Coverage badge files
-
 ### `css-budget.mjs`
 
 Check CSS file sizes against budget thresholds.
@@ -106,22 +90,6 @@ Post or update PR comments via GitHub API.
 - Requires: `gh` CLI or `curl`
 - Variables: `GITHUB_TOKEN`, `PR_NUMBER`, `GITHUB_REPOSITORY`
 - Supports: Marker-based comment updates
-
-### `coverage-pr-comment.sh`
-
-Generate and post coverage report comments to PRs.
-
-**Usage:**
-
-```bash
-./scripts/ci/coverage-pr-comment.sh
-```
-
-**Environment:**
-
-- Requires: `jq`, `bc`, `gh` CLI or `curl`
-- Inputs: `coverage/coverage-summary.json`
-- Variables: `GITHUB_TOKEN`, `PR_NUMBER`, `GITHUB_REPOSITORY`
 
 ### `validate-action-pinning.sh`
 
@@ -274,7 +242,7 @@ Run tests with coverage.
 **Features:**
 
 - Runs vitest with coverage
-- Displays coverage summary
+- Vitest prints the coverage table and enforces the thresholds in `vitest.config.ts`
 - Optional: Watch mode
 - Optional: Skip coverage
 

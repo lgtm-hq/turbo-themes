@@ -50,11 +50,28 @@ turbo-themes, their triggers, and purposes.
 - Executes tests with coverage
 - Builds TypeScript and Jekyll site
 - Validates HTML
-- Posts a coverage comment on PRs, and uploads the coverage HTML (for Pages) and
-  coverage badges. These steps use only the local coverage report: they run when
-  the CI pipeline step succeeded, and are skipped after failed tests or a
-  cancelled run. Coverage is not sent to any external service (Codecov was
+- Reports coverage through lgtm-ci (#1546). The `reporting` job uploads Vitest's
+  LCOV report as the `vitest-coverage` artifact; the `coverage` job calls lgtm-ci
+  `reusable-coverage.yml`, which writes the run summary, generates the coverage
+  badge (`coverage/badge.svg` in its `coverage-report` artifact) and, on
+  same-repository pull requests, posts or updates the PR comment under its
+  `<!-- lgtm-ci:coverage-report -->` marker. The old local comment used
+  `<!-- coverage-report -->`, so a pull request that already had it keeps that
+  comment, stale, beside the new one. The `reporting` job also uploads the coverage HTML for
+  Pages (`coverage-html`, main only), which stays local until lgtm-ci's
+  `coverage-report` artifact carries the HTML report.
+- The hand-off upload, and with it the `coverage` job, runs when the CI pipeline
+  step succeeded, even if a later check failed; it is skipped after failed tests,
+  in a cancelled run and under `act`. The coverage report goes only to this
+  run's artifacts and to the lgtm-ci reusable, which runs in this repository's
+  own Actions run; no third-party coverage service receives it (Codecov was
   removed in #1535).
+- The coverage gate is Vitest's four thresholds in `vitest.config.ts`. The
+  reusable's single `threshold` input is left at 0 (off), so lgtm-ci adds no
+  second gate; its comment therefore lists the thresholds as 0%.
+- Permissions: `reporting` holds `contents: read`; the `coverage` caller grants
+  `contents: read` and `pull-requests: write`, which the reusable's comment job
+  needs.
 
 #### quality-semantic-pr-title.yml
 

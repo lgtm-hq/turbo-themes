@@ -252,13 +252,6 @@ else
       if [ -d "coverage" ]; then
         print_status "$GREEN" "  📊 Coverage reports generated in coverage/"
         ls -la coverage/
-
-        # Generate coverage badges if script exists
-        if [ -f "scripts/ci/coverage-badges.mjs" ]; then
-          print_status "$YELLOW" "  Generating coverage badges..."
-          node scripts/ci/coverage-badges.mjs
-          print_status "$GREEN" "  ✅ Coverage badges generated in assets/static/badges/"
-        fi
       fi
     else
       print_status "$RED" "  ❌ Unit tests failed"

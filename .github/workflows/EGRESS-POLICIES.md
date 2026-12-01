@@ -395,6 +395,21 @@ allowed-endpoints: >
   Actions endpoint that harden-runner allows itself). No package registries:
   nothing is installed or run from the PR.
 
+### Coverage Reporting (lgtm-ci reusable)
+
+The `coverage` job of `quality-ci-main.yml` calls lgtm-ci `reusable-coverage.yml`
+with `egress-policy: block` and no caller allowlist (#1546). The reusable enforces
+its own presets inside harden-runner, as published at the pinned SHA: its
+`coverage` job uses `github-tooling` (`github.com`, `api.github.com`,
+`codeload.github.com`, `objects.githubusercontent.com`,
+`raw.githubusercontent.com`, `release-assets.githubusercontent.com`,
+`uploads.github.com`, `pipelines.actions.githubusercontent.com`), and its
+`publish-test-summary` job (the PR comment) uses `github-minimal` (`github.com`,
+`api.github.com`, `codeload.github.com`, `objects.githubusercontent.com`,
+`pipelines.actions.githubusercontent.com`). Nothing is installed from a package
+registry: the job reads the `vitest-coverage` artifact the `reporting` job
+uploaded, under that job's own allowlist above.
+
 ### All Checks Gate Workflow
 
 `quality-all-checks-gate.yml` calls lgtm-ci `reusable-all-checks-gate.yml` with

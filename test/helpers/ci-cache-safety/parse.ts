@@ -61,9 +61,16 @@ export function parseWorkflow(file: string, text: string): { wf: Workflow; probl
       problems.push(`${file}#${id}: uses is not a string`);
       continue;
     }
+    if (raw.with != null && !isRecord(raw.with)) problems.push(`${file}#${id}: with is not a mapping`);
+    if (raw.outputs != null && !isRecord(raw.outputs)) problems.push(`${file}#${id}: outputs is not a mapping`);
     jobs[id] = {
       ...raw,
       uses: typeof raw.uses === 'string' ? raw.uses : undefined,
+      if: raw.if == null ? undefined : String(raw.if),
+      with: isRecord(raw.with) ? raw.with : undefined,
+      outputs: isRecord(raw.outputs)
+        ? Object.fromEntries(Object.entries(raw.outputs).map(([k, v]) => [k, String(v)]))
+        : undefined,
       needs: needsOf(raw.needs),
       steps: parseSteps(raw.steps, `${file}#${id}`, problems),
     };

@@ -73,34 +73,9 @@ elif [ "$SKIP_COVERAGE" = true ]; then
   $PKG_RUN test -- --run
 else
   log_info "Running tests with coverage..."
+  # Vitest prints the coverage table and enforces the thresholds in
+  # vitest.config.ts; a miss fails it, and set -e stops here.
   $PKG_RUN test
-
-  # Display coverage summary if available
-  if [ -f "coverage/coverage-summary.json" ]; then
-    log_success "✅ Tests completed!"
-    echo ""
-    log_info "📊 Coverage Summary:"
-
-    if command -v jq &>/dev/null; then
-      echo ""
-      jq -r '.total | "  Lines:      \(.lines.pct)%\n  Statements: \(.statements.pct)%\n  Functions:  \(.functions.pct)%\n  Branches:   \(.branches.pct)%"' coverage/coverage-summary.json
-      echo ""
-
-      # Check if coverage meets threshold
-      COVERAGE_PCT=$(jq -r '.total.lines.pct' coverage/coverage-summary.json)
-      if (($(echo "$COVERAGE_PCT >= 80" | bc -l 2>/dev/null || echo 0))); then
-        log_success "✅ Coverage meets threshold (≥80%)"
-      else
-        log_warn "⚠️  Coverage below threshold (<80%)"
-      fi
-    else
-      log_warn "jq not found; install jq to see formatted coverage summary"
-      cat coverage/coverage-summary.json
-    fi
-
-    echo ""
-    log_info "📁 View detailed HTML report: open coverage/index.html"
-  else
-    log_success "✅ Tests completed!"
-  fi
+  log_success "✅ Tests completed!"
+  log_info "📁 View detailed HTML report: open coverage/index.html"
 fi
