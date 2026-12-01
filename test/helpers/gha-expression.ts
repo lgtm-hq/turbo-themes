@@ -366,7 +366,7 @@ export function stepsContext(flat: Record<string, string>): Record<string, Value
   for (const [path, value] of Object.entries(flat)) {
     const keys = path.split('.');
     const last = keys.pop();
-    if (last === undefined || last === '') throw new Error(`empty context path: "${path}"`);
+    if (last === undefined || [...keys, last].includes('')) throw new Error(`empty context path segment: "${path}"`);
     let node = root;
     for (const key of keys) {
       const next = node[key];

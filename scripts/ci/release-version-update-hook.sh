@@ -38,14 +38,15 @@ for token_var in GH_TOKEN GITHUB_TOKEN; do
   fi
 done
 
-# Assigned first: errexit ignores a failing substitution inside cd's argument.
-repo_root="$(git rev-parse --show-toplevel)"
-cd "${repo_root}"
+# The reusable runs the hook from the repository root.
+if [[ ! -f package.json || ! -f bun.lock ]]; then
+  fail "run from the repository root (no package.json and bun.lock in ${PWD})"
+fi
 
 # The build stamps package.json's version into every artifact. If lgtm-ci's
 # updater did not write NEXT_VERSION there, the artifacts would carry the
-# old version.
-package_version="$(node -p 'require("./package.json").version')"
+# old version. jq is on every runner lgtm-ci supports; its updaters use it.
+package_version="$(jq -r '.version' package.json)"
 if [[ "${package_version}" != "${NEXT_VERSION}" ]]; then
   fail "package.json has version ${package_version}, expected ${NEXT_VERSION} from lgtm-ci's node updater"
 fi

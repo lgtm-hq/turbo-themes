@@ -49,6 +49,19 @@ describe('moduleLaunches', () => {
   });
 
   test.each([
+    ['a quote inside a regex', "const Q = /'/; execSync('bun run a');\n"],
+    ['an escaped slash pair inside a regex', "const P = /\\.\\.\\/dist\\//g; execSync('bun run a');\n"],
+    ['a character class holding a slash', "const C = /[/']/; execSync('bun run a');\n"],
+    ['a template expression', "const s = `x ${execSync('bun run a')} y`;\n"],
+  ])('finds a launch after or inside %s', (_, body) => {
+    expect(moduleLaunches(FILE, `${IMPORT}${body}`).map((l) => l.command)).toEqual(['bun run a']);
+  });
+
+  test('tells division from a regular expression', () => {
+    expect(moduleLaunches(FILE, `${IMPORT}const r = a / b; execSync('bun run a'); const s = c / d;\n`)).toHaveLength(1);
+  });
+
+  test.each([
     ['a template with interpolation', 'execSync(`bun run ${name}`);', /tool\.mjs:2: execSync with a command that is not a literal/],
     ['a variable command', 'const c = pick();\nexecSync(c);', /tool\.mjs:3: execSync with a command that is not a literal: c/],
     ['a computed argument', "execFileSync('bun', ['run', pick()]);", /execFileSync with an argument that is not a literal: pick\(\)/],

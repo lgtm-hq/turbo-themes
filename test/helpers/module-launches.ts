@@ -112,34 +112,85 @@ function moduleConstants(file: string, text: string): Map<string, string> {
   return constants;
 }
 
+// After these, a `/` starts a regular expression rather than a division.
+const BEFORE_REGEX = new Set('(,=:[!&|?{};+-*%<>~^'.split(''));
+const BEFORE_REGEX_WORD = /\b(?:return|typeof|case|do|else|in|of|new|delete|void|throw|yield|await)$/;
+
 /**
- * The text with comments, string contents and the child_process import
- * blanked (newlines kept), so names are only found where code uses them.
+ * The text with comments, string and regular-expression contents and the
+ * child_process import blanked (newlines kept), so names are only found
+ * where code uses them. Code inside a template's `${...}` stays visible.
  */
 function codeOnly(text: string): string {
   const out = text.split('');
   const blank = (from: number, to: number): void => {
     for (let i = from; i < to; i += 1) if (out[i] !== '\n') out[i] = ' ';
   };
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    if (ch === '/' && text[i + 1] === '/') {
-      const end = text.indexOf('\n', i);
-      blank(i, end === -1 ? text.length : end);
-      i = end === -1 ? text.length : end;
-    } else if (ch === '/' && text[i + 1] === '*') {
-      const end = text.indexOf('*/', i + 2);
-      blank(i, end === -1 ? text.length : end + 2);
-      i = end === -1 ? text.length : end + 1;
-    } else if (ch === "'" || ch === '"' || ch === '`') {
-      let j = i + 1;
-      while (j < text.length && text[j] !== ch) j += text[j] === '\\' ? 2 : 1;
-      blank(i + 1, j);
-      i = j;
+  const regexMayStart = (at: number): boolean => {
+    const before = out.slice(0, at).join('').trimEnd();
+    return before === '' || BEFORE_REGEX.has(before[before.length - 1]) || BEFORE_REGEX_WORD.test(before);
+  };
+  // Scans code from `start`; inside a template expression it returns after the closing brace.
+  const scanCode = (start: number, inExpression: boolean): number => {
+    let depth = 0;
+    let i = start;
+    while (i < text.length) {
+      const ch = text[i];
+      if (ch === '/' && text[i + 1] === '/') {
+        const end = text.indexOf('\n', i);
+        blank(i, end === -1 ? text.length : end);
+        i = end === -1 ? text.length : end;
+      } else if (ch === '/' && text[i + 1] === '*') {
+        const end = text.indexOf('*/', i + 2);
+        blank(i, end === -1 ? text.length : end + 2);
+        i = end === -1 ? text.length : end + 2;
+      } else if (ch === "'" || ch === '"') {
+        let j = i + 1;
+        while (j < text.length && text[j] !== ch && text[j] !== '\n') j += text[j] === '\\' ? 2 : 1;
+        blank(i + 1, j);
+        i = j + 1;
+      } else if (ch === '`') {
+        i = scanTemplate(i + 1);
+      } else if (ch === '/' && regexMayStart(i)) {
+        let j = i + 1;
+        let inClass = false;
+        while (j < text.length && text[j] !== '\n' && (inClass || text[j] !== '/')) {
+          if (text[j] === '\\') j += 1;
+          else if (text[j] === '[') inClass = true;
+          else if (text[j] === ']') inClass = false;
+          j += 1;
+        }
+        if (text[j] === '/') blank(i + 1, j);
+        i = j + 1;
+      } else {
+        if (ch === '{') depth += 1;
+        if (ch === '}') {
+          if (inExpression && depth === 0) return i + 1;
+          depth -= 1;
+        }
+        i += 1;
+      }
     }
-  }
-  const masked = out.join('');
-  return masked.replace(NAMED_IMPORT_MASKED, (m) => m.replace(/[^\n]/g, ' '));
+    return i;
+  };
+  // Scans template text from `start`, blanking it, up to the closing backtick.
+  const scanTemplate = (start: number): number => {
+    let i = start;
+    while (i < text.length && text[i] !== '`') {
+      if (text[i] === '\\') {
+        blank(i, i + 2);
+        i += 2;
+      } else if (text[i] === '$' && text[i + 1] === '{') {
+        i = scanCode(i + 2, true);
+      } else {
+        blank(i, i + 1);
+        i += 1;
+      }
+    }
+    return i + 1;
+  };
+  scanCode(0, false);
+  return out.join('').replace(NAMED_IMPORT_MASKED, (m) => m.replace(/[^\n]/g, ' '));
 }
 
 /** Local name → launcher, for every launcher the module imports by name. */

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { moduleLaunches } from './module-launches';
+import { commandSegments } from './shell-segments';
 
 /**
  * Everything a shell command line runs from this repository, as text to
@@ -66,7 +67,7 @@ function isFile(path: string): boolean {
 }
 
 /** Whether a command line starts with a runner or a local executable. */
-export function startsWithRunner(line: string): boolean {
+function startsWithRunner(line: string): boolean {
   const first = line.trim().split(/\s+/)[0] ?? '';
   return RUNNERS.has(first) || first.startsWith('./');
 }
@@ -93,11 +94,11 @@ export function scriptGraph(root: string, cwd: string, commandLine: string): Scr
       // TypeScript resolves an import of `x.js` to `x.ts` as well.
       const typescript = base.endsWith('.js') ? [base.replace(/\.js$/, '.ts')] : [];
       const target = [...MODULE_SUFFIXES.map((suffix) => base + suffix), ...typescript].find(isFile);
-      if (target) addFile(target, here);
-      else if (!specifier.includes('$')) throw new Error(`${path}: cannot resolve ${specifier}`);
+      if (!target) throw new Error(`${path}: cannot resolve ${specifier}`);
+      addFile(target, here);
     }
     if (shell) {
-      text.split('\n').map((line) => line.trim()).filter(startsWithRunner).forEach((line) => walk(here, line));
+      walkSegments(here, commandSegments(text));
     } else if (SCRIPT_MODULE.test(path)) {
       for (const launch of moduleLaunches(path, text)) {
         const dir = launch.cwd ?? here;
@@ -112,11 +113,18 @@ export function scriptGraph(root: string, cwd: string, commandLine: string): Scr
 
   const walk = (dir: string, line: string): void => {
     commands.push({ cwd: where(dir), command: line });
+    walkSegments(dir, commandSegments(line));
+  };
+
+  // Runs the commands in order; a `cd` moves the ones after it.
+  const walkSegments = (dir: string, segments: string[]): void => {
     let here = dir;
-    for (const part of line.split(/&&|\|\||;|\|/).map((p) => p.trim())) {
-      const words = part.split(/\s+/).filter((w) => w !== '' && !/^\w+=/.test(w));
-      if (words.length === 0) continue;
-      if (words[0] === 'cd' && words[1]) {
+    for (const part of segments) {
+      const words = part.split(/\s+/);
+      if (words[0] === 'source' || words[0] === '.') continue; // followed through SHELL_SOURCE
+      if (words[0] === 'eval' || words[0] === 'xargs') throw new Error(`cannot analyse "${part}" in ${where(here)}`);
+      if (words[0] === 'cd') {
+        if (!words[1] || !/^[\w./-]+$/.test(words[1])) throw new Error(`cannot follow "${part}" in ${where(here)}`);
         here = resolve(here, words[1]);
         continue;
       }

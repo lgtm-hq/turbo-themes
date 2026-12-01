@@ -36,7 +36,7 @@ function placeholders(section: string): string[] {
   return section.split('\n').filter((line) => /^- TBD\b/.test(line));
 }
 
-function pushContext(eventName: string): Record<string, unknown> {
+function eventContext(eventName: string): Record<string, unknown> {
   return { github: { event_name: eventName, ref: 'refs/heads/main', repository: 'lgtm-hq/turbo-themes' } };
 }
 
@@ -61,7 +61,7 @@ describe(`${CALLER_FILE} (issue #1526)`, () => {
   });
 
   test('serialises every run in one group without cancelling a pending one', () => {
-    const groups = ['push', 'workflow_dispatch'].map((event) => render(caller.concurrency.group, pushContext(event)));
+    const groups = ['push', 'workflow_dispatch'].map((event) => render(caller.concurrency.group, eventContext(event)));
     expect(new Set(groups).size).toBe(1);
     expect(caller.concurrency['cancel-in-progress']).toBe(false);
   });

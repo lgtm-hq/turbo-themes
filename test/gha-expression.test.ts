@@ -182,8 +182,8 @@ describe('gha-expression helper: stepsContext', () => {
     expect(jobRuns("steps.pipeline.outcome == 'failure'", stepsContext({ 'steps.pipeline.outcome': 'failure' }))).toBe(true);
   });
 
-  test.each(['', 'steps.'])('refuses the empty path %j', (path) => {
-    expect(() => stepsContext({ [path]: 'x' })).toThrow('empty context path');
+  test.each(['', 'steps.', 'steps..outcome', '.a'])('refuses the path %j with an empty segment', (path) => {
+    expect(() => stepsContext({ [path]: 'x' })).toThrow('empty context path segment');
   });
 
   test.each([

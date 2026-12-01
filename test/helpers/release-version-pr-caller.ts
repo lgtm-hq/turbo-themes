@@ -27,7 +27,9 @@ export interface VersionPrCaller {
   jobs: CallerJob[];
 }
 
+/** An optional mapping of a job: absent is empty, anything else must match `isT`. */
 function recordOf<T>(value: unknown, isT: (v: unknown) => v is T, what: string): Record<string, T> {
+  if (value === undefined) return {};
   if (!isRecord(value) || !Object.values(value).every(isT)) throw new Error(`${CALLER_FILE}: unexpected ${what}`);
   return value as Record<string, T>;
 }

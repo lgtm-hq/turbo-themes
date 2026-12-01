@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
@@ -41,13 +41,18 @@ describe('the version-update hook needs no sudo and no containers', () => {
     expect(files).toContain('scripts/utils/validation.mjs');
   });
 
-  test('every process a reached module launches is resolved and walked', () => {
-    // scriptGraph throws on any launch it cannot resolve; here each one it
-    // resolved must also have been walked as a command line.
-    expect(graph.launches.length).toBeGreaterThan(0);
-    for (const launch of graph.launches) {
-      expect(graph.commands, launch.at).toContainEqual({ cwd: launch.cwd, command: launch.command });
-    }
+  test('every process a reached module launches is resolved, and the files it names are walked', () => {
+    // scriptGraph throws on any launch it cannot resolve. The files a launch
+    // names (the formatted sources) are reached through that launch only.
+    const files = graph.files.map((f) => relative(ROOT, f));
+    const named = graph.launches.flatMap((launch) =>
+      launch.command
+        .split(/\s+/)
+        .filter((word) => existsSync(join(ROOT, launch.cwd, word)) && /\.\w+$/.test(word))
+        .map((word) => relative(ROOT, join(ROOT, launch.cwd, word))),
+    );
+    expect(named.length).toBeGreaterThan(0);
+    expect(files).toEqual(expect.arrayContaining(named));
     expect(graph.launches.map((l) => l.command)).toContain('bun run build:core');
   });
 });
@@ -156,6 +161,33 @@ describe('scriptGraph', () => {
   ])('reports sudo or a container runtime in %s', (_, path, text) => {
     write(path, text);
     expect(offenders(root, 'hook.sh')).not.toEqual([]);
+  });
+
+  describe('shell scripts', () => {
+    test.each([
+      ['a command substitution', 'v="$(./tools/check.sh)"'],
+      ['a condition', 'if ./tools/check.sh; then true; fi'],
+      ['a subshell', '(./tools/check.sh)'],
+    ])('follow a command in %s', (_, line) => {
+      write('tools/check.sh', '#!/usr/bin/env bash\nsudo true\n');
+      write('hook.sh', `#!/usr/bin/env bash\n${line}\n`);
+      expect(offenders(root, 'hook.sh')).toEqual(['tools/check.sh']);
+    });
+
+    test('keep a cd for the lines after it', () => {
+      write('pkg/build.sh', '#!/usr/bin/env bash\ndocker build .\n');
+      write('hook.sh', '#!/usr/bin/env bash\ncd pkg\n./build.sh\n');
+      expect(offenders(root, 'hook.sh')).toEqual(['pkg/build.sh']);
+    });
+
+    test.each([
+      ['a sourced path built from a variable', 'source "${DIR}/lib.sh"', 'cannot resolve ${DIR}/lib.sh'],
+      ['a cd to a variable', 'cd "$somewhere"', 'cannot follow "cd "$somewhere""'],
+      ['eval', 'eval "$command"', 'cannot analyse "eval "$command""'],
+    ])('refuse %s', (_, line, message) => {
+      write('hook.sh', `#!/usr/bin/env bash\n${line}\n`);
+      expect(() => offenders(root, 'hook.sh')).toThrow(message);
+    });
   });
 
   describe('processes a reached module launches', () => {

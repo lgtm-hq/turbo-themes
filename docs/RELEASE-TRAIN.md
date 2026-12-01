@@ -401,11 +401,11 @@ on the tag it resolved, and one whose tag did not resolve is not reported.
 
 **Branch lane** (tag creation): the notifier runs only when the job on `main` failed or
 timed out, and files the issue titled `fix(ci): main workflow failed: main (<lane>)`; a
-later failure comments on it. A green run, a no-op and the release-commit skip file
-nothing. A run that the concurrency group cancels before it starts runs no job and files
-nothing. These issues are keyed on `main`, not on the release, and lgtm-ci's branch
-notifier never closes them: close the issue by hand with the link of the run that
-recovered.
+later failure comments on it. A green run and a run with an unchanged `package.json`
+version file nothing. A run that the concurrency group cancels before it starts runs no
+job and files nothing. These issues are keyed on `main`, not on the release, and
+lgtm-ci's branch notifier never closes them: close the issue by hand with the link of
+the run that recovered.
 
 **What to do with an issue:** follow the recovery section of the lane above
 (`release-version-pr.yml`, `release-publish-pr.yml`, `publish-python.yml`). For tag

@@ -104,12 +104,33 @@ describe('release-version-update-hook.sh (issue #1526)', () => {
     expect(changedPaths(checkout.dir)).toEqual([]);
   });
 
+  test('refuses to run outside the repository root, and changes nothing', () => {
+    const metadata = join(dirname(checkout.dir), 'release-metadata.json');
+    writeFileSync(metadata, '{"schema":1}\n');
+    const result = spawnSync(join(checkout.dir, HOOK), [], {
+      cwd: join(checkout.dir, 'scripts'),
+      env: { ...gitEnv(), RELEASE_METADATA_PATH: metadata, NEXT_VERSION: checkout.next },
+      encoding: 'utf8',
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('run from the repository root');
+    expect(changedPaths(checkout.dir)).toEqual([]);
+  });
+
   describe('on the checkout lgtm-ci prepared', () => {
+    // A checkout of its own: the build changes it, and the refusals above
+    // must see a clean one whatever order the tests run in.
+    let built: ReturnType<typeof preparedCheckout>;
     let result: ReturnType<typeof runHook>;
 
     beforeAll(() => {
-      result = runHook(checkout.dir, { NEXT_VERSION: checkout.next });
+      built = preparedCheckout();
+      result = runHook(built.dir, { NEXT_VERSION: built.next });
     }, 300_000);
+
+    afterAll(() => {
+      rmSync(dirname(built.dir), { recursive: true, force: true });
+    });
 
     test('succeeds', () => {
       expect(result.stderr + result.stdout).not.toMatch(/::error/);
@@ -117,15 +138,17 @@ describe('release-version-update-hook.sh (issue #1526)', () => {
     });
 
     test('changes exactly the files the caller allows, and nothing else', () => {
-      expect(changedPaths(checkout.dir)).toEqual([...hookAllowedPaths()].sort());
+      expect(changedPaths(built.dir)).toEqual([...hookAllowedPaths()].sort());
     });
 
     test('writes the given version into every file it changes', () => {
-      for (const file of changedPaths(checkout.dir)) {
-        const added = git(checkout.dir, ['diff', '-U0', '--', file])
+      const changed = changedPaths(built.dir);
+      expect(changed.length).toBeGreaterThan(0);
+      for (const file of changed) {
+        const added = git(built.dir, ['diff', '-U0', '--', file])
           .split('\n')
           .filter((line) => line.startsWith('+') && !line.startsWith('+++'));
-        expect(added.some((line) => line.includes(checkout.next)), file).toBe(true);
+        expect(added.some((line) => line.includes(built.next)), file).toBe(true);
       }
     });
   });
