@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { evaluate, jobRuns, jobStatus, render } from './helpers/gha-expression';
+import { evaluate, jobRuns, jobStatus, render, stepsContext } from './helpers/gha-expression';
 
 const ctx = {
   github: {
@@ -168,5 +168,21 @@ describe('gha-expression helper: a job\'s status from its needs', () => {
 
   test.each(['failure', 'skipped', 'cancelled'])('always() runs the job after a %s need', (result) => {
     expect(jobRuns("always() && github.event_name == 'push'", push, { status: jobStatus(needs(result)) })).toBe(true);
+  });
+});
+
+describe('gha-expression helper: stepsContext', () => {
+  test('nests flat paths, sharing common prefixes', () => {
+    expect(stepsContext({ 'steps.a.outcome': 'success', 'steps.a.outputs.x': '1', 'steps.b.outcome': 'failure' })).toEqual({
+      steps: { a: { outcome: 'success', outputs: { x: '1' } }, b: { outcome: 'failure' } },
+    });
+  });
+
+  test('feeds the evaluator', () => {
+    expect(jobRuns("steps.pipeline.outcome == 'failure'", stepsContext({ 'steps.pipeline.outcome': 'failure' }))).toBe(true);
+  });
+
+  test.each(['', 'steps.'])('refuses the empty path %j', (path) => {
+    expect(() => stepsContext({ [path]: 'x' })).toThrow('empty context path');
   });
 });

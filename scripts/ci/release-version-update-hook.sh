@@ -38,7 +38,9 @@ for token_var in GH_TOKEN GITHUB_TOKEN; do
   fi
 done
 
-cd "$(git rev-parse --show-toplevel)"
+# Assigned first: errexit ignores a failing substitution inside cd's argument.
+repo_root="$(git rev-parse --show-toplevel)"
+cd "${repo_root}"
 
 # The build stamps package.json's version into every artifact. If lgtm-ci's
 # updater did not write NEXT_VERSION there, the artifacts would carry the

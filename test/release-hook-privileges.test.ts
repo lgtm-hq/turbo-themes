@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { loadVersionPrCaller, ROOT } from './helpers/release-version-pr-caller';
-import { scriptGraph } from './helpers/script-graph';
+import { scriptGraph, startsWithRunner } from './helpers/script-graph';
 
 // Issue #1526 / lgtm-hq/lgtm-ci#1770: lgtm-ci runs the version-update hook
 // job with harden-runner's disable-sudo-and-containers. The hook and every
@@ -13,12 +13,15 @@ import { scriptGraph } from './helpers/script-graph';
 const FORBIDDEN = /\b(?:sudo|docker|podman|nerdctl|buildah)\b/i;
 const HOOK = String(loadVersionPrCaller().jobs[0].with['version-update-script']);
 
-/** The command lines the hook runs: its non-comment `bun` and `node` lines. */
+/**
+ * The command lines the hook runs: every line led by a runner or a local
+ * executable. The hook's own text is scanned as a whole besides.
+ */
 function hookCommandLines(text: string): string[] {
   return text
     .split('\n')
     .map((line) => line.trim())
-    .filter((line) => /^(?:bun|node)\s/.test(line));
+    .filter(startsWithRunner);
 }
 
 function offenders(root: string, hookPath: string): string[] {
@@ -80,6 +83,61 @@ describe('scriptGraph', () => {
 
   test('fails on a script name that does not exist', () => {
     expect(() => scriptGraph(root, root, 'bun run missing')).toThrow('no script "missing"');
+  });
+
+  test('follows a script run with arguments and parts joined by ;, || or |', () => {
+    const graph = scriptGraph(root, root, 'bun run inner --verbose; true || node tools/a.mjs | cat');
+    expect(graph.files.map((f) => relative(root, f))).toEqual(['tools/a.mjs', 'tools/lib/b.mjs']);
+  });
+
+  test('follows extensionless imports and sourced shell files', () => {
+    write('tools/a.mjs', "import { b } from './lib/b';\n");
+    write('tools/run.sh', '#!/usr/bin/env bash\nsource ./tools/lib.sh\n. "./tools/other.sh"\n');
+    write('tools/lib.sh', 'true\n');
+    write('tools/other.sh', 'true\n');
+    expect(scriptGraph(root, root, 'node tools/a.mjs').files.map((f) => relative(root, f))).toContain('tools/lib/b.mjs');
+    // Sourced paths resolve from the sourcing file's directory.
+    write('tools/run.sh', '#!/usr/bin/env bash\nsource ./lib.sh\n. "./other.sh"\n');
+    expect(scriptGraph(root, root, './tools/run.sh').files.map((f) => relative(root, f))).toEqual([
+      'tools/lib.sh',
+      'tools/other.sh',
+      'tools/run.sh',
+    ]);
+  });
+
+  test.each([
+    ['a runner with no script or file it can follow', 'uv run something'],
+    ['a local executable that does not exist', './tools/missing.sh'],
+    ['an inline node program', "node -e 'require(1)'"],
+  ])('fails closed on %s', (_, line) => {
+    expect(() => scriptGraph(root, root, line)).toThrow('cannot analyse');
+  });
+
+  test('resolves a .js import to its .ts source and ignores import text inside strings', () => {
+    write(
+      'tools/a.mjs',
+      "/** @returns {import('./lib/types.js').T} */\nconst code = `import x from './generated/nowhere.js';`;\n",
+    );
+    write('tools/lib/types.ts', 'export type T = string;\n');
+    expect(scriptGraph(root, root, 'node tools/a.mjs').files.map((f) => relative(root, f))).toEqual([
+      'tools/a.mjs',
+      'tools/lib/types.ts',
+    ]);
+  });
+
+  test('fails closed on an import it cannot resolve', () => {
+    write('tools/a.mjs', "import { c } from './lib/missing';\n");
+    expect(() => scriptGraph(root, root, 'node tools/a.mjs')).toThrow('cannot resolve ./lib/missing');
+  });
+
+  test('allows bun install, which runs no repository script', () => {
+    expect(scriptGraph(root, root, 'bun install --frozen-lockfile --ignore-scripts').files).toEqual([]);
+  });
+
+  test('walks every runner-led line of a hook, not only bun and node', () => {
+    write('tools/check.sh', '#!/usr/bin/env bash\nsudo true\n');
+    write('hook.sh', '#!/usr/bin/env bash\n./tools/check.sh\nbun run build\n');
+    expect(offenders(root, join(root, 'hook.sh'))).toEqual(['tools/check.sh']);
   });
 
   test.each([

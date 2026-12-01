@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { load } from 'js-yaml';
+import { isRecord } from './ci-cache-safety/records';
 
 // Typed, validated view of .github/workflows/release-version-pr.yml, the
 // caller of lgtm-ci's reusable-release-version-pr.yml (#1526). Checked at
@@ -24,10 +25,6 @@ export interface VersionPrCaller {
   permissions: unknown;
   concurrency: { group: string; 'cancel-in-progress': boolean };
   jobs: CallerJob[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function recordOf<T>(value: unknown, isT: (v: unknown) => v is T, what: string): Record<string, T> {

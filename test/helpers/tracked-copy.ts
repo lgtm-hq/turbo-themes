@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readlinkSync, symlinkSync } from 'node:fs';
+import { chmodSync, copyFileSync, lstatSync, mkdirSync, readlinkSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { scrubbedEnv } from './scrubbed-env';
 
@@ -17,7 +17,8 @@ export function copyTrackedFiles(source: string, target: string): string[] {
     env: { ...scrubbedEnv(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
   })
     .split('\0')
-    .filter((file) => file !== '' && existsSync(join(source, file)));
+    // lstat, not exists: a dangling tracked symlink is still copied.
+    .filter((file) => file !== '' && lstatSync(join(source, file), { throwIfNoEntry: false }) !== undefined);
   for (const file of files) {
     const from = join(source, file);
     const to = join(target, file);

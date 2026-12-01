@@ -66,8 +66,8 @@ rebuilds the committed artifacts that embed the version. The reusable opens the 
 **Requirements:**
 
 - PR requires manual approval before merge; auto-merge is off
-- Merge version PRs with **squash** (or rebase). Merge commits are not supported: the
-  release commit is recognised by its subject `chore(release): version X.Y.Z`
+- Merge version PRs with **squash**: lgtm-ci recognises the release commit by its
+  subject `chore(release): version X.Y.Z` and supports only squash or rebase merges
 - Conventional commit rules apply (same as step 2)
 
 **Example Workflow:**
@@ -279,6 +279,11 @@ commit-type lists:
   docs-only change to the README shown on npm or PyPI: the package pages show it from
   the next release on.
 
+PRs are squash-merged, so the PR title is the commit that counts. This repository's
+title check (`quality-semantic-pr-title.yml`) accepts `feat` and `fix` of the
+release-producing types; `feature`, `bugfix` and `hotfix` are lgtm-ci aliases that the
+check does not accept here.
+
 **Recovery:** a green run without a PR states its reason in the summary and needs no
 action. A red run names its `failure-reason` and the recovery in its summary and opens
 or comments on a `release automation failed` issue. In particular:
@@ -290,9 +295,10 @@ or comments on a `release automation failed` issue. In particular:
   (`other-version-pr-open`): auto-merge is turned off on it and the run stops red.
   **Close** that PR (do not merge it: it would ship the newer commits under its smaller
   version), then "Re-run all jobs".
-- Merge-commit merges of the version PR are unsupported: no tag is created and every
-  later run stops red (`release-pending`) until the release commit is tagged by hand.
-  Squash-merge version PRs.
+- lgtm-ci supports only squash or rebase merges of the version PR: it recognises the
+  release commit by its subject. This repository squash-merges. A merge commit would
+  still be tagged here, because `release-auto-tag.yml` keys on the `package.json`
+  change, but it is outside lgtm-ci's contract.
 
 Between the last check and GitHub's merge, commits can still land on `main` and ship
 inside the release but outside its changelog. Requiring branches to be up to date before

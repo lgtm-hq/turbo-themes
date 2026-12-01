@@ -23,6 +23,19 @@ function updaterOverridePaths(): string[] {
   return Object.values(config).flatMap((overrides) => Object.values(overrides));
 }
 
+/** From the `## [Unreleased]` heading up to the next release heading or the end. */
+function unreleasedSection(changelog: string): string {
+  const start = changelog.indexOf('## [Unreleased]');
+  if (start === -1) throw new Error('CHANGELOG.md has no "## [Unreleased]" heading');
+  const next = changelog.indexOf('\n## [', start + 1);
+  return changelog.slice(start, next === -1 ? undefined : next + 1);
+}
+
+/** Placeholder bullets the old local renderer left behind. */
+function placeholders(section: string): string[] {
+  return section.split('\n').filter((line) => /^- TBD\b/.test(line));
+}
+
 function pushContext(eventName: string): Record<string, unknown> {
   return { github: { event_name: eventName, ref: 'refs/heads/main', repository: 'lgtm-hq/turbo-themes' } };
 }
@@ -122,9 +135,15 @@ describe(`${CALLER_FILE} (issue #1526)`, () => {
 
   test('leaves no placeholder in CHANGELOG.md that lgtm-ci would carry into a release', () => {
     // lgtm-ci merges whatever is under "## [Unreleased]" into the new section.
-    const changelog = readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8');
-    const unreleased = changelog.slice(changelog.indexOf('## [Unreleased]'), changelog.indexOf('\n## [', 1));
-    expect(unreleased.split('\n').filter((line) => /^- TBD\b/.test(line))).toEqual([]);
+    const unreleased = unreleasedSection(readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8'));
+    expect(unreleased.startsWith('## [Unreleased]\n')).toBe(true);
+    expect(placeholders(unreleased)).toEqual([]);
+  });
+
+  test('the placeholder check finds a placeholder under Unreleased and nowhere else', () => {
+    const text = '# Changelog\n\n## [Unreleased]\n\n### Added\n\n- TBD\n\n## [1.0.0] - 2026-01-01\n\n- TBD\n';
+    expect(placeholders(unreleasedSection(text))).toEqual(['- TBD']);
+    expect(unreleasedSection('# Changelog\n\n## [Unreleased]\n\n### Added\n')).toBe('## [Unreleased]\n\n### Added\n');
   });
 
   test('adds the npm registry to the tokenless hook job only', () => {

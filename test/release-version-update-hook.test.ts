@@ -117,7 +117,7 @@ describe('release-version-update-hook.sh (issue #1526)', () => {
     });
 
     test('changes exactly the files the caller allows, and nothing else', () => {
-      expect(changedPaths(checkout.dir)).toEqual(hookAllowedPaths());
+      expect(changedPaths(checkout.dir)).toEqual([...hookAllowedPaths()].sort());
     });
 
     test('writes the given version into every file it changes', () => {
