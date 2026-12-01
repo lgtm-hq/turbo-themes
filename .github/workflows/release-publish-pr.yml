@@ -28,7 +28,11 @@ jobs:
   # (publish-npm.yml, publish-python.yml, publish-gem.yml) triggered on tag push
 
   # Validate the release tag before any job writes (#1342). Every later job
-  # takes the tag from this job's output, never from the event or the input.
+  # takes the tag from this job's output, never from the event or the input,
+  # with one exception: notify-failure falls back to the raw github.ref_name
+  # when this job produced no tag on a tag push, so that a failure of tag
+  # resolution itself is still reported (#1344). That job only files an
+  # issue; it writes nothing to the release.
   resolve-tag:
     name: 🏷️ Resolve Release Tag
     runs-on: ubuntu-26.04
@@ -440,23 +444,10 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: ./scripts/ci/verify-sbom-release-signatures.sh "$GH_REPO" "$RELEASE_TAG" "$SBOM_MANIFEST"
 
-  # One issue per release tag when this run does not finish green (#1344),
-  # filed by lgtm-ci's reusable-release-failure-notifier.yml under the
-  # tracking key release-failure:release-publish-pr:<tag>. A later attempt
-  # for the same tag that fails comments on it; one in which every job
-  # succeeds or is skipped closes it. Every other result is filed: failure,
-  # and cancelled, which includes a job that hit its timeout-minutes.
-  #
-  # always(), as the reusable prescribes: it reads every job's result from
-  # toJson(needs) and decides itself, so a green run only closes an open
-  # issue and files nothing. It needs every other job in this file, so it is
-  # the last job and nothing waits on it: its own failure turns the run red,
-  # it cannot turn a failed job green. Only this job holds issues: write. It
-  # checks out no code of this repository, restores no cache and gets no
-  # secrets; the reusable blocks egress to its fixed github-minimal preset.
-  #
-  # Keyed on the validated tag. A manual run whose tag did not resolve has
-  # no tag to key on and is not reported; whoever started it sees it fail.
+  # Files, updates or closes one issue per tag (release-failure:release-publish-pr:<tag>)
+  # through lgtm-ci's release notifier; always(), as it prescribes, because
+  # it decides from toJson(needs). See docs/RELEASE-TRAIN.md, "Release failure issues".
+  # Keyed on resolve-tag's output; see the note at resolve-tag.
   notify-failure:
     name: Report release failure
     needs:
@@ -470,6 +461,7 @@ jobs:
       - sbom-signature-verify
     if: >-
       always() &&
+      github.repository == 'lgtm-hq/turbo-themes' &&
       (needs.resolve-tag.outputs.tag != '' ||
       (github.event_name == 'push' && github.ref_type == 'tag'))
     # yamllint disable-line rule:line-length

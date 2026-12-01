@@ -337,7 +337,14 @@ two notifier workflows. Each lane ends with a `notify-failure` job (named "Repor
 release failure") that needs every other job of its workflow, so nothing waits on it: a
 failed notifier turns the run red but never turns a failed job green. It is the only job
 in its workflow with `issues: write`, and it checks out no code of this repository,
-restores no cache and gets no secrets.
+restores no cache and gets no secrets. It runs only in this repository
+(`github.repository` check), so a fork's runs file nothing.
+
+**What is filed:** failures and timeouts (a job that hits its `timeout-minutes` ends
+`cancelled` without cancelling the run). That is why the branch lanes' conditions match
+both `failure` and `cancelled`. Whether a manually cancelled run is filed is unproven
+and is being raised with lgtm-ci: it passes this repository's condition, but lgtm-ci's
+notifier job may then be skipped because the run is cancelled.
 
 | Lane                           | Workflow                 | lgtm-ci notifier                        | Tracking key (one open issue)                   |
 | ------------------------------ | ------------------------ | --------------------------------------- | ----------------------------------------------- |
@@ -349,17 +356,16 @@ restores no cache and gets no secrets.
 | RubyGems                       | `publish-gem.yml`        | `reusable-release-failure-notifier.yml` | `release-failure:publish-gem:<tag>`             |
 
 **Tag lanes** (the last four): the notifier runs after every run on a tag and reads each
-job's result. A result of `failure` or `cancelled` (which includes a job that hit its
-timeout) files the issue for that tag and lane, titled
-`fix(release): tag publish failed: <tag> (<lane>)`, with a table of every job's result,
-the run link, the commit, the failed job and step. A later attempt for the same tag that
-fails comments on the open issue; one in which every job succeeds or is skipped closes
-it with a comment. A green first run files nothing. A run on a branch is not reported
-(there is no tag to key on); for `release-publish-pr.yml` a manual run is keyed on the
-tag it resolved, and one whose tag did not resolve is not reported.
+job's result. A job that failed or timed out files the issue for that tag and lane,
+titled `fix(release): tag publish failed: <tag> (<lane>)`, with a table of every job's
+result, the run link, the commit, the failed job and step. A later attempt for the same
+tag that fails comments on the open issue; one in which every job succeeds or is skipped
+closes it with a comment. A green first run files nothing. A run on a branch is not
+reported (there is no tag to key on); for `release-publish-pr.yml` a manual run is keyed
+on the tag it resolved, and one whose tag did not resolve is not reported.
 
 **Branch lanes** (version PR and tag creation): the notifier runs only when the job on
-`main` failed or was cancelled, and files the issue titled
+`main` failed or timed out, and files the issue titled
 `fix(ci): main workflow failed: main (<lane>)`; a later failure comments on it. A green
 run, a no-op and the release-commit skip file nothing. A run that the concurrency group
 cancels before it starts runs no job and files nothing. These issues are keyed on
@@ -383,6 +389,9 @@ generic recovery tiers, not these steps (see "Not covered" below).
 - The recovery steps of this document in the issue body: neither notifier takes a
   recovery text or link from the caller.
 - Closing a branch-lane issue when a later run succeeds.
+- A manually cancelled run: lgtm-ci's branch notifier job has no `always()`, so it is
+  probably skipped once the run is cancelled; neither notifier has been seen to report
+  one.
 
 The version PR lane's notifier goes away at the cutover to lgtm-ci's
 `reusable-release-version-pr.yml` (#1526), which reports its own failures under

@@ -238,7 +238,7 @@ bump PR with CHANGELOG updates
 **Use case:** Creates version bump PR for review and approval before tag creation
 
 **Failure issue (#1344):** `notify-failure` calls lgtm-ci
-`reusable-main-failure-notifier.yml` when `version-pr` failed or was cancelled on
+`reusable-main-failure-notifier.yml` when `version-pr` failed or timed out on
 `main`, and files or comments on one issue per branch
 (`main-workflow-failure:release-version-pr:main`). It never closes it. Delete the job
 at the cutover to lgtm-ci's `reusable-release-version-pr.yml` (#1526), which has its
@@ -263,7 +263,7 @@ creation completes in < 2 minutes (was 15-20 minutes before optimization)
 emergencies
 
 **Failure issue (#1344):** `notify-failure` calls lgtm-ci
-`reusable-main-failure-notifier.yml` when `auto-tag` failed or was cancelled on
+`reusable-main-failure-notifier.yml` when `auto-tag` failed or timed out on
 `main` (`main-workflow-failure:release-auto-tag:main`). Keyed on the branch because a
 failure before the version check has no tag. It never closes the issue.
 
@@ -336,7 +336,7 @@ the assets are still attached its upload fails on the regenerated files' bytes.
 
 **Failure issue (#1344):** the last job, `notify-failure`, needs every other job
 and calls lgtm-ci `reusable-release-failure-notifier.yml` with `toJson(needs)`. Any
-job that failed or was cancelled files or updates one issue per tag
+job that failed or timed out files or updates one issue per tag
 (`release-failure:release-publish-pr:<tag>`); a later attempt where every job is
 green or skipped closes it. It is keyed on `resolve-tag`'s output, falling back to the
 pushed tag; a manual run whose tag did not resolve is not reported. The same job, with

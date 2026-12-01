@@ -291,25 +291,16 @@ jobs:
           PUBLISHED_DETAIL: ${{ steps.verify_published.outputs.detail }}
         run: ./scripts/ci/generate-version-pr-summary.sh
 
-  # Files or updates one issue when this workflow fails on main (#1344), with
-  # lgtm-ci's reusable-main-failure-notifier.yml under the tracking key
-  # main-workflow-failure:release-version-pr:main; a later failure comments
-  # on the open issue. Runs only when version-pr failed or was cancelled (a
-  # timeout or a manual cancel; a run the concurrency group cancels before it
-  # starts runs no job at all). A green run, a no-op and the release-commit
-  # skip file nothing. The reusable has no success path, so a later green run
-  # does not close the issue: close it by hand with the run that recovered.
-  # Nothing waits on this job, so it cannot turn a failed job green. Only
-  # this job holds issues: write; it checks out no code of this repository,
-  # restores no cache and gets no secrets.
-  #
-  # Delete this job at the #1526 cutover: lgtm-ci's
-  # reusable-release-version-pr.yml reports its own failures.
+  # Files or comments on one issue (main-workflow-failure:release-version-pr:main)
+  # through lgtm-ci's main notifier when version-pr fails or times out on main;
+  # it never closes it. See docs/RELEASE-TRAIN.md, "Release failure issues".
+  # Delete this job at the #1526 cutover (the reusable reports its own).
   notify-failure:
     name: Report release failure
     needs: [version-pr]
     if: >-
       always() &&
+      github.repository == 'lgtm-hq/turbo-themes' &&
       github.ref == 'refs/heads/main' &&
       (needs.version-pr.result == 'failure' || needs.version-pr.result == 'cancelled')
     # yamllint disable-line rule:line-length

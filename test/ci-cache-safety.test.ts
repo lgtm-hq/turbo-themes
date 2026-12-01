@@ -17,7 +17,6 @@ import { load } from 'js-yaml';
 import { describe, expect, test } from 'vitest';
 import { analyze } from './helpers/ci-cache-safety/analyze';
 import { loadRepo } from './helpers/ci-cache-safety/repo';
-import { loadLane } from './helpers/release-notifier';
 
 // Issue #1473: the cache rules in test/helpers/ci-cache-safety/, applied to
 // this repository's workflows, composite actions and Pages bundle manifest.
@@ -157,12 +156,6 @@ describe('PyPI build/publish split (issue #1347)', () => {
       .filter(Boolean);
   const runScripts = (job: SplitJob): string[] =>
     job.steps.flatMap((s) => [...(s.run ?? '').matchAll(/\.\/scripts\/[\w./-]+/g)].map((m) => m[0]));
-
-  test('the workflow has exactly a build and a publish job, plus the failure notifier (#1344)', () => {
-    // The notifier is an lgtm-ci reusable call that builds and publishes
-    // nothing; release-failure-notifier.test.ts pins what it may do.
-    expect(loadLane('publish-python.yml').producers.sort()).toEqual(['build', 'publish']);
-  });
 
   test('every script either job runs is executable', () => {
     for (const script of [...runScripts(build), ...runScripts(publish)]) {

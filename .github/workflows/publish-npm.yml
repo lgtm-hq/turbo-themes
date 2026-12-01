@@ -210,21 +210,16 @@ jobs:
             echo "\`\`\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # One issue per release tag when this run does not finish green (#1344),
-  # filed by lgtm-ci's reusable-release-failure-notifier.yml under the
-  # tracking key release-failure:publish-npm:<tag>. A later failed attempt
-  # for the same tag comments on it; one in which every job succeeds or is
-  # skipped closes it. failure and cancelled (which includes a timeout) are
-  # filed. always(), as the reusable prescribes: it decides from
-  # toJson(needs), so a green run only closes an open issue. It needs every
-  # other job, so nothing waits on it and it cannot turn a failed job green.
-  # Only this job holds issues: write; it checks out no code of this
-  # repository, restores no cache and gets no secrets. Tag refs only: a run
-  # on a branch has no tag to key the issue on.
+  # Files, updates or closes one issue per tag (release-failure:publish-npm:<tag>)
+  # through lgtm-ci's release notifier; always(), as it prescribes, because
+  # it decides from toJson(needs). See docs/RELEASE-TRAIN.md, "Release failure issues".
   notify-failure:
     name: Report release failure
     needs: [sbom, build, publish]
-    if: always() && github.ref_type == 'tag'
+    if: >-
+      always() &&
+      github.repository == 'lgtm-hq/turbo-themes' &&
+      github.ref_type == 'tag'
     # yamllint disable-line rule:line-length
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-release-failure-notifier.yml@968daa8e7407e9350fa58aebe35bce420f26356a # v0.117.0
     permissions:

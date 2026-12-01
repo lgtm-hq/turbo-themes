@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { jobRuns, render } from './helpers/gha-expression';
+import { jobRuns, jobStatus, render } from './helpers/gha-expression';
 import {
   DOCS,
   LANES,
@@ -24,10 +24,22 @@ import {
 // Missing step and job outputs are '' in Actions, not null.
 const OPTS = { missing: '' };
 const TAG = 'v9.8.7';
-const tagPush = { event_name: 'push', ref: `refs/tags/${TAG}`, ref_type: 'tag', ref_name: TAG };
-const mainPush = { event_name: 'push', ref: 'refs/heads/main', ref_type: 'branch', ref_name: 'main' };
-const branchDispatch = { event_name: 'workflow_dispatch', ref: 'refs/heads/main', ref_type: 'branch', ref_name: 'main' };
-const otherBranch = { event_name: 'workflow_dispatch', ref: 'refs/heads/fix', ref_type: 'branch', ref_name: 'fix' };
+const REPO = 'lgtm-hq/turbo-themes';
+const FORK = 'someone/turbo-themes';
+const tagPush = { repository: REPO, event_name: 'push', ref: `refs/tags/${TAG}`, ref_type: 'tag', ref_name: TAG };
+const mainPush = { repository: REPO, event_name: 'push', ref: 'refs/heads/main', ref_type: 'branch', ref_name: 'main' };
+const branchDispatch = { ...mainPush, event_name: 'workflow_dispatch' };
+const otherBranch = { ...branchDispatch, ref: 'refs/heads/fix', ref_name: 'fix' };
+
+/** Whether a job's `if:` passes, with GitHub's implicit success() gate from the results in `needs`. */
+const passes = (condition: string | undefined, github: Record<string, unknown>, needs: Record<string, unknown>) =>
+  jobRuns(condition, { github, needs }, { ...OPTS, status: jobStatus(needs) });
+/** The same condition with its status function removed, as a careless edit would leave it. */
+const withoutAlways = (condition: string | undefined): string => {
+  const stripped = String(condition).replace(/always\(\)\s*&&\s*/, '');
+  if (stripped === condition) throw new Error('the condition has no always() to remove');
+  return stripped;
+};
 const ACTIONABLE = ['failure', 'cancelled'];
 const QUIET = ['success', 'skipped'];
 const PERMISSIONS = { actions: 'read', contents: 'read', issues: 'write' };
@@ -44,7 +56,23 @@ describe.each(LANES)('$file: failure notifier (issue #1344)', ({ file, notifier:
   const lane = loadLane(file);
   const { notifier, producers, jobs } = lane;
   const runs = (github: Record<string, unknown>, needs: Record<string, unknown>): boolean =>
-    jobRuns(notifier.if, { github, needs }, OPTS);
+    passes(notifier.if, github, needs);
+  const actionableGithub = expected === Notifier.Tag ? tagPush : mainPush;
+
+  test.each(ACTIONABLE)('does not run in a fork, even when a job is %s', (result) => {
+    const needs = needsWith(producers, 'success', { [producers[0]]: { result } });
+    expect(runs(actionableGithub, needs)).toBe(true);
+    expect(runs({ ...actionableGithub, repository: FORK }, needs)).toBe(false);
+  });
+
+  test.each(producers.flatMap((id) => ACTIONABLE.map((result) => [id, result])))(
+    'mutation: without always() the condition would skip the notifier when %s is %s',
+    (id, result) => {
+      const needs = needsWith(producers, 'success', { [id]: { result } });
+      expect(runs(actionableGithub, needs)).toBe(true);
+      expect(passes(withoutAlways(notifier.if), actionableGithub, needs)).toBe(false);
+    },
+  );
 
   test('calls the expected lgtm-ci notifier at the repository pin', () => {
     const [sha] = PIN.split(' # ');
@@ -136,21 +164,29 @@ describe('release-publish-pr.yml: the notifier keys on the validated tag', () =>
   const resolved = (result: string, tag: string): Record<string, unknown> =>
     needsWith(producers, 'skipped', { [resolveTag]: { result, outputs: tag ? { tag } : {} } });
   const ctx = (github: Record<string, unknown>, needs: Record<string, unknown>) => ({ github, needs });
+  const runsFor = (github: Record<string, unknown>, needs: Record<string, unknown>) =>
+    passes(notifier.if, github, needs);
 
   test('a manual run reports under the tag it resolved, not the branch it ran on', () => {
     const needs = resolved('success', TAG);
-    expect(jobRuns(notifier.if, ctx(branchDispatch, needs), OPTS)).toBe(true);
+    expect(runsFor(branchDispatch, needs)).toBe(true);
     expect(render(String(notifier.with?.tag), ctx(branchDispatch, needs), OPTS)).toBe(TAG);
   });
 
   test('a manual run whose tag did not resolve is not reported', () => {
-    expect(jobRuns(notifier.if, ctx(branchDispatch, resolved('failure', '')), OPTS)).toBe(false);
+    expect(runsFor(branchDispatch, resolved('failure', ''))).toBe(false);
   });
 
   test('a tag push whose tag did not resolve is reported under the pushed tag', () => {
     const needs = resolved('failure', '');
-    expect(jobRuns(notifier.if, ctx(tagPush, needs), OPTS)).toBe(true);
+    expect(runsFor(tagPush, needs)).toBe(true);
     expect(render(String(notifier.with?.tag), ctx(tagPush, needs), OPTS)).toBe(TAG);
+  });
+});
+
+describe('publish-python.yml: the build/publish split (issue #1347) survives the notifier', () => {
+  test('besides the notifier, the workflow has exactly a build and a publish job', () => {
+    expect([...loadLane('publish-python.yml').producers].sort()).toEqual(['build', 'publish']);
   });
 });
 

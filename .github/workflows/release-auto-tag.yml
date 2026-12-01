@@ -120,24 +120,15 @@ jobs:
           TAG_EXISTS: ${{ steps.version-check.outputs.tag_exists }}
           PRERELEASE: ${{ github.event.inputs.prerelease }}
 
-  # Files or updates one issue when tagging fails on main (#1344), with
-  # lgtm-ci's reusable-main-failure-notifier.yml under the tracking key
-  # main-workflow-failure:release-auto-tag:main; a later failure comments on
-  # the open issue. Keyed on the branch, not the tag: the tag is what this
-  # workflow creates, so a failure before the version check has none.
-  # Runs only when auto-tag failed or was cancelled (a timeout or a manual
-  # cancel; a run the concurrency group cancels before it starts runs no job
-  # at all). A green run, including one with nothing to tag, files nothing.
-  # The reusable has no success path, so a later green run does not close
-  # the issue: close it by hand with the run that recovered. Nothing waits on
-  # this job, so it cannot turn a failed job green. Only this job holds
-  # issues: write; it checks out no code of this repository, restores no
-  # cache and gets no secrets.
+  # Files or comments on one issue (main-workflow-failure:release-auto-tag:main)
+  # through lgtm-ci's main notifier when auto-tag fails or times out on main;
+  # it never closes it. See docs/RELEASE-TRAIN.md, "Release failure issues".
   notify-failure:
     name: Report release failure
     needs: [auto-tag]
     if: >-
       always() &&
+      github.repository == 'lgtm-hq/turbo-themes' &&
       github.ref == 'refs/heads/main' &&
       (needs.auto-tag.result == 'failure' || needs.auto-tag.result == 'cancelled')
     # yamllint disable-line rule:line-length
