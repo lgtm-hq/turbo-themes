@@ -79,19 +79,6 @@ allowed-endpoints: >
 
 - Installing Ruby gems (`bundle install`)
 
-### Codecov
-
-```yaml
-allowed-endpoints: >
-  codecov.io:443 api.codecov.io:443 uploader.codecov.io:443 storage.googleapis.com:443
-```
-
-**Used for:**
-
-- Uploading coverage reports
-- Downloading Codecov uploader
-- Storing coverage data
-
 ### Sigstore (SBOM Signing)
 
 ```yaml
@@ -178,8 +165,7 @@ allowed-endpoints: >
   raw.githubusercontent.com:443 github-releases.githubusercontent.com:443
   release-assets.githubusercontent.com:443 rubygems.org:443 api.rubygems.org:443
   index.rubygems.org:443 bundler.rubygems.org:443 rubygems.global.ssl.fastly.net:443
-  cache.ruby-lang.org:443 pypi.org:443 files.pythonhosted.org:443 codecov.io:443
-  api.codecov.io:443 uploader.codecov.io:443
+  cache.ruby-lang.org:443 pypi.org:443 files.pythonhosted.org:443
 ```
 
 **Rationale:**
@@ -189,7 +175,6 @@ allowed-endpoints: >
 - npm: Installing and resolving Node.js dependencies
 - Ruby: Installing Ruby and Bundler (RubyGems endpoints and Ruby tarball cache)
 - Python: Installing Python tooling via `uv` and PyPI
-- Codecov: Coverage upload
 
 ### Publish Gem Workflow
 

@@ -39,8 +39,8 @@ jobs:
   # Node 20 was dropped in #813: it is end-of-life, README and CONTRIBUTING
   # already advertise Node 22+, every other workflow pins 22 or 24, and
   # html-validate (enabled in #787) requires Node ^22.22.0 || >= 24.8.0.
-  # The node-22-only reporting side effects of the old matrix job (Codecov,
-  # coverage comment/badges, Pages coverage-html, SBOM artifact) are not
+  # The node-22-only reporting side effects of the old matrix job (coverage
+  # comment/badges, Pages coverage-html, SBOM artifact) are not
   # expressible through the reusable's inputs and live in the reporting job.
   build:
     # yamllint disable-line rule:line-length
@@ -100,12 +100,10 @@ jobs:
           disable-sudo-and-containers: true
           allowed-endpoints: >
             anchore.io:443
-            api.codecov.io:443
             api.github.com:443
             bulma.io:443
             bun.sh:443
             cdn.jsdelivr.net:443
-            codecov.io:443
             codeload.github.com:443
             files.pythonhosted.org:443
             get.anchore.io:443
@@ -119,7 +117,6 @@ jobs:
             raw.githubusercontent.com:443
             registry.npmjs.org:443
             release-assets.githubusercontent.com:443
-            uploader.codecov.io:443
             uploads.github.com:443
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -148,25 +145,18 @@ jobs:
       # Lint already gates the build legs (and quality-lintro.yml); skip it
       # here to avoid a third lintro pass.
       - name: Run CI pipeline
+        id: pipeline
         run: ./scripts/local/build.sh --quick --skip-lint
 
       - name: Verify generated tokens and metadata are committed
         run: ./scripts/ci/verify-generated-tokens.sh
 
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        if: ${{ !env.ACT }}
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/lcov.info
-          flags: unittests
-          name: codecov-umbrella
-          fail_ci_if_error: false
-          verbose: true
-
+      # The steps below need only the local coverage report the pipeline
+      # wrote: they run whenever that step succeeded, even if a later check
+      # failed, and not after failed tests or a cancelled run (#1535).
       - name: Upload coverage HTML for Pages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.ref == 'refs/heads/main' && !env.ACT
+        if: ${{ !cancelled() && steps.pipeline.outcome == 'success' && github.ref == 'refs/heads/main' && !env.ACT }}
         with:
           name: coverage-html
           path: coverage/
@@ -174,11 +164,11 @@ jobs:
           overwrite: true
 
       - name: Generate coverage summary for PR comment
-        if: github.event_name == 'pull_request'
+        if: ${{ !cancelled() && steps.pipeline.outcome == 'success' && github.event_name == 'pull_request' }}
         run: ./scripts/ci/generate-coverage-summary.sh
 
       - name: Post coverage comment on PR
-        if: github.event_name == 'pull_request' && !env.ACT
+        if: ${{ !cancelled() && steps.pipeline.outcome == 'success' && github.event_name == 'pull_request' && !env.ACT }}
         uses: ./.github/actions/post-pr-comment
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -186,12 +176,12 @@ jobs:
           marker: coverage-report
 
       - name: Generate coverage badges
-        if: always()
+        if: ${{ !cancelled() && steps.pipeline.outcome == 'success' }}
         run: npm run coverage:badges
 
       - name: Upload coverage badges
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && !env.ACT
+        if: ${{ !cancelled() && steps.pipeline.outcome == 'success' && !env.ACT }}
         with:
           name: coverage-badges
           path: assets/static/badges

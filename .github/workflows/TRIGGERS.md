@@ -50,8 +50,11 @@ turbo-themes, their triggers, and purposes.
 - Executes tests with coverage
 - Builds TypeScript and Jekyll site
 - Validates HTML
-- Uploads coverage to Codecov
-- Posts coverage comment on PRs
+- Posts a coverage comment on PRs, and uploads the coverage HTML (for Pages) and
+  coverage badges. These steps use only the local coverage report: they run when
+  the CI pipeline step succeeded, and are skipped after failed tests or a
+  cancelled run. Coverage is not sent to any external service (Codecov was
+  removed in #1535).
 
 #### quality-semantic-pr-title.yml
 
