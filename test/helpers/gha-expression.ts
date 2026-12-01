@@ -6,10 +6,11 @@
  * Supported: `${{ }}` wrapping, `!`, `&&`, `||`, `==`, `!=`, parentheses,
  * string/number/boolean/null literals, property paths with `.name`, `[n]` and
  * the `.*` object filter, and the functions `contains`, `startsWith` and
- * `toJSON`. The status functions `success`, `failure`, `cancelled` and
- * `always` are supported when the caller passes `status`. Anything else
- * throws, so an unsupported condition fails the test rather than being
- * evaluated wrongly.
+ * `toJSON` (matched case-insensitively, as GitHub does, so `toJson` works).
+ * The status functions `success`, `failure`, `cancelled` and `always` are
+ * supported when the caller passes `status`; `jobStatus` derives it from a
+ * job's `needs`. Anything else throws, so an unsupported condition fails the
+ * test rather than being evaluated wrongly.
  *
  * By default a missing property evaluates to `null`. GitHub documents that
  * dereferencing a property that does not exist yields an empty string, which
@@ -23,6 +24,11 @@ type Value = unknown;
 export interface JobStatus {
   failed: boolean;
   cancelled: boolean;
+  /**
+   * A needed job was skipped or cancelled (a job that hit its timeout ends
+   * cancelled). `success()` is then false; `failure()` sees only failed jobs.
+   */
+  incomplete?: boolean;
 }
 
 export interface EvaluateOptions {
@@ -36,7 +42,7 @@ export interface EvaluateOptions {
 }
 
 const STATUS_FUNCTIONS: Record<string, (status: JobStatus) => boolean> = {
-  success: (s) => !s.failed && !s.cancelled,
+  success: (s) => !s.failed && !s.cancelled && !s.incomplete,
   failure: (s) => s.failed,
   cancelled: (s) => s.cancelled,
   always: () => true,
@@ -156,6 +162,9 @@ const FUNCTIONS: Record<string, (...args: Value[]) => Value> = {
   toJSON: (value) => toJSON(value),
 };
 
+// GitHub matches function names case-insensitively (`toJson`, `toJSON`).
+const FUNCTIONS_BY_NAME = new Map(Object.entries(FUNCTIONS).map(([name, fn]) => [name.toLowerCase(), fn]));
+
 /** Evaluates `expression` against `context` (e.g. `{ github: { event } }`). */
 export function evaluate(
   expression: string,
@@ -242,7 +251,7 @@ export function evaluate(
         expectOp(')');
         return statusFn(options.status);
       }
-      const fn = FUNCTIONS[t.value];
+      const fn = FUNCTIONS_BY_NAME.get(t.value.toLowerCase());
       if (!fn) throw new Error(`unsupported function ${t.value}`);
       pos += 1;
       const args: Value[] = [];
@@ -328,4 +337,20 @@ export function render(template: string, context: Record<string, Value>, options
     const value = evaluate(expression, context, options);
     return value === null || value === undefined ? '' : String(value);
   });
+}
+
+/**
+ * The status a job's `if:` sees, from the results of the jobs it needs: a
+ * job-level `success()` holds only when every needed job succeeded and the
+ * run was not cancelled. Pass it as the `status` option of `jobRuns`.
+ */
+export function jobStatus(needs: Record<string, unknown>, runCancelled = false): JobStatus {
+  const results = Object.values(needs).map((need) =>
+    need !== null && typeof need === 'object' ? (need as Record<string, unknown>).result : undefined,
+  );
+  return {
+    failed: results.includes('failure'),
+    cancelled: runCancelled,
+    incomplete: results.some((r) => r !== 'success' && r !== 'failure'),
+  };
 }

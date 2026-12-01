@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { evaluate, jobRuns, render } from './helpers/gha-expression';
+import { evaluate, jobRuns, jobStatus, render } from './helpers/gha-expression';
 
 const ctx = {
   github: {
@@ -24,6 +24,7 @@ describe('gha-expression helper', () => {
     ["'it''s'", "it's"],
     ['github.event.pull_request.number == 7', true],
     ['null == github.event.nothing', true],
+    ["toJson(github.event.pull_request.assignees) == '[]'", true],
   ])('%s', (expression, expected) => {
     expect(evaluate(expression, ctx)).toBe(expected);
   });
@@ -133,5 +134,39 @@ describe('gha-expression helper: status functions', () => {
     ["'success()'", failed, false],
   ])('jobRuns applies the implicit success(): %s with %o is %s', (condition, status, expected) => {
     expect(jobRuns(condition, { github: { event_name: 'push' } }, { status })).toBe(expected);
+  });
+});
+
+describe('gha-expression helper: a job\'s status from its needs', () => {
+  const needs = (...results: string[]) => Object.fromEntries(results.map((result, i) => [`j${i}`, { result }]));
+  const push = { github: { event_name: 'push' } };
+
+  test.each([
+    [['success', 'success'], true],
+    [['success', 'failure'], false],
+    [['success', 'skipped'], false],
+    [['success', 'cancelled'], false],
+    [[], true],
+  ])('without a status function the job runs only when every need succeeded: %j -> %s', (results, expected) => {
+    expect(jobRuns("github.event_name == 'push'", push, { status: jobStatus(needs(...results)) })).toBe(expected);
+    expect(jobRuns(undefined, push, { status: jobStatus(needs(...results)) })).toBe(expected);
+  });
+
+  test('a cancelled run stops a job without a status function, not one with always()', () => {
+    const status = jobStatus(needs('success'), true);
+    expect(jobRuns("github.event_name == 'push'", push, { status })).toBe(false);
+    expect(jobRuns("always() && github.event_name == 'push'", push, { status })).toBe(true);
+  });
+
+  test.each([
+    [['failure'], true],
+    [['skipped'], false],
+    [['cancelled'], false],
+  ])('failure() sees only failed needs: %j -> %s', (results, expected) => {
+    expect(evaluate('failure()', {}, { status: jobStatus(needs(...results)) })).toBe(expected);
+  });
+
+  test.each(['failure', 'skipped', 'cancelled'])('always() runs the job after a %s need', (result) => {
+    expect(jobRuns("always() && github.event_name == 'push'", push, { status: jobStatus(needs(result)) })).toBe(true);
   });
 });
