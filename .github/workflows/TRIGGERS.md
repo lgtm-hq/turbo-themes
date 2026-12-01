@@ -240,6 +240,13 @@ bump PR with CHANGELOG updates
 
 **Use case:** Creates version bump PR for review and approval before tag creation
 
+**Failure issue (#1344):** `notify-failure` calls lgtm-ci
+`reusable-main-failure-notifier.yml` when `version-pr` failed or timed out on
+`main`, and files or comments on one issue per branch
+(`main-workflow-failure:release-version-pr:main`). It never closes it. Delete the job
+at the cutover to lgtm-ci's `reusable-release-version-pr.yml` (#1526), which has its
+own failure reporting. See `docs/RELEASE-TRAIN.md`, "Release failure issues".
+
 #### release-auto-tag.yml
 
 **Triggers:** Push to main (package.json changes), Manual (workflow_dispatch)
@@ -257,6 +264,11 @@ creation completes in < 2 minutes (was 15-20 minutes before optimization)
 
 **Use case:** Completes the release automation pipeline; manual trigger available for
 emergencies
+
+**Failure issue (#1344):** `notify-failure` calls lgtm-ci
+`reusable-main-failure-notifier.yml` when `auto-tag` failed or timed out on
+`main` (`main-workflow-failure:release-auto-tag:main`). Keyed on the branch because a
+failure before the version check has no tag. It never closes the issue.
 
 #### release-publish-pr.yml
 
@@ -325,6 +337,18 @@ Assets` or `🔏 Verify SBOM Signatures`, and its log names each failing asset. 
 Re-running the whole workflow is not the fix: it rewrites the release body, and while
 the assets are still attached its upload fails on the regenerated files' bytes.
 
+**Failure issue (#1344):** the last job, `notify-failure`, needs every other job
+and calls lgtm-ci `reusable-release-failure-notifier.yml` with `toJson(needs)`. Any
+job that failed or timed out files or updates one issue per tag
+(`release-failure:release-publish-pr:<tag>`); a later attempt where every job is
+green or skipped closes it. It is keyed on `resolve-tag`'s output, falling back to the
+pushed tag; a manual run whose tag did not resolve is not reported. The same job, with
+its own key, ends `publish-npm.yml`, `publish-python.yml` and `publish-gem.yml` (tag
+refs only). Only this job holds `issues: write`. See `docs/RELEASE-TRAIN.md`,
+"Release failure issues", for what each issue means and what is not covered (a PyPI
+publish waiting for approval is not reported until the approval is rejected or
+expires).
+
 **Optimization:** Skips redundant quality gates (trust-and-skip pattern) **Fresh
 Build:** Ensures published package matches exact tagged code
 
@@ -362,6 +386,12 @@ after 30 days, its limit for an environment approval. To publish that version:
   for approval again
 - after that, which includes every run that expired waiting, run the workflow
   manually on the tag; it rebuilds and asks for approval again
+
+**Failure issue (#1344):** `notify-failure` (lgtm-ci
+`reusable-release-failure-notifier.yml`, `release-failure:publish-python:<tag>`)
+waits for `publish` like for any needed job, so a publish waiting for approval is not
+reported; a rejection is, once the job fails, and so is an approval that expires after
+30 days. A waiting-time alert needs an lgtm-ci observer that does not exist yet.
 
 #### publish-npm-test.yml
 

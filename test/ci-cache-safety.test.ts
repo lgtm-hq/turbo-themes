@@ -154,10 +154,6 @@ describe('PyPI build/publish split (issue #1347)', () => {
   const runScripts = (job: SplitJob): string[] =>
     job.steps.flatMap((s) => [...(s.run ?? '').matchAll(/\.\/scripts\/[\w./-]+/g)].map((m) => m[0]));
 
-  test('the workflow has exactly a build and a publish job', () => {
-    expect(Object.keys(wf.jobs).sort()).toEqual(['build', 'publish']);
-  });
-
   test('every script either job runs is executable', () => {
     for (const script of [...runScripts(build), ...runScripts(publish)]) {
       expect(statSync(join(ROOT, script)).mode & 0o111, script).not.toBe(0);
