@@ -1,59 +1,12 @@
 ---
-# =============================================================================
-# lgtm-ci reusable adoption audit — issue #647 (supersedes stale PR #489)
-# =============================================================================
-# Decision: DEFER. Keep this local workflow; do NOT swap it for a thin
-# `workflow_call` caller of lgtm-hq/lgtm-ci `reusable-release-version-pr.yml`.
-#
-# Audited against: lgtm-hq/lgtm-ci reusable-release-version-pr.yml
-#   version v0.59.0 — SHA 443a687caa93b3afa306a066aae8d8a2b4e60c3c
-#
-# Behaviors that ARE expressible via the current reusable (no blocker):
-#   - sign-commits: true (hardcoded upstream; required-signatures ruleset #544)
-#   - release-commit guard loop prevention (skip-patterns default
-#     `^chore\(release\):` matches guard-release-commit.sh)
-#   - CODEOWNER review AND assignee (#621): upstream assign-codeowner.sh does
-#     `--add-assignee` and requests review for Bot-authored PRs when
-#     REQUEST_CODEOWNER_REVIEW=true (parity with request-codeowner-review.sh)
-#   - Auto-merge for minor+patch bumps (current practice, e.g. 0.29.0): set
-#     `auto-merge: true` + `auto-merge-patch-only: false`. Patch-only remains a
-#     deliberate future product decision, NOT adopted here.
-#   - Failure reporting (#568): upstream report-release-failure job opens/updates
-#     a deduplicated issue (different mechanism, comparable coverage).
-#
-# BLOCKING gaps that would REGRESS load-bearing behavior if adopted today:
-#   1. Version-stamped artifact regeneration (#635) — BLOCKER. The reusable job
-#      has no Bun/Node toolchain setup and no `bun install`; its only
-#      repo-specific hook, `version-update-script`, runs bare with just
-#      NEXT_VERSION in env. turbo-themes must run
-#      `scripts/ci/regenerate-release-artifacts.sh`
-#      (bun run build && build:js:dev && build:js:prod), which requires the
-#      installed workspace toolchain, to refresh committed version-stamped
-#      artifacts: the tokens.json `$version` + recomputed `$generated` sha256
-#      hashes (packages/core, python, swift) and the `assets/js/theme-selector*`
-#      IIFE bundles that embed the tokens payload. A caller cannot inject
-#      setup/install steps into a reusable job, so adoption would ship
-#      stale/hash-mismatched artifacts in the release PR.
-#   2. Transient push-retry in-run recovery (#568) — upstream drops
-#      retry-release-branch-push.sh; it fails then reports via issue rather than
-#      recovering the push within the same run.
-#   3. Cross-platform version sync semantics (scripts/sync-version.mjs) —
-#      tokens `$generated` hash recompute is turbo-themes-specific and is not
-#      covered by the generic per-ecosystem updaters; it too needs the toolchain
-#      hook from gap #1.
-#
-# Upstream (lgtm-ci) needs before this can be adopted without regression:
-#   - A pre-PR toolchain/build hook that runs with repo dependencies installed
-#     (e.g. caller-provided setup-commands / node+bun setup + install before the
-#     version-update-script step), so repo-specific artifact regeneration can
-#     run inside the reusable job.
-#   - Optionally, an in-run transient push-retry option (or accept dedup-issue
-#     reporting as the replacement for recovery).
-#
-# Revisit when: lgtm-ci ships the pre-PR toolchain/build hook above. Re-run this
-# diff against the then-current reusable SHA before adopting; never regress
-# sign-commits or artifact regeneration.
-# =============================================================================
+# Version PRs come from lgtm-ci's reusable-release-version-pr.yml (#1526).
+# It computes the next version on the live default-branch tip (features and
+# fixes only), writes the version files and CHANGELOG.md, runs
+# scripts/ci/release-version-update-hook.sh in a job with no secrets and no
+# token, and opens, verifies and reports the PR from its own jobs. Outcomes,
+# failure reasons and recovery: lgtm-ci docs/workflow-contract.md, "Live
+# release state, duplicate-PR guard and recovery". This repository's side:
+# docs/RELEASE-TRAIN.md.
 name: Release - Version PR
 
 on:
@@ -61,8 +14,7 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: release-version-pr
@@ -70,249 +22,56 @@ concurrency:
 
 jobs:
   version-pr:
-    name: Create or Update Version PR
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
-    permissions:
-      contents: write
-      pull-requests: write
-    steps:
-      - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
-        with:
-          egress-policy: block
-          # Default-branch cache scope (issue #1473): without sudo, code in
-          # this job cannot read the runner's Actions runtime token.
-          disable-sudo-and-containers: true
-          allowed-endpoints: >
-            github.com:443
-            api.github.com:443
-            codeload.github.com:443
-            objects.githubusercontent.com:443
-            pkg-containers.githubusercontent.com:443
-            github-releases.githubusercontent.com:443
-            release-assets.githubusercontent.com:443
-            pipelines.actions.githubusercontent.com:443
-            registry.npmjs.org:443
-            bun.sh:443
-
-      - name: Create GitHub App installation token
-        id: app-token
-        # yamllint disable-line rule:line-length
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          app-id: ${{ secrets.RELEASE_APP_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-          token: ${{ steps.app-token.outputs.token }}
-
-      - name: Guard - Check if last commit is a release
-        id: guard
-        run: |
-          chmod +x scripts/ci/guard-release-commit.sh
-          scripts/ci/guard-release-commit.sh
-
-      - name: Skip if release commit
-        if: steps.guard.outputs.is_release == 'true'
-        run: |
-          echo "Skipping version PR - last commit was a release (prevents infinite loop)"
-          exit 0
-
-      - name: Configure Git
-        if: steps.guard.outputs.is_release != 'true'
-        run: ./scripts/ci/configure-git.sh
-
-      - name: Setup Bun
-        if: steps.guard.outputs.is_release != 'true'
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-          no-cache: true
-
-      - name: Setup Node.js
-        if: steps.guard.outputs.is_release != 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26
-          package-manager-cache: false
-          registry-url: https://registry.npmjs.org
-
-      - name: Install dependencies
-        if: steps.guard.outputs.is_release != 'true'
-        run: bun install --frozen-lockfile
-
-      # Issue #1227: generation takes tens of seconds, and another version PR
-      # can merge in that window (#1211, #1226). Compute, regenerate and
-      # revalidate against the remote main and tags as one unit, recomputing
-      # on the current main when it moved (bounded; red if main never settles).
-      # The concurrency group serialises runs; it is not the idempotency guard.
-      # This step runs build code (compute, regenerate, bun install), so it
-      # gets no token: its git reads are anonymous (public repository).
-      - name: Compute, regenerate and revalidate the version bump
-        if: steps.guard.outputs.is_release != 'true'
-        id: version
-        run: ./scripts/ci/prepare-version-pr.sh
-
-      # Token-bearing, runs no build code: re-reads main (fails if it moved
-      # after the step above) and checks for an equivalent open version PR.
-      - name: Check for an equivalent open version PR
-        id: pr_check
-        if: >-
-          steps.guard.outputs.is_release != 'true' &&
-          steps.version.outputs.bump_needed == 'true' &&
-          steps.version.outputs.publish == 'true'
-        env:
-          RELEASE_GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          NEXT_VERSION: ${{ steps.version.outputs.next_version }}
-          RELEASE_BRANCH: release/version-${{ steps.version.outputs.next_version }}
-          EXPECTED_BASE_SHA: ${{ steps.version.outputs.base_sha }}
-          CANDIDATE_TREE: ${{ steps.version.outputs.candidate_tree }}
-          FAIL_ON_STALE: 'true'
-        run: ./scripts/ci/revalidate-version-pr.sh
-
-      - name: Create or update version PR
-        id: create_pr
-        continue-on-error: true
-        if: >-
-          steps.guard.outputs.is_release != 'true' &&
-          steps.version.outputs.bump_needed == 'true' &&
-          steps.pr_check.outputs.publish == 'true'
-        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
-        env:
-          HUSKY: '0'
-        with:
-          token: ${{ steps.app-token.outputs.token }}
-          sign-commits: true
-          commit-message: 'chore(release): version ${{ steps.version.outputs.next_version }}'
-          title: ${{ steps.version.outputs.pr_title }}
-          body-path: ${{ steps.version.outputs.pr_body_file }}
-          branch: release/version-${{ steps.version.outputs.next_version }}
-          base: main
-          labels: |
-            release-bump
-          delete-branch: true
-
-      - name: Revalidate before retrying the push
-        id: revalidate_retry
-        if: >-
-          steps.guard.outputs.is_release != 'true' &&
-          steps.version.outputs.bump_needed == 'true' &&
-          steps.create_pr.outcome == 'failure'
-        env:
-          RELEASE_GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          NEXT_VERSION: ${{ steps.version.outputs.next_version }}
-          RELEASE_BRANCH: release/version-${{ steps.version.outputs.next_version }}
-          EXPECTED_BASE_SHA: ${{ steps.version.outputs.base_sha }}
-          CANDIDATE_REF: refs/heads/release/version-${{ steps.version.outputs.next_version }}
-        run: ./scripts/ci/revalidate-version-pr.sh
-
-      - name: Retry release branch push on transient rejection
-        id: push_retry
-        if: >-
-          steps.guard.outputs.is_release != 'true' &&
-          steps.version.outputs.bump_needed == 'true' &&
-          steps.create_pr.outcome == 'failure' &&
-          steps.revalidate_retry.outputs.publish == 'true'
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          RELEASE_BRANCH: release/version-${{ steps.version.outputs.next_version }}
-          NEXT_VERSION: ${{ steps.version.outputs.next_version }}
-          PR_TITLE: ${{ steps.version.outputs.pr_title }}
-          PR_BODY_FILE: ${{ steps.version.outputs.pr_body_file }}
-        run: ./scripts/ci/retry-release-branch-push.sh
-
-      # Changed failure condition (#1227, needs maintainer approval): a failed
-      # push stays green only when the retry revalidation positively found
-      # nothing to publish (benign_noop: already tagged, already released or
-      # an equivalent PR open). A failed, skipped or stale revalidation fails.
-      - name: Fail if push could not be completed
-        if: >-
-          steps.create_pr.outcome == 'failure' &&
-          steps.revalidate_retry.outputs.benign_noop != 'true' &&
-          steps.push_retry.outcome != 'success'
-        env:
-          SKIPPED_MERGE_QUEUE: ${{ steps.push_retry.outputs.skipped-merge-queue }}
-        run: ./scripts/ci/fail-release-push.sh
-
-      - name: Verify the version PR against current main and tags
-        id: verify_published
-        if: >-
-          steps.create_pr.outputs.pull-request-number != '' ||
-          steps.push_retry.outputs.pull-request-number != '' ||
-          steps.revalidate_retry.outputs.equivalent_pr != '' ||
-          steps.pr_check.outputs.equivalent_pr != ''
-        env:
-          RELEASE_GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          PR_NUMBER: ${{ steps.create_pr.outputs.pull-request-number || steps.push_retry.outputs.pull-request-number || steps.revalidate_retry.outputs.equivalent_pr || steps.pr_check.outputs.equivalent_pr }}
-          NEXT_VERSION: ${{ steps.version.outputs.next_version }}
-          RELEASE_BRANCH: release/version-${{ steps.version.outputs.next_version }}
-          EXPECTED_BASE_SHA: ${{ steps.version.outputs.base_sha }}
-        run: ./scripts/ci/verify-published-version-pr.sh
-
-      - name: Request CODEOWNER review
-        if: >-
-          steps.verify_published.outputs.own == 'true' &&
-          steps.verify_published.outputs.closed != 'true'
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          PR_NUMBER: ${{ steps.create_pr.outputs.pull-request-number || steps.push_retry.outputs.pull-request-number || steps.revalidate_retry.outputs.equivalent_pr || steps.pr_check.outputs.equivalent_pr }}
-        run: ./scripts/ci/request-codeowner-review.sh
-
-      - name: Enable auto-merge
-        if: steps.verify_published.outputs.ready == 'true'
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          PR_NUMBER: ${{ steps.create_pr.outputs.pull-request-number || steps.push_retry.outputs.pull-request-number || steps.revalidate_retry.outputs.equivalent_pr || steps.pr_check.outputs.equivalent_pr }}
-        run: gh pr merge "${PR_NUMBER}" --auto --squash
-
-      - name: Generate Version PR Summary
-        if: always()
-        env:
-          BUMP_NEEDED: ${{ steps.version.outputs.bump_needed }}
-          NEXT_VERSION: ${{ steps.version.outputs.next_version }}
-          PUSH_RETRY_TRIGGERED: ${{ steps.create_pr.outcome == 'failure' && steps.push_retry.outcome == 'success' }}
-          PUSH_FAILED: ${{ steps.create_pr.outcome == 'failure' && steps.revalidate_retry.outputs.benign_noop != 'true' && steps.push_retry.outcome != 'success' }}
-          SKIPPED_MERGE_QUEUE: ${{ steps.push_retry.outputs.skipped-merge-queue }}
-          PUBLISH: ${{ steps.revalidate_retry.outputs.publish || steps.pr_check.outputs.publish || steps.version.outputs.publish }}
-          REVALIDATE_REASON: ${{ steps.revalidate_retry.outputs.reason || steps.pr_check.outputs.reason || steps.version.outputs.reason }}
-          REVALIDATE_DETAIL: ${{ steps.revalidate_retry.outputs.detail || steps.pr_check.outputs.detail || steps.version.outputs.detail }}
-          REVALIDATE_BENIGN: ${{ steps.revalidate_retry.outputs.benign_noop || steps.pr_check.outputs.benign_noop || steps.version.outputs.benign_noop }}
-          ATTEMPTS: ${{ steps.version.outputs.attempts }}
-          CHECK_FAILED: ${{ steps.pr_check.outcome == 'failure' || steps.verify_published.outcome == 'failure' }}
-          PUBLISHED_OWN: ${{ steps.verify_published.outputs.own }}
-          PUBLISHED_CLOSED: ${{ steps.verify_published.outputs.closed }}
-          PUBLISHED_STALE: ${{ steps.verify_published.outputs.stale }}
-          PUBLISHED_DETAIL: ${{ steps.verify_published.outputs.detail }}
-        run: ./scripts/ci/generate-version-pr-summary.sh
-
-  # Files or comments on one issue (main-workflow-failure:release-version-pr:main)
-  # through lgtm-ci's main notifier when version-pr fails or times out on main;
-  # it never closes it. See docs/RELEASE-TRAIN.md, "Release failure issues".
-  # Delete this job at the #1526 cutover (the reusable reports its own).
-  notify-failure:
-    name: Report release failure
-    needs: [version-pr]
-    if: >-
-      always() &&
-      github.repository == 'lgtm-hq/turbo-themes' &&
-      github.ref == 'refs/heads/main' &&
-      (needs.version-pr.result == 'failure' || needs.version-pr.result == 'cancelled')
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-main-failure-notifier.yml@968daa8e7407e9350fa58aebe35bce420f26356a # v0.117.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-release-version-pr.yml@0c7211cbd5cb10a5187cce227b5421c824b08f6c # v0.118.0
+    # The union of what the reusable's jobs request: prepare (contents and
+    # pull-requests read), version-update-hook (contents read), version-pr
+    # (contents and pull-requests write), report-release-failure (actions
+    # read, issues write).
     permissions:
-      # read: the run's jobs for the issue body
       actions: read
-      # read: the reusable's own lgtm-ci tooling checkout
-      contents: read
-      # write: file and comment on the deduplicated issue
+      contents: write
       issues: write
+      pull-requests: write
     with:
-      workflow-key: release-version-pr
-      failure-issue-labels: bug,ci,release,automation
+      # Version files: lgtm-ci's built-in updaters (byte-identical to the old
+      # local sync for every file, #1526). Paths outside their defaults:
+      # the Python package under python/, the gem's version.rb (the default
+      # would be lib/turbo/themes/version.rb for a hyphenated gem name) and
+      # Swift's Version.swift.
+      ecosystems: node,python,ruby,swift
+      ecosystem-config: >-
+        {"python": {"pyproject": "python/pyproject.toml",
+        "init": "python/src/turbo_themes/__init__.py"},
+        "ruby": {"version-rb": "lib/turbo-themes/version.rb"},
+        "swift": {"version-swift": "swift/Sources/TurboThemes/Version.swift"}}
+      manifests: '{"VERSION":"raw"}'
+      # As py-lintro: off. The reusable turns auto-merge off after a failed
+      # run ("Hold auto-merge off after a failure"), but that step runs on
+      # failure() only, so a cancelled or timed-out run leaves it on. Version
+      # PRs are merged once checked current and green. When lgtm-ci covers
+      # those runs too, winnow's setting (true, patch only) is the target.
+      auto-merge: false
       egress-policy: block
+      # Rebuilds what the build stamps with package.json's version: the three
+      # tokens.json files and the JavaScript bundles.
+      version-update-script: scripts/ci/release-version-update-hook.sh
+      hook-bun-version-file: package.json
+      hook-node-version: 26.13.1
+      # For `bun install`; the Bun and Node downloads are in the default preset.
+      hook-allowed-endpoints: registry.npmjs.org:443
+      # Exactly the files the hook writes; the reusable refuses any other.
+      # Files only the updaters and the changelog write need no entry.
+      # test/release-version-update-hook.test.ts runs the hook and compares.
+      hook-allowed-paths: |
+        assets/js/homepage-showcase.js
+        assets/js/homepage-showcase.min.js
+        assets/js/theme-selector.js
+        assets/js/theme-selector.js.map
+        assets/js/theme-selector.min.js
+        packages/core/src/themes/tokens.json
+        python/src/turbo_themes/tokens.json
+        swift/Sources/TurboThemes/Resources/tokens.json
+    secrets:
+      RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}

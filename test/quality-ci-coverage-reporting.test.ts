@@ -4,8 +4,7 @@ import { parseAction, parseWorkflow } from './helpers/ci-cache-safety/parse';
 import { loadRepo } from './helpers/ci-cache-safety/repo';
 import { allowedEndpoints, usesOf } from './helpers/ci-cache-safety/steps';
 import type { Step } from './helpers/ci-cache-safety/types';
-import { type JobStatus, jobRuns } from './helpers/gha-expression';
-import { stepsContext } from './helpers/release-workflow';
+import { type JobStatus, jobRuns, stepsContext } from './helpers/gha-expression';
 
 // Issue #1535: the Codecov upload delivered nothing and could stall the
 // "Coverage & Reporting" job until its time limit, so Codecov was removed.

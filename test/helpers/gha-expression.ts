@@ -18,6 +18,8 @@
  * `{ missing: '' }` to evaluate with that rule (for `steps.<id>.outputs.*`).
  */
 
+import { isRecord } from './ci-cache-safety/records';
+
 type Value = unknown;
 
 /** What the status functions see: whether an earlier step failed, and whether the run was cancelled. */
@@ -353,4 +355,33 @@ export function jobStatus(needs: Record<string, unknown>, runCancelled = false):
     cancelled: runCancelled,
     incomplete: results.some((r) => r !== 'success' && r !== 'failure'),
   };
+}
+
+/**
+ * Turns flat keys such as `steps.create_pr.outcome` into the nested context
+ * the evaluator reads, so fixture tables list only what is set.
+ */
+export function stepsContext(flat: Record<string, string>): Record<string, Value> {
+  const root: Record<string, Value> = {};
+  for (const [path, value] of Object.entries(flat)) {
+    const keys = path.split('.');
+    const last = keys.pop();
+    if (last === undefined || [...keys, last].includes('')) throw new Error(`empty context path segment: "${path}"`);
+    let node = root;
+    for (const key of keys) {
+      const next = node[key];
+      if (isRecord(next)) {
+        node = next;
+      } else if (next === undefined) {
+        const created: Record<string, Value> = {};
+        node[key] = created;
+        node = created;
+      } else {
+        throw new Error(`conflicting context path: "${path}"`);
+      }
+    }
+    if (node[last] !== undefined) throw new Error(`conflicting context path: "${path}"`);
+    node[last] = value;
+  }
+  return root;
 }

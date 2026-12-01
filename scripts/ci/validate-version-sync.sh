@@ -119,7 +119,7 @@ echo ""
 if [[ $ERRORS -gt 0 ]]; then
   echo "❌ Version sync validation failed with $ERRORS error(s)"
   echo ""
-  echo "To fix this, run: bun run scripts/sync-version.mjs"
+  echo "Release versions are written by the version PR (lgtm-ci updaters). Set the files above to ${EXPECTED_VERSION}."
   exit 1
 else
   echo "✅ All versions are in sync!"

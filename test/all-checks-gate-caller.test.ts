@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { load } from 'js-yaml';
 import { describe, expect, test } from 'vitest';
+import { lgtmCiPins } from './helpers/release-notifier';
 
 // Issue #1269: the caller of lgtm-ci's reusable-all-checks-gate.yml. The gate's
 // verdict logic (pending waits, cancelled/failed/missing fail, settle period,
@@ -13,7 +14,7 @@ const WORKFLOWS = join(ROOT, '.github/workflows');
 const GATE_FILE = 'quality-all-checks-gate.yml';
 const REUSABLE = 'lgtm-hq/lgtm-ci/.github/workflows/reusable-all-checks-gate.yml';
 const REUSABLE_JOB_NAME = '✅ All Checks Passed';
-const REUSABLE_NAME_READ_AT = '968daa8e7407e9350fa58aebe35bce420f26356a'; // v0.117.0
+const REUSABLE_NAME_READ_AT = '0c7211cbd5cb10a5187cce227b5421c824b08f6c'; // v0.118.0
 const REQUIRED_CONTEXT = 'gate / ✅ All Checks Passed';
 
 type Job = {
@@ -66,16 +67,11 @@ describe(`${GATE_FILE} (issue #1269)`, () => {
   });
 
   test('uses the same lgtm-ci pin as every other lgtm-ci caller, with an exact version comment', () => {
-    const pins = new Set<string>();
-    for (const text of Object.values(raw)) {
-      for (const m of text.matchAll(/lgtm-hq\/lgtm-ci\/[^@\s]+@([0-9a-f]{40}) # (v\d+\.\d+\.\d+)/g)) {
-        pins.add(`${m[1]} ${m[2]}`);
-      }
-    }
+    const pins = lgtmCiPins();
     expect(pins.size).toBe(1);
     const [pin] = [...pins];
     expect(job.uses).toBe(`${REUSABLE}@${pin.split(' ')[0]}`);
-    expect(raw[GATE_FILE]).toContain(`${REUSABLE}@${pin.replace(' ', ' # ')}`);
+    expect(raw[GATE_FILE]).toContain(`${REUSABLE}@${pin}`);
   });
 
   test('runs on every PR event that can change a check and the merge queue, not on push', () => {

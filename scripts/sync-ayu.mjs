@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* SPDX-License-Identifier: MIT */
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -322,7 +322,9 @@ function writeW3cThemeFiles(pkg) {
   }
 }
 
-const outPath = path.join(projectRoot, 'src', 'themes', 'packs', 'ayu.synced.ts');
+// Repository-relative, so the formatter launch below is a literal command.
+const OUT_FILE = 'src/themes/packs/ayu.synced.ts';
+const outPath = path.join(projectRoot, OUT_FILE);
 
 // Ensure output directory exists
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
@@ -378,7 +380,7 @@ fs.writeFileSync(outPath, rawContent, 'utf8');
 // Also keep W3C Design Token files aligned with the synced palette
 writeW3cThemeFiles(pkg);
 
-execSync(`bunx oxfmt --ignore-path=.gitignore "${outPath}"`, {
+execFileSync('bunx', ['oxfmt', '--ignore-path=.gitignore', OUT_FILE], {
   cwd: projectRoot,
   stdio: 'inherit',
 });

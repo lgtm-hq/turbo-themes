@@ -18,7 +18,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,9 +27,6 @@ const distDir = path.join(packageRoot, 'dist');
 const themesDir = path.join(distDir, 'themes');
 const componentsDistDir = path.join(distDir, 'components');
 const componentsSrcDir = path.join(packageRoot, 'src', 'components');
-
-// Path to compiled core package
-const coreDistPath = path.resolve(packageRoot, '..', 'core', 'dist', 'tokens', 'index.js');
 
 // Component files in order of import
 const COMPONENT_FILES = [
@@ -110,13 +107,13 @@ function buildComponents() {
 }
 
 async function loadCoreTokens() {
-  const modPath = pathToFileURL(coreDistPath);
-  return import(modPath.href);
+  // Literal specifiers, relative to this file: what the release hook's
+  // script walker (test/helpers/module-analysis.ts) can follow.
+  return import('../../core/dist/tokens/index.js');
 }
 
 async function loadCssGenerators() {
-  const cssDistPath = pathToFileURL(path.join(distDir, 'index.js'));
-  return import(cssDistPath.href);
+  return import('../dist/index.js');
 }
 
 async function main() {

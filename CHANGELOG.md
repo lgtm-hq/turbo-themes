@@ -8,7 +8,15 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 ### Added
 
-- TBD
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
 
 ## [0.44.121] - 2026-11-30
 

@@ -6,9 +6,9 @@
  * JSON.stringify, not over raw file bytes.  Whitespace and newline changes
  * do not affect it; structural field changes and value changes do.
  *
- * If this test fails after a version bump it means sync-version.mjs did not
- * recompute $generated, or a token file was edited by hand without updating
- * the hash.
+ * If this test fails after a version bump it means the build
+ * (prepare-style-dictionary.mjs) did not regenerate the token files, or a token
+ * file was edited by hand without updating the hash.
  */
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';

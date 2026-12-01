@@ -12,17 +12,20 @@ This document describes how Turbo Themes versions and releases are managed.
 
 ## Versioning
 
-Turbo Themes follows [Semantic Versioning](https://semver.org/):
+Turbo Themes follows [Semantic Versioning](https://semver.org/). The version comes from
+the Conventional Commit titles of the PRs merged since the last release (PRs are
+squash-merged, so the PR title is the commit that counts):
 
-- **MAJOR** (1.0.0 → 2.0.0): Breaking changes
-- **MINOR** (1.0.0 → 1.1.0): New features, backward compatible
-- **PATCH** (1.0.0 → 1.0.1): Bug fixes, backward compatible
+- `feat:` → **MINOR** (1.0.0 → 1.1.0);
+- `fix:` → **PATCH** (1.0.0 → 1.0.1);
+- a breaking change (`type!:`, or `BREAKING CHANGE` in the message) → **MINOR** as well:
+  releases are capped at minor, so a major release is a deliberate maintainer decision;
+- every other type (`docs`, `chore`, `refactor`, `perf`, `test`, `ci`, …) releases
+  nothing and ships with the next release.
 
 ## Release Schedule
 
-- **Patch releases**: As needed for bug fixes
-- **Minor releases**: Monthly for new features
-- **Major releases**: Annually or for significant changes
+There is no fixed schedule: every merged `feat` or `fix` PR leads to a version PR.
 
 ## Release Channels
 
@@ -36,44 +39,20 @@ Turbo Themes follows [Semantic Versioning](https://semver.org/):
 
 ### Creating a Release
 
-1. **Ensure tests pass**
+Releases are automated; versions are never bumped or tagged by hand.
 
-   ```bash
-   bun run test
-   bun run lint
-   ```
+1. **Merge a `feat` or `fix` PR** into `main`.
+2. **Review the version PR.** The `release-version-pr.yml` workflow computes the next
+   version, writes it into every version file, adds the release section to
+   `CHANGELOG.md`, rebuilds the committed bundles and opens a version PR.
+3. **Merge the version PR.** `release-auto-tag.yml` tags the release (for example,
+   `v1.2.3`).
+4. **Publishing follows the tag:** the npm package, the RubyGems gem, the PyPI package
+   and the GitHub release (Swift Package).
 
-2. **Update version**
-
-   ```bash
-   bun run version:patch  # or :minor or :major
-   ```
-
-3. **Update changelog**
-
-   Edit `CHANGELOG.md` with the new version's changes.
-
-4. **Create release commit**
-
-   ```bash
-   git add .
-   git commit -m "chore: release v1.2.3"
-   ```
-
-5. **Tag the release**
-
-   ```bash
-   git tag v1.2.3
-   git push origin main --tags
-   ```
-
-6. **Publish packages**
-
-   The CI/CD pipeline handles publishing when tags are pushed:
-   - npm package
-   - RubyGems gem
-   - PyPI package
-   - Swift Package (GitHub release)
+The
+[release train documentation](https://github.com/lgtm-hq/turbo-themes/blob/main/docs/RELEASE-TRAIN.md)
+covers each workflow, the recovery from a failed run and the required secrets.
 
 ### Changelog Format
 
@@ -101,11 +80,8 @@ Turbo Themes follows [Semantic Versioning](https://semver.org/):
 
 For critical bug fixes:
 
-1. Create branch from latest tag: `git checkout -b hotfix/1.2.4 v1.2.3`
-2. Apply fix
-3. Bump patch version
-4. Create PR to main
-5. After merge, tag and release
+1. Open a PR to `main` titled `fix: ...`
+2. After merge, review and merge the version PR it produces (a patch release)
 
 ## Package Distribution
 
@@ -178,16 +154,12 @@ if (old) {
 ```
 ````
 
-````
-
 ## Pre-release Testing
 
 ### Beta Release
 
-```bash
-bun run version:prerelease --preid=beta
-npm publish --tag beta
-````
+The release train publishes stable versions only. A maintainer publishes a beta by
+running the `publish-npm-test.yml` workflow manually with the `beta` dist-tag.
 
 Install with:
 
@@ -197,7 +169,7 @@ npm install @lgtm-hq/turbo-themes@beta
 
 ### Canary Release
 
-Canary releases are automatic from main branch commits.
+A canary is published the same way, with the `canary` dist-tag.
 
 Install with:
 
@@ -215,12 +187,7 @@ If a release has critical issues:
    npm unpublish @lgtm-hq/turbo-themes@1.2.3
    ```
 
-2. **Or publish a fixed patch**:
-
-   ```bash
-   bun run version:patch
-   npm publish
-   ```
+2. **Or release a fixed patch**: merge a `fix:` PR and its version PR.
 
 3. **Deprecate** (if can't unpublish):
 
@@ -231,13 +198,12 @@ If a release has critical issues:
 ## Release Checklist
 
 - [ ] All tests passing
-- [ ] Changelog updated
-- [ ] Version bumped
+- [ ] Version PR reviewed (version files and changelog)
 - [ ] Documentation updated
 - [ ] Breaking changes documented
 - [ ] Migration guide (if needed)
 - [ ] Release notes written
-- [ ] Tagged and pushed
+- [ ] Tag created by `release-auto-tag.yml`
 - [ ] Packages published
 - [ ] GitHub release created
 - [ ] Announcement posted

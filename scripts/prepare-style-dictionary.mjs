@@ -260,7 +260,7 @@ function main() {
   // Compute SHA-256(JSON.stringify(content excluding $generated)).
   // Hashing is over the normalized JSON representation, not raw file bytes, so
   // whitespace/newline changes do not affect the hash.  $version is included so
-  // the hash changes on every version bump; sync-version.mjs recomputes it.
+  // the hash changes on every version bump (the release hook rebuilds it).
   const { $generated: _g1, ...outputHashable } = output;
   output.$generated = createHash("sha256").update(JSON.stringify(outputHashable)).digest("hex");
 

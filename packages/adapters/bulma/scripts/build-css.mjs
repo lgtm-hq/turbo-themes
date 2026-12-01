@@ -6,7 +6,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -14,9 +14,8 @@ const packageRoot = path.resolve(__dirname, '..');
 const distDir = path.join(packageRoot, 'dist');
 
 async function main() {
-  // Import the compiled module
-  const modPath = pathToFileURL(path.join(distDir, 'index.js'));
-  const { BULMA_ADAPTER_CSS } = await import(modPath.href);
+  // Import the compiled module (a literal specifier, relative to this file)
+  const { BULMA_ADAPTER_CSS } = await import('../dist/index.js');
 
   // Write the CSS file
   const outputPath = path.join(distDir, 'bulma-adapter.css');

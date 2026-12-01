@@ -6,7 +6,6 @@ import {
   DOCS,
   LANES,
   Notifier,
-  WORKFLOWS,
   channelResults,
   laneKey,
   lgtmCiPins,
@@ -187,14 +186,5 @@ describe('release-publish-pr.yml: the notifier keys on the validated tag', () =>
 describe('publish-python.yml: the build/publish split (issue #1347) survives the notifier', () => {
   test('besides the notifier, the workflow has exactly a build and a publish job', () => {
     expect([...loadLane('publish-python.yml').producers].sort()).toEqual(['build', 'publish']);
-  });
-});
-
-describe('release-version-pr.yml: the notifier can be dropped at the #1526 cutover', () => {
-  test('it is a separate job that no step or job refers to', () => {
-    const lane = loadLane('release-version-pr.yml');
-    const mentions = lane.raw.split(`needs.${lane.notifierId}`).length - 1;
-    expect(mentions).toBe(0);
-    expect(readFileSync(join(WORKFLOWS, 'TRIGGERS.md'), 'utf8')).toContain('#1526');
   });
 });

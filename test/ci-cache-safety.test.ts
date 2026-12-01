@@ -110,7 +110,6 @@ describe('job classification (issue #1473)', () => {
       'publish-gem.yml#build',
       'publish-npm-test.yml#publish',
       'release-auto-tag.yml#auto-tag',
-      'release-version-pr.yml#version-pr',
       'maintenance-renovate-theme-sync-publish.yml#publish',
       'quality-ci-main.yml#reporting',
       'reporting-lighthouse-ci.yml#lhci',
@@ -122,6 +121,9 @@ describe('job classification (issue #1473)', () => {
     // needs: only for ordering; test-examples consumes none of their output.
     expect(findings.publishingJobs).not.toContain('quality-examples.yml#build-examples');
     expect(findings.credentialJobs).toContain('reporting-link-monitoring.yml#validate-external-links');
+    // A reusable call (#1526): it passes the release App's secrets on; its
+    // steps, caches included, are lgtm-ci's and checked there.
+    expect(findings.credentialJobs).toContain('release-version-pr.yml#version-pr');
   });
 
   // Issue #1499: every job's dependencies and local actions are ones the

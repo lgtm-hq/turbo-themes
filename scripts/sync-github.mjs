@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 /* SPDX-License-Identifier: MIT */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -212,7 +212,9 @@ function formatObject(obj, indent = 0) {
   }
 }
 
-const outPath = path.join(projectRoot, 'src', 'themes', 'packs', 'github.synced.ts');
+// Repository-relative, so the formatter launch below is a literal command.
+const OUT_FILE = 'src/themes/packs/github.synced.ts';
+const outPath = path.join(projectRoot, OUT_FILE);
 const pkg = buildPackage();
 
 const rawContent = `import type { ThemePackage } from '../types.js';
@@ -233,7 +235,7 @@ export const githubSynced: ThemePackage = ${formatObject(pkg)} as const;
 // skipping formatting commits differently-quoted output and breaks the
 // theme-sync determinism check (issue #651).
 fs.writeFileSync(outPath, rawContent, 'utf8');
-execSync(`bunx oxfmt --ignore-path=.gitignore "${outPath}"`, {
+execFileSync('bunx', ['oxfmt', '--ignore-path=.gitignore', OUT_FILE], {
   cwd: projectRoot,
   stdio: 'inherit',
 });

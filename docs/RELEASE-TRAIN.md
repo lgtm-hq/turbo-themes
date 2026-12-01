@@ -55,39 +55,38 @@ trigger (workflow_dispatch)
 
 **Purpose:** Creates a version bump PR for review before tag creation
 
-**Process:**
-
-1. **PR Creation** - Creates a PR with:
-   - Updated `package.json` version
-   - Updated `package-lock.json`
-   - Generated/updated `CHANGELOG.md`
+**Process:** the workflow calls lgtm-ci's `reusable-release-version-pr.yml` (#1526). It
+computes the next version from the commits since the last tag on the current tip of
+`main`, writes it into every version file with its built-in updaters and adds the
+release section to `CHANGELOG.md`. Then it runs
+`scripts/ci/release-version-update-hook.sh` in a job with no secrets and no token, which
+rebuilds the committed artifacts that embed the version. The reusable opens the PR from
+`release/v<version>`, assigns the code owner and requests their review.
 
 **Requirements:**
 
-- PR requires manual approval before merge
+- PR requires manual approval before merge; the reusable never enables auto-merge
+  (`auto-merge: false`, as in py-lintro). Version PRs are merged once checked current
+  and green. Why it stays off: with auto-merge on, lgtm-ci's "Hold auto-merge off after
+  a failure" step turns it off again after a failed run, but it runs only on
+  `failure()`, so a cancelled or timed-out run would leave an armed version PR.
+- Merge version PRs with **squash**: lgtm-ci recognises the release commit by its
+  subject `chore(release): version X.Y.Z` and supports only squash or rebase merges
 - Conventional commit rules apply (same as step 2)
-
-**Quality Assurance:**
-
-- Skips quality gates and build checks (already validated in PR before merge to main)
-- Uses **trust-and-skip pattern**: Protected main branch ensures code quality
-- Focuses on version management and changelog generation
 
 **Example Workflow:**
 
 ```
 main branch push
      ↓
-Analyze commits for version bump
+Analyze commits for version bump (features and fixes only)
      ↓
 Create version PR (e.g., v0.3.0)
      ↓
 Review & Approve
      ↓
-Merge version PR → creates git tag v0.3.0
+Squash-merge version PR → creates git tag v0.3.0
 ```
-
-**Configuration:** `.releaserc.json` (used in dry-run mode only)
 
 ### 4. Publish PR & Publishing
 
@@ -233,52 +232,89 @@ PR title validation using `lgtm-hq/py-lintro` action
 
 ### `.github/workflows/quality-ci-main.yml`
 
-Main CI pipeline with commit validation and release trigger verification
+Main CI pipeline with commit validation and the version sync check
 
 ### `.github/workflows/release-version-pr.yml`
 
-Creates the version bump PR after `main` changes pass the quality and build gates.
+A caller of lgtm-ci's `reusable-release-version-pr.yml` (#1526). The reusable reads the
+tip of `main` and the tags when the run starts, computes on that tip, and checks again
+before it publishes and before it requests review. Every outcome, its `failure-reason`
+and its recovery are listed in lgtm-ci's `docs/workflow-contract.md`, section "Live
+release state, duplicate-PR guard and recovery"; this repository adds none of its own.
 
-Publication is revalidated against the remote, not against the run's own checkout
-(#1227). `scripts/ci/prepare-version-pr.sh` computes the version, regenerates the
-artifacts and revalidates them (`scripts/ci/revalidate-version-pr.sh`) as one unit. A
-moved `main` is checked before anything else. If `main` moved, the script resets the
-checkout to the current `main`, removes the old base's ignored build output (keeping
-`node_modules` only when `bun.lock` and the `package.json` files are unchanged,
-otherwise reinstalling), and runs the unit again, up to three times; if `main` is still
-moving after that, the job fails (`main-unstable`). That step runs build code, so it has
-no token at all and refuses to start if one is set; its git reads are anonymous. The
-open-PR check runs next in its own token-bearing step that runs no build code: it
-re-reads `main`, fails if `main` moved after the build step, and compares the open PR
-with the build step's tree id. Publication is skipped, with the reason in the job
-summary, when:
+What lgtm-ci writes, with its shared code:
 
-- `v<next>` is already tagged, or `main`'s `VERSION` already carries it
-  (`already-tagged`, `already-released`);
-- `main` now ends in a release commit whose tag is not created yet or already points at
-  it (`released-at-tip`): every change before it ships in that release. If the tag
-  already exists on another commit (a late duplicate release commit, #1226), nothing
-  will tag this one, so the version is recomputed from it instead. If an earlier
-  untagged commit already set the same `VERSION`, it is unclear which commit will be
-  tagged, and the job fails (`release-ambiguous`);
-- the open PR from `release/version-<next>` into `main` already holds the same tree on
-  the same base (`equivalent-pr-open`). Review and auto-merge are still ensured on it.
+- The version files, with its built-in updaters (`ecosystems: node,python,ruby,swift`,
+  `manifests: {"VERSION":"raw"}`): `package.json`, `VERSION`, `python/pyproject.toml`,
+  `python/uv.lock`, `python/src/turbo_themes/__init__.py`,
+  `lib/turbo-themes/version.rb`, `Gemfile.lock` and
+  `swift/Sources/TurboThemes/Version.swift`. `ecosystem-config` points the Python, Ruby
+  and Swift updaters at this repository's paths.
+- `CHANGELOG.md`: the release section in lgtm-ci's format (Keep a Changelog headings,
+  scope in bold, short commit SHA), inserted under `## [Unreleased]`. Anything written
+  under `## [Unreleased]` is merged into that section, and the Unreleased section is
+  reset to its empty headings. Entries up to 0.44.121 keep their earlier format.
 
-The push retry revalidates the exact local branch first. Before review and auto-merge,
-`scripts/ci/verify-published-version-pr.sh` re-reads `main` and the tags: if the version
-shipped, the workflow's own PR is closed as a duplicate; if `main` moved or the PR is
-not on the validated base, auto-merge is turned off and the run for the current `main`
-refreshes it. PRs not opened by the release bot from the expected branch into `main` are
-reported, never changed.
+What this repository supplies:
 
-**Recovery:** a no-op run needs no action. After `main-unstable` or `release-ambiguous`
-(once the tag exists), re-run the failed run ("Re-run failed jobs"). It starts from its
-original, non-release commit, moves to the current `main` and recomputes with the tags
-that now exist. Do not start a new `workflow_dispatch` run for this while `main` ends at
-a release commit: the release-commit guard skips that run and it ends green without
-opening a version PR. `workflow_dispatch` is the right tool only when the tip of `main`
-is an ordinary commit that has no version PR. If a duplicate version PR is still open
-for a version that has a tag, close it; never delete or move the tag.
+- `scripts/ci/release-version-update-hook.sh`. The build stamps `package.json`'s version
+  into the three `tokens.json` files (`$version` and the `$generated` hash) and the
+  JavaScript bundles that embed them, so the hook checks that `package.json` holds
+  `NEXT_VERSION`, installs with `bun install --frozen-lockfile --ignore-scripts` and
+  runs the build. It runs with no secrets and no token; its only extra host is
+  `registry.npmjs.org`.
+- `hook-allowed-paths`: exactly the files the hook writes. The reusable refuses a hook
+  diff that touches any other file; files only the updaters and the changelog step write
+  need no entry. `test/release-version-update-hook.test.ts` runs the hook and checks
+  that it changes exactly these files. A build change that makes a release write another
+  file fails the version PR run until the list is updated.
+
+**Releases happen only for features and fixes**, with lgtm-ci's shared rules (its
+`lib/release/conventional.sh` and `lib/release/analyze.sh`); this repository passes no
+commit-type lists:
+
+- `feat:` / `feature:` → minor release;
+- `fix:` / `bugfix:` / `hotfix:` → patch release;
+- a breaking change (`type!:` in the subject, or `BREAKING CHANGE` / `BREAKING-CHANGE`
+  in the message, with any type) → minor release: the shared default `max-bump: minor`
+  caps it;
+- every other type (`docs`, `chore`, `refactor`, `perf`, `style`, `test`, `ci`, `build`,
+  `revert`, …) releases nothing and ships with the next release. This includes a
+  docs-only change to the README shown on npm or PyPI: the package pages show it from
+  the next release on.
+
+PRs are squash-merged, so the PR title is the commit that counts. This repository's
+title check (`quality-semantic-pr-title.yml`) accepts `feat` and `fix` of the
+release-producing types; `feature`, `bugfix` and `hotfix` are lgtm-ci aliases that the
+check does not accept here.
+
+**Recovery:** a green run without a PR states its reason in the summary and needs no
+action. A red run names its `failure-reason` and the recovery in its summary and opens
+or comments on a `release automation failed` issue. In particular:
+
+- `main` moved while the hook was building (`default-branch-moved`), and any failed
+  push, are red runs. Use **"Re-run all jobs"**. "Re-run failed jobs" reuses the old
+  base computed by the `prepare` job and fails the same way.
+- The workflow's own version PR for another version is still open
+  (`other-version-pr-open`): auto-merge is turned off on it and the run stops red.
+  **Close** that PR (do not merge it: it would ship the newer commits under its smaller
+  version), then "Re-run all jobs".
+- lgtm-ci supports only squash or rebase merges of the version PR: it recognises the
+  release commit by its subject. This repository squash-merges. A merge commit would
+  still be tagged here, because `release-auto-tag.yml` keys on the `package.json`
+  change, but it is outside lgtm-ci's contract.
+
+Between the last check and GitHub's merge, commits can still land on `main` and ship
+inside the release but outside its changelog. Requiring branches to be up to date before
+merging, or a merge queue, for version PRs closes that; it is a repository setting.
+
+Upstream in lgtm-ci, with no local patch:
+
+- the hook job runs without harden-runner's `disable-sudo-and-containers` (#1473 has it
+  on this repository's own jobs); lgtm-hq/lgtm-ci#1770 turns it on, and
+  `test/release-hook-privileges.test.ts` keeps the hook free of sudo and containers;
+- a version-PR job that is cancelled or times out files no failure issue and does not
+  turn auto-merge off; the hold covers failed runs only.
 
 ### `.github/workflows/release-auto-tag.yml`
 
@@ -346,14 +382,13 @@ both `failure` and `cancelled`. Whether a manually cancelled run is filed is unp
 and is being raised with lgtm-ci: it passes this repository's condition, but lgtm-ci's
 notifier job may then be skipped because the run is cancelled.
 
-| Lane                           | Workflow                 | lgtm-ci notifier                        | Tracking key (one open issue)                   |
-| ------------------------------ | ------------------------ | --------------------------------------- | ----------------------------------------------- |
-| Version PR                     | `release-version-pr.yml` | `reusable-main-failure-notifier.yml`    | `main-workflow-failure:release-version-pr:main` |
-| Tag creation                   | `release-auto-tag.yml`   | `reusable-main-failure-notifier.yml`    | `main-workflow-failure:release-auto-tag:main`   |
-| GitHub release and SBOM upload | `release-publish-pr.yml` | `reusable-release-failure-notifier.yml` | `release-failure:release-publish-pr:<tag>`      |
-| npm                            | `publish-npm.yml`        | `reusable-release-failure-notifier.yml` | `release-failure:publish-npm:<tag>`             |
-| PyPI                           | `publish-python.yml`     | `reusable-release-failure-notifier.yml` | `release-failure:publish-python:<tag>`          |
-| RubyGems                       | `publish-gem.yml`        | `reusable-release-failure-notifier.yml` | `release-failure:publish-gem:<tag>`             |
+| Lane                           | Workflow                 | lgtm-ci notifier                        | Tracking key (one open issue)                 |
+| ------------------------------ | ------------------------ | --------------------------------------- | --------------------------------------------- |
+| Tag creation                   | `release-auto-tag.yml`   | `reusable-main-failure-notifier.yml`    | `main-workflow-failure:release-auto-tag:main` |
+| GitHub release and SBOM upload | `release-publish-pr.yml` | `reusable-release-failure-notifier.yml` | `release-failure:release-publish-pr:<tag>`    |
+| npm                            | `publish-npm.yml`        | `reusable-release-failure-notifier.yml` | `release-failure:publish-npm:<tag>`           |
+| PyPI                           | `publish-python.yml`     | `reusable-release-failure-notifier.yml` | `release-failure:publish-python:<tag>`        |
+| RubyGems                       | `publish-gem.yml`        | `reusable-release-failure-notifier.yml` | `release-failure:publish-gem:<tag>`           |
 
 **Tag lanes** (the last four): the notifier runs after every run on a tag and reads each
 job's result. A job that failed or timed out files the issue for that tag and lane,
@@ -364,13 +399,13 @@ closes it with a comment. A green first run files nothing. A run on a branch is 
 reported (there is no tag to key on); for `release-publish-pr.yml` a manual run is keyed
 on the tag it resolved, and one whose tag did not resolve is not reported.
 
-**Branch lanes** (version PR and tag creation): the notifier runs only when the job on
-`main` failed or timed out, and files the issue titled
-`fix(ci): main workflow failed: main (<lane>)`; a later failure comments on it. A green
-run, a no-op and the release-commit skip file nothing. A run that the concurrency group
-cancels before it starts runs no job and files nothing. These issues are keyed on
-`main`, not on the release, and lgtm-ci's branch notifier never closes them: close the
-issue by hand with the link of the run that recovered.
+**Branch lane** (tag creation): the notifier runs only when the job on `main` failed or
+timed out, and files the issue titled `fix(ci): main workflow failed: main (<lane>)`; a
+later failure comments on it. Neither a green run nor a run whose `package.json` version
+is unchanged files an issue. A run that the concurrency group cancels before it starts
+runs no job and files nothing. These issues are keyed on `main`, not on the release, and
+lgtm-ci's branch notifier never closes them: close the issue by hand with the link of
+the run that recovered.
 
 **What to do with an issue:** follow the recovery section of the lane above
 (`release-version-pr.yml`, `release-publish-pr.yml`, `publish-python.yml`). For tag
@@ -393,10 +428,13 @@ generic recovery tiers, not these steps (see "Not covered" below).
   probably skipped once the run is cancelled; neither notifier has been seen to report
   one.
 
-The version PR lane's notifier goes away at the cutover to lgtm-ci's
-`reusable-release-version-pr.yml` (#1526), which reports its own failures under
-`release-automation-failure:release-version-pr:main`. Close an open
-`main-workflow-failure:release-version-pr:main` issue by hand at that point.
+**Version PR** (`release-version-pr.yml`) has no `notify-failure` job since the cutover
+to lgtm-ci's `reusable-release-version-pr.yml` (#1526). The reusable's own
+`report-release-failure` job files or comments on one issue per branch, titled
+`fix(release): release automation failed on main (release-version-pr)`, when one of its
+jobs failed; the run it links carries the `failure-reason`. It does not report a job
+that timed out or was cancelled. Close an open
+`main-workflow-failure:release-version-pr:main` issue from the earlier notifier by hand.
 
 **Proof:** the wiring is tested (`test/release-failure-notifier.test.ts`); that an issue
 is filed, updated and closed can only be shown by a real run.
@@ -408,38 +446,9 @@ dist-tag (for example, `beta`).
 
 ## 📋 Release Types
 
-### Major Release (`v2.0.0`)
-
-Triggered by:
-
-- `BREAKING CHANGE:` in commit message
-- `feat!:` with breaking change description
-
-### Minor Release (`v1.2.0`)
-
-Triggered by:
-
-- `feat:` commits
-
-### Patch Release (`v1.1.1`)
-
-Triggered by:
-
-- `fix:` commits
-- `perf:` commits
-- `refactor:` commits
-- `revert:` commits
-- `build:` commits
-
-### No Release
-
-These commit types do not trigger releases:
-
-- `docs:` - Documentation updates
-- `style:` - Code style changes
-- `test:` - Test updates
-- `ci:` - CI/CD changes
-- `chore:` - Maintenance tasks
+Features and fixes release; every other type ships with the next release. The exact
+rules are listed under
+[`.github/workflows/release-version-pr.yml`](#githubworkflowsrelease-version-pryml).
 
 ## 🚨 Validation Failures
 
@@ -454,12 +463,6 @@ These commit types do not trigger releases:
 - CI pipeline fails
 - Must fix commit messages
 - Use `git rebase -i` to amend commit messages
-
-### Release Trigger Verification
-
-- Informational only
-- Shows whether commits will trigger a release
-- Does not block PR merging
 
 ## 🔍 Troubleshooting
 

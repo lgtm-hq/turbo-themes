@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* SPDX-License-Identifier: MIT */
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -139,7 +139,9 @@ function buildPackage() {
   };
 }
 
-const outPath = path.join(projectRoot, 'src', 'themes', 'packs', 'rose-pine.synced.ts');
+// Repository-relative, so the formatter launch below is a literal command.
+const OUT_FILE = 'src/themes/packs/rose-pine.synced.ts';
+const outPath = path.join(projectRoot, OUT_FILE);
 
 // Ensure output directory exists
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
@@ -190,7 +192,7 @@ export const rosePineSynced: ThemePackage = ${formatObject(pkg)} as const;
 // skipping formatting commits differently-quoted output and breaks the
 // theme-sync determinism check (issue #651).
 fs.writeFileSync(outPath, rawContent, 'utf8');
-execSync(`bunx oxfmt --ignore-path=.gitignore "${outPath}"`, {
+execFileSync('bunx', ['oxfmt', '--ignore-path=.gitignore', OUT_FILE], {
   cwd: projectRoot,
   stdio: 'inherit',
 });
