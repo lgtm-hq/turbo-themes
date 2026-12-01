@@ -1,33 +1,65 @@
 /**
  * Splits shell text into the simple commands it runs, for the script walker
- * in ./script-graph.ts: at `&&`, `||`, `;`, `|`, `&`, newlines, and into and
- * out of `$( ... )` (also inside double quotes) and `( ... )` subshells.
- * Single-quoted text is never split; comments and line continuations are
- * handled. Each command loses leading keywords, `!`, braces and variable
- * assignments, so a runner is found wherever a command starts, not only at
- * the start of a line. Backtick substitution is refused: write `$( ... )`.
+ * in ./script-graph.ts: at `&&`, `||`, `;`, `|`, `&` and newlines, with each
+ * `$( ... )` (also inside double quotes) and `( ... )` subshell yielding its
+ * own commands while the command around it continues. Single-quoted text is
+ * never split; comments and line continuations are handled. Each command
+ * loses leading keywords, `!`, braces, block terminators, variable
+ * assignments and the wrappers `env`, `nice`, `timeout` and `nohup`, so a
+ * runner is found wherever a command starts. Backtick substitution is
+ * refused: write `$( ... )`.
  */
 
-// Words that may precede a command without being one.
-const PREFIXES = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', 'time', '!', '{', '}', 'exec', 'command']);
+// Words that may precede a command, or end a block, without being one.
+const PREFIXES = new Set([
+  'if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'esac',
+  'time', '!', '{', '}', 'exec', 'command', 'nohup',
+]);
 const ASSIGNMENT = /^[A-Za-z_]\w*=/;
 
-/** Drops leading keywords and assignments; '' when nothing runs. */
+/** Drops leading keywords, assignments and wrappers; '' when nothing runs. */
 function normalise(segment: string): string {
-  const words = segment.trim().split(/\s+/);
-  while (words.length > 0 && (PREFIXES.has(words[0]) || ASSIGNMENT.test(words[0]))) words.shift();
+  const words = segment.trim().split(/\s+/).filter(Boolean);
+  for (;;) {
+    const first = words[0];
+    if (first === undefined) break;
+    if (PREFIXES.has(first) || ASSIGNMENT.test(first)) {
+      words.shift();
+    } else if (first === 'env') {
+      words.shift();
+      while (words[0]?.startsWith('-')) words.shift();
+    } else if (first === 'nice') {
+      words.shift();
+      if (words[0] === '-n') words.splice(0, 2);
+    } else if (first === 'timeout') {
+      words.shift();
+      while (words[0]?.startsWith('-')) {
+        // -s/--signal and -k/--kill-after take a value.
+        words.splice(0, ['-s', '-k', '--signal', '--kill-after'].includes(words[0]) ? 2 : 1);
+      }
+      words.shift(); // the duration
+    } else {
+      break;
+    }
+  }
   return words.join(' ');
 }
 
 export function commandSegments(text: string): string[] {
   const segments: string[] = [];
-  const quotes: string[] = [];
+  // The command interrupted by each open `$(` or `(`, and its quote state.
+  const outer: { current: string; quote: string }[] = [];
   let current = '';
   let quote = '';
   const flush = (): void => {
     const command = normalise(current);
     if (command !== '') segments.push(command);
     current = '';
+  };
+  const open = (): void => {
+    outer.push({ current, quote });
+    current = '';
+    quote = '';
   };
   const source = text.replace(/\\\n/g, ' ');
   for (let i = 0; i < source.length; i += 1) {
@@ -45,9 +77,7 @@ export function commandSegments(text: string): string[] {
     } else if (ch === '`') {
       throw new Error(`backtick command substitution cannot be analysed: ${text.trim()}`);
     } else if (two === '$(') {
-      flush();
-      quotes.push(quote);
-      quote = '';
+      open();
       i += 1;
     } else if (quote === '"') {
       if (ch === '"') quote = '';
@@ -56,11 +86,10 @@ export function commandSegments(text: string): string[] {
       quote = ch;
       current += ch;
     } else if (ch === '(') {
-      flush();
-      quotes.push('');
+      open();
     } else if (ch === ')') {
       flush();
-      quote = quotes.pop() ?? '';
+      ({ current, quote } = outer.pop() ?? { current: '', quote: '' });
     } else if (two === '&&' || two === '||') {
       flush();
       i += 1;

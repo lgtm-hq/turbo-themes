@@ -2,8 +2,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { loadVersionPrCaller, ROOT } from './helpers/release-version-pr-caller';
-import { scriptGraph } from './helpers/script-graph';
+import { hookScript, ROOT } from './helpers/release-version-pr-caller';
+import { type ScriptGraph, scriptGraph } from './helpers/script-graph';
 
 // Issue #1526 / lgtm-hq/lgtm-ci#1770: lgtm-ci is turning on harden-runner's
 // disable-sudo-and-containers for the version-update hook job. The hook and every
@@ -11,15 +11,14 @@ import { scriptGraph } from './helpers/script-graph';
 // this fails as soon as any of them mentions one.
 
 const FORBIDDEN = /\b(?:sudo|docker|podman|nerdctl|buildah)\b/i;
-const HOOK = String(loadVersionPrCaller().jobs[0].with['version-update-script']);
+const HOOK = hookScript();
 
 /** Everything the hook runs, walked from the hook as the reusable starts it. */
 function hookGraph(root: string, hook: string) {
   return scriptGraph(root, root, `./${hook}`);
 }
 
-function offenders(root: string, hook: string): string[] {
-  const graph = hookGraph(root, hook);
+function offenders(root: string, hook: string, graph = hookGraph(root, hook)): string[] {
   return [
     ...graph.commands.filter((c) => FORBIDDEN.test(c.command)).map((c) => `${c.cwd}: ${c.command}`),
     ...graph.files.filter((f) => FORBIDDEN.test(readFileSync(f, 'utf8'))).map((f) => relative(root, f)),
@@ -27,14 +26,16 @@ function offenders(root: string, hook: string): string[] {
 }
 
 describe('the version-update hook needs no sudo and no containers', () => {
-  const graph = hookGraph(ROOT, HOOK);
+  // Walked lazily, once: a refusal fails a named test, not the whole file.
+  let walked: ScriptGraph | undefined;
+  const graph = (): ScriptGraph => (walked ??= hookGraph(ROOT, HOOK));
 
   test('neither the hook nor anything it runs mentions sudo or a container runtime', () => {
-    expect(offenders(ROOT, HOOK)).toEqual([]);
+    expect(offenders(ROOT, HOOK, graph())).toEqual([]);
   });
 
   test('the walk reaches the hook, the build scripts and the bundler config', () => {
-    const files = graph.files.map((f) => relative(ROOT, f));
+    const files = graph().files.map((f) => relative(ROOT, f));
     expect(files).toContain(HOOK);
     expect(files).toContain('scripts/prepare-style-dictionary.mjs');
     expect(files).toContain('vite.js.config.js');
@@ -44,8 +45,8 @@ describe('the version-update hook needs no sudo and no containers', () => {
   test('every process a reached module launches is resolved, and the files it names are walked', () => {
     // scriptGraph throws on any launch it cannot resolve. The files a launch
     // names (the formatted sources) are reached through that launch only.
-    const files = graph.files.map((f) => relative(ROOT, f));
-    const named = graph.launches.flatMap((launch) =>
+    const files = graph().files.map((f) => relative(ROOT, f));
+    const named = graph().launches.flatMap((launch) =>
       launch.command
         .split(/\s+/)
         .filter((word) => existsSync(join(ROOT, launch.cwd, word)) && /\.\w+$/.test(word))
@@ -53,7 +54,7 @@ describe('the version-update hook needs no sudo and no containers', () => {
     );
     expect(named.length).toBeGreaterThan(0);
     expect(files).toEqual(expect.arrayContaining(named));
-    expect(graph.launches.map((l) => l.command)).toContain('bun run build:core');
+    expect(graph().launches.map((l) => l.command)).toContain('bun run build:core');
   });
 });
 
@@ -107,10 +108,10 @@ describe('scriptGraph', () => {
     ]);
   });
 
-  test('follows shell files a script sources, relative to the sourcing file', () => {
+  test('follows shell files a script sources, from the working directory, mid-line ones included', () => {
     write('tools/lib.sh', 'true\n');
     write('tools/other.sh', 'true\n');
-    write('tools/run.sh', '#!/usr/bin/env bash\nsource ./lib.sh\n. "./other.sh"\n');
+    write('tools/run.sh', '#!/usr/bin/env bash\n[[ -f x ]] || source ./tools/lib.sh\ntrue; . "./tools/other.sh"\n');
     expect(scriptGraph(root, root, './tools/run.sh').files.map((f) => relative(root, f))).toEqual([
       'tools/lib.sh',
       'tools/other.sh',
@@ -174,6 +175,14 @@ describe('scriptGraph', () => {
       expect(offenders(root, 'hook.sh')).toEqual(['tools/check.sh']);
     });
 
+    test('follow a runner behind a known wrapper and refuse one behind an unknown word', () => {
+      write('tools/check.sh', '#!/usr/bin/env bash\nsudo true\n');
+      write('hook.sh', '#!/usr/bin/env bash\ntimeout 300 ./tools/check.sh\n');
+      expect(offenders(root, 'hook.sh')).toEqual(['tools/check.sh']);
+      write('hook.sh', '#!/usr/bin/env bash\nwrap ./tools/check.sh\n');
+      expect(() => offenders(root, 'hook.sh')).toThrow('cannot analyse "wrap ./tools/check.sh"');
+    });
+
     test('keep a cd for the lines after it', () => {
       write('pkg/build.sh', '#!/usr/bin/env bash\ndocker build .\n');
       write('hook.sh', '#!/usr/bin/env bash\ncd pkg\n./build.sh\n');
@@ -181,7 +190,7 @@ describe('scriptGraph', () => {
     });
 
     test.each([
-      ['a sourced path built from a variable', 'source "${DIR}/lib.sh"', 'cannot resolve ${DIR}/lib.sh'],
+      ['a sourced path built from a variable', 'source "${DIR}/lib.sh"', 'cannot resolve "source "${DIR}/lib.sh""'],
       ['a cd to a variable', 'cd "$somewhere"', 'cannot follow "cd "$somewhere""'],
       ['eval', 'eval "$command"', 'cannot analyse "eval "$command""'],
     ])('refuse %s', (_, line, message) => {

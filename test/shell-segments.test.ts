@@ -8,8 +8,11 @@ describe('commandSegments', () => {
   test.each([
     ['a chain', 'bun run a && cd pkg && bun run b', ['bun run a', 'cd pkg', 'bun run b']],
     ['alternatives, sequences and pipes', 'a || b; c | d & e', ['a', 'b', 'c', 'd', 'e']],
-    ['command substitution inside double quotes', 'v="$(./tools/gen.sh --x)"', ['./tools/gen.sh --x', '"']],
-    ['a condition', 'if ./tools/check.sh; then bun run a; fi', ['./tools/check.sh', 'bun run a', 'fi']],
+    ['command substitution inside double quotes', 'v="$(./tools/gen.sh --x)"', ['./tools/gen.sh --x']],
+    ['a command around a substitution', 'echo "a $(./b.sh) c" ./d.sh', ['./b.sh', 'echo "a c" ./d.sh']],
+    ['a condition', 'if ./tools/check.sh; then bun run a; fi', ['./tools/check.sh', 'bun run a']],
+    ['a loop', 'for f in a b; do node x.mjs; done', ['for f in a b', 'node x.mjs']],
+    ['wrappers', 'timeout -s KILL 300 bun run a; env -i FOO=1 node x.mjs; nice -n 10 ./x.sh', ['bun run a', 'node x.mjs', './x.sh']],
     ['a subshell', '(cd pkg && ./build.sh)', ['cd pkg', './build.sh']],
     ['assignments and negation before a command', 'FOO=1 BAR=2 ! node x.mjs', ['node x.mjs']],
     ['a line continuation', 'bun run \\\n  build', ['bun run build']],

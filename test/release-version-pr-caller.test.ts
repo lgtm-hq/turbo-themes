@@ -133,8 +133,9 @@ describe(`${CALLER_FILE} (issue #1526)`, () => {
     expect(hookAllowedPaths(caller).filter((path) => builtIn.includes(path))).toEqual([]);
   });
 
-  test('leaves no placeholder in CHANGELOG.md that lgtm-ci would carry into a release', () => {
+  test('leaves no "- TBD" bullet under Unreleased for lgtm-ci to carry into a release', () => {
     // lgtm-ci merges whatever is under "## [Unreleased]" into the new section.
+    // Its own empty headings there carry nothing: it writes them itself.
     const unreleased = unreleasedSection(readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8'));
     expect(unreleased.startsWith('## [Unreleased]\n')).toBe(true);
     expect(placeholders(unreleased)).toEqual([]);

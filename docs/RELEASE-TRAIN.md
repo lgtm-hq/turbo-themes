@@ -65,11 +65,11 @@ rebuilds the committed artifacts that embed the version. The reusable opens the 
 
 **Requirements:**
 
-- PR requires manual approval before merge; auto-merge is off (`auto-merge: false`, as
-  in py-lintro). lgtm-ci turns auto-merge off after a failed run, but its "Hold
-  auto-merge off after a failure" step runs only on `failure()`, so a cancelled or
-  timed-out run would leave it on. Version PRs are merged once checked current and
-  green.
+- PR requires manual approval before merge; the reusable never enables auto-merge
+  (`auto-merge: false`, as in py-lintro). Version PRs are merged once checked current
+  and green. Why it stays off: with auto-merge on, lgtm-ci's "Hold auto-merge off after
+  a failure" step turns it off again after a failed run, but it runs only on
+  `failure()`, so a cancelled or timed-out run would leave an armed version PR.
 - Merge version PRs with **squash**: lgtm-ci recognises the release commit by its
   subject `chore(release): version X.Y.Z` and supports only squash or rebase merges
 - Conventional commit rules apply (same as step 2)

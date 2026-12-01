@@ -7,9 +7,9 @@ import { commandSegments } from './shell-segments';
  * Everything a shell command line runs from this repository, as text to
  * inspect: the command strings, package.json scripts reached through
  * `<package manager> run` (following `cd`), every local file the commands
- * name (scripts, configs), the relative modules those import, the shell
- * files they source, the command lines of reached shell scripts, and the
- * processes reached JavaScript modules launch (./module-launches.ts).
+ * name (scripts, configs), the relative modules those import, every command
+ * of reached shell scripts and the files they source (./shell-segments.ts),
+ * and the processes reached JavaScript modules launch (./module-launches.ts).
  *
  * It fails closed: a part led by a runner (`bun`, `node`, `npm`, `./x.sh`,
  * ...) that is neither a known script, a local file, `bun install` nor a
@@ -35,7 +35,6 @@ const SCRIPT_MODULE = /\.(?:mjs|cjs|js|ts|mts)$/;
 // and dynamic import/require.
 const MODULE_IMPORT =
   /^\s*(?:import|export)\b[^'"`;]*?\bfrom\s+['"](\.{1,2}\/[^'"]+)['"]|^\s*import\s+['"](\.{1,2}\/[^'"]+)['"]|\b(?:import|require)\s*\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/gm;
-const SHELL_SOURCE = /^\s*(?:source|\.)\s+["']?([\w./${}-]+)["']?/gm;
 const MODULE_SUFFIXES = ['', '.mjs', '.js', '.ts', '.cjs', '.mts', '/index.mjs', '/index.js', '/index.ts'];
 
 function readJson(path: string): Record<string, unknown> {
@@ -88,7 +87,7 @@ export function scriptGraph(root: string, cwd: string, commandLine: string): Scr
     files.add(path);
     const text = readFileSync(path, 'utf8');
     const shell = extname(path) === '.sh';
-    for (const match of text.matchAll(shell ? SHELL_SOURCE : MODULE_IMPORT)) {
+    for (const match of shell ? [] : text.matchAll(MODULE_IMPORT)) {
       const specifier = match[1] ?? match[2] ?? match[3];
       const base = resolve(dirname(path), specifier);
       // TypeScript resolves an import of `x.js` to `x.ts` as well.
@@ -121,8 +120,19 @@ export function scriptGraph(root: string, cwd: string, commandLine: string): Scr
     let here = dir;
     for (const part of segments) {
       const words = part.split(/\s+/);
-      if (words[0] === 'source' || words[0] === '.') continue; // followed through SHELL_SOURCE
+      if (words[0] === 'source' || words[0] === '.') {
+        // Bash resolves a sourced path from the working directory.
+        const sourced = (words[1] ?? '').replace(/^(['"])(.*)\1$/, '$2');
+        const target = resolve(here, sourced);
+        if (!/^[\w./-]+$/.test(sourced) || !isFile(target)) throw new Error(`cannot resolve "${part}" in ${where(here)}`);
+        addFile(target, here);
+        continue;
+      }
       if (words[0] === 'eval' || words[0] === 'xargs') throw new Error(`cannot analyse "${part}" in ${where(here)}`);
+      // Something unknown in front of a runner (`foo bun run x`) hides what runs.
+      if (!startsWithRunner(part) && words[1] !== undefined && startsWithRunner(words[1])) {
+        throw new Error(`cannot analyse "${part}" in ${where(here)}`);
+      }
       if (words[0] === 'cd') {
         if (!words[1] || !/^[\w./-]+$/.test(words[1])) throw new Error(`cannot follow "${part}" in ${where(here)}`);
         here = resolve(here, words[1]);

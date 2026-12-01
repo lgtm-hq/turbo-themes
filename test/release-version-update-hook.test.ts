@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { hookAllowedPaths, loadVersionPrCaller, ROOT } from './helpers/release-version-pr-caller';
+import { hookAllowedPaths, hookScript, ROOT } from './helpers/release-version-pr-caller';
 import { scrubbedEnv } from './helpers/scrubbed-env';
 import { copyTrackedFiles } from './helpers/tracked-copy';
 
@@ -13,7 +13,7 @@ import { copyTrackedFiles } from './helpers/tracked-copy';
 // checkout is a copy of this repository's tracked files, so the real install
 // and build run. It needs Bun's package cache or the npm registry.
 
-const HOOK = String(loadVersionPrCaller().jobs[0].with['version-update-script']);
+const HOOK = hookScript();
 
 // A clean runner: no user or system git config (signing, hooks, aliases).
 function gitEnv(): NodeJS.ProcessEnv {
@@ -75,7 +75,7 @@ describe('release-version-update-hook.sh (issue #1526)', () => {
   }, 60_000);
 
   afterAll(() => {
-    rmSync(dirname(checkout.dir), { recursive: true, force: true });
+    if (checkout) rmSync(dirname(checkout.dir), { recursive: true, force: true });
   });
 
   test('the prepared checkout carries the next version in package.json', () => {
@@ -91,9 +91,9 @@ describe('release-version-update-hook.sh (issue #1526)', () => {
   });
 
   test('refuses to run without NEXT_VERSION and changes nothing', () => {
-    const result = runHook(checkout.dir, {});
+    const result = runHook(checkout.dir, { NEXT_VERSION: undefined });
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain('NEXT_VERSION');
+    expect(result.stderr).toContain('NEXT_VERSION: NEXT_VERSION is required');
     expect(changedPaths(checkout.dir)).toEqual([]);
   });
 
@@ -129,7 +129,7 @@ describe('release-version-update-hook.sh (issue #1526)', () => {
     }, 300_000);
 
     afterAll(() => {
-      rmSync(dirname(built.dir), { recursive: true, force: true });
+      if (built) rmSync(dirname(built.dir), { recursive: true, force: true });
     });
 
     test('succeeds', () => {

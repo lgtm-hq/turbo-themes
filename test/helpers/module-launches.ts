@@ -103,11 +103,26 @@ function evaluate(expr: string, file: string, constants: Map<string, string>): s
   return call[1] === 'join' ? join(...values) : resolve(...values);
 }
 
-function moduleConstants(file: string, text: string): Map<string, string> {
+/**
+ * Module-level `const` bindings the evaluator can resolve. A name declared
+ * more than once (a local or parameter shadowing it, or a reassignment) is
+ * left out, so a launch using it is refused instead of resolved to the
+ * wrong binding.
+ */
+function moduleConstants(file: string, text: string, code: string): Map<string, string> {
   const constants = new Map<string, string>();
   for (const match of text.matchAll(CONSTANT)) {
     const value = evaluate(match[2], file, constants);
     if (value !== undefined) constants.set(match[1], value);
+  }
+  const count = (pattern: RegExp): number => code.match(pattern)?.length ?? 0;
+  for (const name of constants.keys()) {
+    const declarations = count(new RegExp(String.raw`\b(?:const|let|var)\s+${name}\b`, 'g'));
+    const assignments = count(new RegExp(String.raw`(?<![\w.$])${name}\s*=(?![=>])`, 'g'));
+    const parameters = [...code.matchAll(/\(([^()]*)\)\s*(?:=>|\{)/g)].filter((m) =>
+      new RegExp(String.raw`\b${name}\b`).test(m[1]),
+    ).length;
+    if (declarations > 1 || assignments > declarations || parameters > 0) constants.delete(name);
   }
   return constants;
 }
@@ -117,14 +132,18 @@ const BEFORE_REGEX = new Set('(,=:[!&|?{};+-*%<>~^'.split(''));
 const BEFORE_REGEX_WORD = /\b(?:return|typeof|case|do|else|in|of|new|delete|void|throw|yield|await)$/;
 
 /**
- * The text with comments, string and regular-expression contents and the
- * child_process import blanked (newlines kept), so names are only found
- * where code uses them. Code inside a template's `${...}` stays visible.
+ * The text with comments blanked (newlines and offsets kept). Unless
+ * `keepStrings`, string, template and regular-expression contents and the
+ * named imports are blanked too, so names are only found where code uses
+ * them; code inside a template's `${...}` stays visible either way.
  */
-function codeOnly(text: string): string {
+function codeOnly(text: string, keepStrings = false): string {
   const out = text.split('');
   const blank = (from: number, to: number): void => {
     for (let i = from; i < to; i += 1) if (out[i] !== '\n') out[i] = ' ';
+  };
+  const blankLiteral = (from: number, to: number): void => {
+    if (!keepStrings) blank(from, to);
   };
   const regexMayStart = (at: number): boolean => {
     const before = out.slice(0, at).join('').trimEnd();
@@ -147,7 +166,7 @@ function codeOnly(text: string): string {
       } else if (ch === "'" || ch === '"') {
         let j = i + 1;
         while (j < text.length && text[j] !== ch && text[j] !== '\n') j += text[j] === '\\' ? 2 : 1;
-        blank(i + 1, j);
+        blankLiteral(i + 1, j);
         i = j + 1;
       } else if (ch === '`') {
         i = scanTemplate(i + 1);
@@ -160,7 +179,7 @@ function codeOnly(text: string): string {
           else if (text[j] === ']') inClass = false;
           j += 1;
         }
-        if (text[j] === '/') blank(i + 1, j);
+        if (text[j] === '/') blankLiteral(i + 1, j);
         i = j + 1;
       } else {
         if (ch === '{') depth += 1;
@@ -178,31 +197,33 @@ function codeOnly(text: string): string {
     let i = start;
     while (i < text.length && text[i] !== '`') {
       if (text[i] === '\\') {
-        blank(i, i + 2);
+        blankLiteral(i, i + 2);
         i += 2;
       } else if (text[i] === '$' && text[i + 1] === '{') {
         i = scanCode(i + 2, true);
       } else {
-        blank(i, i + 1);
+        blankLiteral(i, i + 1);
         i += 1;
       }
     }
     return i + 1;
   };
   scanCode(0, false);
-  return out.join('').replace(NAMED_IMPORT_MASKED, (m) => m.replace(/[^\n]/g, ' '));
+  const masked = out.join('');
+  return keepStrings ? masked : masked.replace(NAMED_IMPORT_MASKED, (m) => m.replace(/[^\n]/g, ' '));
 }
 
-/** Local name → launcher, for every launcher the module imports by name. */
-function importedLaunchers(text: string): Map<string, string> {
-  const names = new Map<string, string>();
-  for (const match of text.matchAll(NAMED_IMPORT)) {
+/** The named child_process imports: local name, imported name and offset. */
+function childProcessImports(prose: string): { local: string; imported: string; index: number }[] {
+  const imports: { local: string; imported: string; index: number }[] = [];
+  for (const match of prose.matchAll(NAMED_IMPORT)) {
     for (const spec of match[1].split(',').map((s) => s.trim()).filter(Boolean)) {
+      if (spec.startsWith('type ')) continue; // erased at compile time
       const [imported, local = imported] = spec.split(/\s+as\s+/).map((s) => s.trim());
-      if (LAUNCHERS.has(imported)) names.set(local, imported);
+      imports.push({ local, imported, index: match.index });
     }
   }
-  return names;
+  return imports;
 }
 
 /** Every process `file` launches, resolved; throws on any it cannot resolve. */
@@ -210,19 +231,25 @@ export function moduleLaunches(file: string, text: string): Launch[] {
   const refuse = (index: number, why: string): never => {
     throw new Error(`${file}:${lineOf(text, index)}: ${why}`);
   };
-  const other = OTHER_IMPORT.exec(text);
+  // Comments blanked, strings kept: what the refusals and argument parsing read.
+  const prose = codeOnly(text, true);
+  const other = OTHER_IMPORT.exec(prose);
   if (other) refuse(other.index, 'child_process is used other than through named imports');
-  const bun = BUN_PROCESS.exec(text);
+  const bun = BUN_PROCESS.exec(prose);
   if (bun) refuse(bun.index, "Bun's process API cannot be analysed");
+  const imports = childProcessImports(prose);
+  for (const { imported, index } of imports) {
+    if (!LAUNCHERS.has(imported)) refuse(index, `child_process ${imported} cannot be analysed`);
+  }
 
-  const constants = moduleConstants(file, text);
   const code = codeOnly(text);
+  const constants = moduleConstants(file, text, code);
   const launches: Launch[] = [];
-  for (const [local, launcher] of importedLaunchers(text)) {
+  for (const { local, imported: launcher } of imports) {
     for (const use of code.matchAll(new RegExp(String.raw`(?<![\w.$])${local}\b`, 'g'))) {
       const open = use.index + local.length + (/^\s*/.exec(code.slice(use.index + local.length))?.[0].length ?? 0);
       if (code[open] !== '(') refuse(use.index, `${local} is used other than by a direct call`);
-      const args = topLevel(bracketed(text, open));
+      const args = topLevel(bracketed(prose, open));
       const resolveArg = (arg: string | undefined, what: string): string => {
         const value = arg === undefined ? undefined : evaluate(arg, file, constants);
         return value ?? refuse(use.index, `${launcher} with ${what} that is not a literal: ${arg ?? '(none)'}`);
@@ -243,7 +270,11 @@ export function moduleLaunches(file: string, text: string): Launch[] {
       if (options !== undefined) {
         if (!options.startsWith('{')) refuse(use.index, `${launcher} with options that are not an object literal`);
         const property = topLevel(bracketed(options, 0)).find((p) => /^cwd\b/.test(p));
-        if (property !== undefined) cwd = resolveArg(property.includes(':') ? property.replace(/^cwd\s*:/, '') : 'cwd', 'a cwd');
+        if (property !== undefined) {
+          cwd = resolveArg(property.includes(':') ? property.replace(/^cwd\s*:/, '') : 'cwd', 'a cwd');
+        } else if (/\bcwd\b/.test(options)) {
+          refuse(use.index, `${launcher} with a cwd that is not a plain property`);
+        }
       }
       launches.push({ line: lineOf(text, use.index), command, cwd });
     }

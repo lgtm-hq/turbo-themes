@@ -71,9 +71,23 @@ export function loadVersionPrCaller(): VersionPrCaller {
   };
 }
 
+/** A string input of the job that runs the version-update hook. */
+function hookInput(caller: VersionPrCaller, name: string): string {
+  const jobs = caller.jobs.filter((job) => 'version-update-script' in job.with);
+  if (jobs.length !== 1) throw new Error(`${CALLER_FILE}: expected one job with version-update-script, found ${jobs.length}`);
+  const value = jobs[0].with[name];
+  if (typeof value !== 'string') throw new Error(`${CALLER_FILE}: expected ${name} on job ${jobs[0].id}`);
+  return value;
+}
+
+/** The repository-relative path of the version-update hook script. */
+export function hookScript(caller: VersionPrCaller = loadVersionPrCaller()): string {
+  return hookInput(caller, 'version-update-script');
+}
+
 /** The one place the files the version-update hook may change are listed. */
 export function hookAllowedPaths(caller: VersionPrCaller = loadVersionPrCaller()): string[] {
-  const value = caller.jobs[0]?.with['hook-allowed-paths'];
-  if (typeof value !== 'string') throw new Error(`${CALLER_FILE}: expected hook-allowed-paths`);
-  return value.split('\n').filter((line) => line !== '');
+  return hookInput(caller, 'hook-allowed-paths')
+    .split('\n')
+    .filter((line) => line !== '');
 }
