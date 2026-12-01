@@ -10,6 +10,12 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 - TBD
 
+## [0.44.122] - 2026-12-01
+
+### 🤖 Internal
+
+- Remove the Codecov upload that never delivered and stalled the coverage job (#1543)
+
 ## [0.44.121] - 2026-11-30
 
 ### 🐛 Fixed
