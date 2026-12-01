@@ -119,3 +119,28 @@ jobs:
           VERSION_CHANGED: ${{ steps.version-check.outputs.version_changed }}
           TAG_EXISTS: ${{ steps.version-check.outputs.tag_exists }}
           PRERELEASE: ${{ github.event.inputs.prerelease }}
+
+  # Files or comments on one issue (main-workflow-failure:release-auto-tag:main)
+  # through lgtm-ci's main notifier when auto-tag fails or times out on main;
+  # it never closes it. See docs/RELEASE-TRAIN.md, "Release failure issues".
+  notify-failure:
+    name: Report release failure
+    needs: [auto-tag]
+    if: >-
+      always() &&
+      github.repository == 'lgtm-hq/turbo-themes' &&
+      github.ref == 'refs/heads/main' &&
+      (needs.auto-tag.result == 'failure' || needs.auto-tag.result == 'cancelled')
+    # yamllint disable-line rule:line-length
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-main-failure-notifier.yml@968daa8e7407e9350fa58aebe35bce420f26356a # v0.117.0
+    permissions:
+      # read: the run's jobs for the issue body
+      actions: read
+      # read: the reusable's own lgtm-ci tooling checkout
+      contents: read
+      # write: file and comment on the deduplicated issue
+      issues: write
+    with:
+      workflow-key: release-auto-tag
+      failure-issue-labels: bug,ci,release,automation
+      egress-policy: block

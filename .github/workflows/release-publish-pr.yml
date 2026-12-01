@@ -28,7 +28,11 @@ jobs:
   # (publish-npm.yml, publish-python.yml, publish-gem.yml) triggered on tag push
 
   # Validate the release tag before any job writes (#1342). Every later job
-  # takes the tag from this job's output, never from the event or the input.
+  # takes the tag from this job's output, never from the event or the input,
+  # with one exception: notify-failure falls back to the raw github.ref_name
+  # when this job produced no tag on a tag push, so that a failure of tag
+  # resolution itself is still reported (#1344). That job only files an
+  # issue; it writes nothing to the release.
   resolve-tag:
     name: 🏷️ Resolve Release Tag
     runs-on: ubuntu-26.04
@@ -439,3 +443,41 @@ jobs:
           WORKFLOW_TRIGGER: ${{ github.event_name }}
           RUN_ID: ${{ github.run_id }}
         run: ./scripts/ci/verify-sbom-release-signatures.sh "$GH_REPO" "$RELEASE_TAG" "$SBOM_MANIFEST"
+
+  # Files, updates or closes one issue per tag (release-failure:release-publish-pr:<tag>)
+  # through lgtm-ci's release notifier; always(), as it prescribes, because
+  # it decides from toJson(needs). See docs/RELEASE-TRAIN.md, "Release failure issues".
+  # Keyed on resolve-tag's output; see the note at resolve-tag.
+  notify-failure:
+    name: Report release failure
+    needs:
+      - resolve-tag
+      - sbom
+      - sbom-artifact-check
+      - sbom-signature-precheck
+      - github-release
+      - sbom-release-upload
+      - sbom-release-verify
+      - sbom-signature-verify
+    if: >-
+      always() &&
+      github.repository == 'lgtm-hq/turbo-themes' &&
+      (needs.resolve-tag.outputs.tag != '' ||
+      (github.event_name == 'push' && github.ref_type == 'tag'))
+    # yamllint disable-line rule:line-length
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-release-failure-notifier.yml@968daa8e7407e9350fa58aebe35bce420f26356a # v0.117.0
+    permissions:
+      # read: the run's jobs and failed-job logs for the issue body
+      actions: read
+      # read: the reusable's own lgtm-ci tooling checkout
+      contents: read
+      # write: file, comment on and close the deduplicated issue
+      issues: write
+    with:
+      workflow-key: release-publish-pr
+      tag: ${{ needs.resolve-tag.outputs.tag || github.ref_name }}
+      channels: ${{ toJson(needs) }}
+      # No automatic re-run watches this workflow, so every failed attempt
+      # files at once.
+      max-reruns: 0
+      egress-policy: block

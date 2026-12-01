@@ -6,8 +6,11 @@
  * Supported: `${{ }}` wrapping, `!`, `&&`, `||`, `==`, `!=`, parentheses,
  * string/number/boolean/null literals, property paths with `.name`, `[n]` and
  * the `.*` object filter, and the functions `contains`, `startsWith` and
- * `toJSON`. Anything else throws, so an unsupported condition fails the test
- * rather than being evaluated wrongly.
+ * `toJSON` (matched case-insensitively, as GitHub does, so `toJson` works).
+ * The status functions `success`, `failure`, `cancelled` and `always` are
+ * supported when the caller passes `status`; `jobStatus` derives it from a
+ * job's `needs`. Anything else throws, so an unsupported condition fails the
+ * test rather than being evaluated wrongly.
  *
  * By default a missing property evaluates to `null`. GitHub documents that
  * dereferencing a property that does not exist yields an empty string, which
@@ -17,10 +20,33 @@
 
 type Value = unknown;
 
+/** What the status functions see: whether an earlier step failed, and whether the run was cancelled. */
+export interface JobStatus {
+  failed: boolean;
+  cancelled: boolean;
+  /**
+   * A needed job was skipped or cancelled (a job that hit its timeout ends
+   * cancelled). `success()` is then false; `failure()` sees only failed jobs.
+   */
+  incomplete?: boolean;
+}
+
 export interface EvaluateOptions {
   /** Value of a property that does not exist. Default: `undefined` (null). */
   missing?: string;
+  /**
+   * Enables the status functions. Without it they throw, since a condition
+   * that uses one cannot be answered without knowing the job's state.
+   */
+  status?: JobStatus;
 }
+
+const STATUS_FUNCTIONS: Record<string, (status: JobStatus) => boolean> = {
+  success: (s) => !s.failed && !s.cancelled && !s.incomplete,
+  failure: (s) => s.failed,
+  cancelled: (s) => s.cancelled,
+  always: () => true,
+};
 
 type Token =
   | { kind: 'op'; value: string }
@@ -85,6 +111,13 @@ function tokenize(source: string): Token[] {
   return tokens;
 }
 
+/** The body of a `${{ }}`-wrapped expression, or the expression itself (an `if:` may omit the braces). */
+function unwrap(expression: string): string {
+  const trimmed = expression.trim();
+  const inner = /^\$\{\{([\s\S]*)\}\}$/.exec(trimmed);
+  return inner ? inner[1] : trimmed;
+}
+
 function truthy(value: Value): boolean {
   return !(value === null || value === undefined || value === false || value === 0 || value === '');
 }
@@ -129,15 +162,16 @@ const FUNCTIONS: Record<string, (...args: Value[]) => Value> = {
   toJSON: (value) => toJSON(value),
 };
 
+// GitHub matches function names case-insensitively (`toJson`, `toJSON`).
+const FUNCTIONS_BY_NAME = new Map(Object.entries(FUNCTIONS).map(([name, fn]) => [name.toLowerCase(), fn]));
+
 /** Evaluates `expression` against `context` (e.g. `{ github: { event } }`). */
 export function evaluate(
   expression: string,
   context: Record<string, Value>,
   options: EvaluateOptions = {},
 ): Value {
-  const trimmed = expression.trim();
-  const inner = /^\$\{\{([\s\S]*)\}\}$/.exec(trimmed);
-  const tokens = tokenize(inner ? inner[1] : trimmed);
+  const tokens = tokenize(unwrap(expression));
   let pos = 0;
 
   const peek = (): Token | undefined => tokens[pos];
@@ -210,7 +244,14 @@ export function evaluate(
     if (t.value === 'false') return false;
     if (t.value === 'null') return null;
     if (isOp('(')) {
-      const fn = FUNCTIONS[t.value];
+      const statusFn = STATUS_FUNCTIONS[t.value];
+      if (statusFn) {
+        if (!options.status) throw new Error(`${t.value}() needs the status option`);
+        pos += 1;
+        expectOp(')');
+        return statusFn(options.status);
+      }
+      const fn = FUNCTIONS_BY_NAME.get(t.value.toLowerCase());
       if (!fn) throw new Error(`unsupported function ${t.value}`);
       pos += 1;
       const args: Value[] = [];
@@ -263,12 +304,29 @@ export function evaluate(
   return result;
 }
 
-/** Whether a job or step `if:` condition passes; an absent condition always runs. */
+/** Whether an expression calls a status function, which turns off GitHub's implicit `success() &&`. */
+function callsStatusFunction(expression: string): boolean {
+  const tokens = tokenize(unwrap(expression));
+  return tokens.some((t, i) => {
+    const next = tokens[i + 1];
+    return t.kind === 'ident' && t.value in STATUS_FUNCTIONS && next?.kind === 'op' && next.value === '(';
+  });
+}
+
+/**
+ * Whether a job or step `if:` condition passes; an absent condition always
+ * runs. With `status`, GitHub's rule applies: a condition that calls no
+ * status function runs only while `success()` holds.
+ */
 export function jobRuns(
   condition: string | undefined,
   context: Record<string, Value>,
   options: EvaluateOptions = {},
 ): boolean {
+  const { status } = options;
+  if (status && (condition === undefined || !callsStatusFunction(condition))) {
+    if (!STATUS_FUNCTIONS.success(status)) return false;
+  }
   if (condition === undefined) return true;
   return truthy(evaluate(condition, context, options));
 }
@@ -279,4 +337,20 @@ export function render(template: string, context: Record<string, Value>, options
     const value = evaluate(expression, context, options);
     return value === null || value === undefined ? '' : String(value);
   });
+}
+
+/**
+ * The status a job's `if:` sees, from the results of the jobs it needs: a
+ * job-level `success()` holds only when every needed job succeeded and the
+ * run was not cancelled. Pass it as the `status` option of `jobRuns`.
+ */
+export function jobStatus(needs: Record<string, unknown>, runCancelled = false): JobStatus {
+  const results = Object.values(needs).map((need) =>
+    need !== null && typeof need === 'object' ? (need as Record<string, unknown>).result : undefined,
+  );
+  return {
+    failed: results.includes('failure'),
+    cancelled: runCancelled,
+    incomplete: results.some((r) => r !== 'success' && r !== 'failure'),
+  };
 }
