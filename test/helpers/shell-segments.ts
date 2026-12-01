@@ -20,10 +20,12 @@ const PREFIXES = new Set([
 const ASSIGNMENT = /^[A-Za-z_]\w*=/;
 // Wrapper options without a value, and those taking the next word as one.
 // Any other option is refused: guessing its arity could hide the command.
+// env's -C/--chdir is refused too: it changes the directory the command is
+// resolved from, which the walker would not see.
 const WRAPPER_OPTIONS: Record<string, { flags: RegExp; valued: Set<string> }> = {
   env: {
-    flags: /^(?:-|-i|-0|--ignore-environment|--null|-u.+|-C.+|--unset=.+|--chdir=.+)$/,
-    valued: new Set(['-u', '--unset', '-C', '--chdir']),
+    flags: /^(?:-|--|-i|-0|--ignore-environment|--null|-u.+|--unset=.+)$/,
+    valued: new Set(['-u', '--unset']),
   },
   nice: { flags: /^(?:-\d+|-n-?\d+|--adjustment=-?\d+)$/, valued: new Set(['-n', '--adjustment']) },
 };

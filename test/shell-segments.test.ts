@@ -28,7 +28,7 @@ describe('commandSegments', () => {
       ["cat <<'EOF'", 'node a.mjs'],
     ],
     ['[[ inside quotes, and the command after &&', "echo '[[a]' && ./x.sh", ["echo '[[a]'", './x.sh']],
-    ['env and nice options with values', 'env -u FOO -C pkg node x.js; nice -5 ./a.sh; nice --adjustment=5 ./b.sh; nice -n 2 ./c.sh', ['node x.js', './a.sh', './b.sh', './c.sh']],
+    ['env and nice options with values', 'env -u FOO -- node x.js; nice -5 ./a.sh; nice --adjustment=5 ./b.sh; nice -n 2 ./c.sh', ['node x.js', './a.sh', './b.sh', './c.sh']],
     ['an arithmetic command with a shift, and the command after it', '(( x = 1 << 3 ))\n./x.sh', ['(())', './x.sh']],
     ['nested parentheses in an arithmetic command and expansion', 'if ((a * (b + c) > 0)); then echo $(( (1 + 2) * 3 )); fi', ['(())', 'echo $(())']],
     ['a heredoc delimiter with a dash, and the command after it', "cat <<'END-X'\n$(./x.sh)\nEND-X\n./y.sh", ["cat <<'END-X'", './y.sh']],
@@ -64,6 +64,9 @@ describe('commandSegments', () => {
     ['an unquoted heredoc delimiter with a dash', 'cat <<END-X\n$(./x.sh)\nEND-X\n./y.sh', 'a heredoc body with command or parameter substitutions cannot be analysed: <<END-X'],
     ['a heredoc without its delimiter line', "cat <<'EOF'\nliteral\n./x.sh", 'a heredoc with no delimiter line cannot be analysed: <<EOF'],
     ['an env option it does not know', 'env -S "node x.js"', 'cannot analyse the env option "-S"'],
+    ['env changing directory with -C', 'env -C pkg bash x.sh', 'cannot analyse the env option "-C"'],
+    ['env changing directory with --chdir', 'env --chdir=pkg ./x.sh', 'cannot analyse the env option "--chdir=pkg"'],
+    ['env changing directory with an attached -C', 'env -Cpkg ./x.sh', 'cannot analyse the env option "-Cpkg"'],
     ['a nice option it does not know', 'nice --frobnicate ./x.sh', 'cannot analyse the nice option "--frobnicate"'],
     [
       'an unquoted heredoc before a quoted one on the same line',
