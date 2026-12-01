@@ -242,7 +242,7 @@ Run tests with coverage.
 **Features:**
 
 - Runs vitest with coverage
-- Displays coverage summary
+- Vitest prints the coverage table and enforces the thresholds in `vitest.config.ts`
 - Optional: Watch mode
 - Optional: Skip coverage
 

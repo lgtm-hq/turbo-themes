@@ -27,7 +27,7 @@ export default defineConfig({
     exclude: ['**/node_modules/**', '**/dist/**', '**/_site/**', 'apps/**'],
     coverage: {
       provider: 'v8',
-      reporter: ['text', 'json', 'html', 'lcov', 'json-summary'],
+      reporter: ['text', 'html', 'lcov', 'json-summary'],
       reportsDirectory: './coverage',
       include: ['src/**/*.ts', 'packages/*/src/**/*.ts', 'packages/adapters/*/src/**/*.ts'],
       // Exclusion audit: last reviewed 2026-07-17.

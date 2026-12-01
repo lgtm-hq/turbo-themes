@@ -54,14 +54,16 @@ turbo-themes, their triggers, and purposes.
   LCOV report as the `vitest-coverage` artifact; the `coverage` job calls lgtm-ci
   `reusable-coverage.yml`, which writes the run summary, generates the coverage
   badge (`coverage/badge.svg` in its `coverage-report` artifact) and, on
-  same-repository pull requests, posts or updates the PR comment under the
-  `coverage-report` marker. The `reporting` job also uploads the coverage HTML for
+  same-repository pull requests, posts or updates the PR comment under its
+  `<!-- lgtm-ci:coverage-report -->` marker. The `reporting` job also uploads the coverage HTML for
   Pages (`coverage-html`, main only), which stays local until lgtm-ci's
   `coverage-report` artifact carries the HTML report.
-- These steps use only the local coverage report: they run when the CI pipeline
-  step succeeded, even if a later check failed, and are skipped after failed
-  tests, in a cancelled run and under `act`. Coverage is not sent to any external
-  service (Codecov was removed in #1535).
+- The hand-off upload, and with it the `coverage` job, runs when the CI pipeline
+  step succeeded, even if a later check failed; it is skipped after failed tests,
+  in a cancelled run and under `act`. The coverage report goes only to this
+  run's artifacts and to the lgtm-ci reusable, which runs in this repository's
+  own Actions run; no third-party coverage service receives it (Codecov was
+  removed in #1535).
 - The coverage gate is Vitest's four thresholds in `vitest.config.ts`. The
   reusable's single `threshold` input is left at 0 (off), so lgtm-ci adds no
   second gate; its comment therefore lists the thresholds as 0%.
