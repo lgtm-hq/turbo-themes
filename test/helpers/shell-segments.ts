@@ -24,7 +24,7 @@ const ASSIGNMENT = /^[A-Za-z_]\w*=/;
 // resolved from, which the walker would not see.
 const WRAPPER_OPTIONS: Record<string, { flags: RegExp; valued: Set<string> }> = {
   env: {
-    flags: /^(?:-|--|-i|-0|--ignore-environment|--null|-u.+|--unset=.+)$/,
+    flags: /^(?:-|-i|-0|--ignore-environment|--null|-u.+|--unset=.+)$/,
     valued: new Set(['-u', '--unset']),
   },
   nice: { flags: /^(?:-\d+|-n-?\d+|--adjustment=-?\d+)$/, valued: new Set(['-n', '--adjustment']) },
@@ -34,6 +34,11 @@ const WRAPPER_OPTIONS: Record<string, { flags: RegExp; valued: Set<string> }> = 
 function dropWrapperOptions(wrapper: string, words: string[], segment: string): void {
   const { flags, valued } = WRAPPER_OPTIONS[wrapper];
   while (words[0]?.startsWith('-')) {
+    if (words[0] === '--') {
+      // End of options: whatever follows is the command, even if it starts with '-'.
+      words.shift();
+      return;
+    }
     if (valued.has(words[0])) words.splice(0, 2);
     else if (flags.test(words[0])) words.shift();
     else throw new Error(`cannot analyse the ${wrapper} option "${words[0]}": ${segment.trim()}`);

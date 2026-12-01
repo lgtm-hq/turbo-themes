@@ -29,6 +29,7 @@ describe('commandSegments', () => {
     ],
     ['[[ inside quotes, and the command after &&', "echo '[[a]' && ./x.sh", ["echo '[[a]'", './x.sh']],
     ['env and nice options with values', 'env -u FOO -- node x.js; nice -5 ./a.sh; nice --adjustment=5 ./b.sh; nice -n 2 ./c.sh', ['node x.js', './a.sh', './b.sh', './c.sh']],
+    ['env -- ending options before a command that starts with a dash', 'env -- -i bash x.sh', ['-i bash x.sh']],
     ['an arithmetic command with a shift, and the command after it', '(( x = 1 << 3 ))\n./x.sh', ['(())', './x.sh']],
     ['nested parentheses in an arithmetic command and expansion', 'if ((a * (b + c) > 0)); then echo $(( (1 + 2) * 3 )); fi', ['(())', 'echo $(())']],
     ['a heredoc delimiter with a dash, and the command after it', "cat <<'END-X'\n$(./x.sh)\nEND-X\n./y.sh", ["cat <<'END-X'", './y.sh']],
