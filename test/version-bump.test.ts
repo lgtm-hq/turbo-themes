@@ -9,12 +9,10 @@
  */
 import { describe, expect, it } from 'vitest';
 
-// version-bump.mjs is a plain Node ESM script; Vitest runs in Node so the
-// import is straightforward. The module only calls main() when import.meta.url
-// matches process.argv[1], so importing it here has no side-effects.
+// version-bump.mjs is a plain Node ESM module with no side effects on import.
 const {
   generateChangelogEntry,
-  determineBumpType,
+  insertChangelogEntry,
   formatChangelogDescription,
   isChangelogInternalScope,
   isChangelogInternalType,
@@ -41,7 +39,7 @@ describe('generateChangelogEntry – changelog section bucketing', () => {
       '"%s" commit appears under Fixed',
       (type) => {
         const commits = [fakeCommit(type, 'resolve null pointer')];
-        const entry = generateChangelogEntry(commits, '1.0.1', 'patch');
+        const entry = generateChangelogEntry(commits, '1.0.1');
         expect(entry).toContain('### 🐛 Fixed');
         expect(entry).toContain('- Resolve null pointer');
         expect(entry).not.toContain('### 🔧 Changed');
@@ -55,7 +53,7 @@ describe('generateChangelogEntry – changelog section bucketing', () => {
       '"%s" commit appears under Changed, not Fixed',
       (type) => {
         const commits = [fakeCommit(type, `update ${type} thing`)];
-        const entry = generateChangelogEntry(commits, '1.0.1', 'patch');
+        const entry = generateChangelogEntry(commits, '1.0.1');
         expect(entry).toContain('### 🔧 Changed');
         expect(entry).toContain(`- Update ${type} thing`);
         expect(entry).not.toContain('### 🐛 Fixed');
@@ -68,7 +66,7 @@ describe('generateChangelogEntry – changelog section bucketing', () => {
       const commits = [
         fakeCommit('docs', 'add AGENTS.md with Cursor Cloud dev environment instructions (#542)'),
       ];
-      const entry = generateChangelogEntry(commits, '0.22.1', 'patch');
+      const entry = generateChangelogEntry(commits, '0.22.1');
 
       expect(entry).not.toContain('### 🐛 Fixed');
       expect(entry).not.toContain('### 🔧 Changed');
@@ -82,7 +80,7 @@ describe('generateChangelogEntry – changelog section bucketing', () => {
   describe('feat types → ### ✨ Added', () => {
     it.each(['feat', 'feature'] as const)('"%s" commit appears under Added', (type) => {
       const commits = [fakeCommit(type, 'add dark mode toggle')];
-      const entry = generateChangelogEntry(commits, '1.1.0', 'minor');
+      const entry = generateChangelogEntry(commits, '1.1.0');
       expect(entry).toContain('### ✨ Added');
       expect(entry).toContain('- Add dark mode toggle');
       expect(entry).not.toContain('### 🐛 Fixed');
@@ -98,7 +96,7 @@ describe('generateChangelogEntry – changelog section bucketing', () => {
           fakeCommit(type, 'update workflow'),
           fakeCommit('fix', 'real fix'), // included so the entry is non-empty (ignored types produce no output)
         ];
-        const entry = generateChangelogEntry(commits, '1.0.1', 'patch');
+        const entry = generateChangelogEntry(commits, '1.0.1');
         expect(entry).not.toContain('update workflow');
         expect(entry).not.toContain('Update workflow');
       },
@@ -113,7 +111,7 @@ describe('generateChangelogEntry – changelog section bucketing', () => {
           fakeCommit('fix', 'address greptile findings', scope),
           fakeCommit('fix', 'resolve token lookup', 'core'),
         ];
-        const entry = generateChangelogEntry(commits, '1.0.1', 'patch');
+        const entry = generateChangelogEntry(commits, '1.0.1');
 
         expect(entry).toContain('### 🐛 Fixed');
         expect(entry).toContain('- Resolve token lookup');
@@ -132,7 +130,7 @@ describe('generateChangelogEntry – changelog section bucketing', () => {
           fakeCommit('feat', 'wire release workflow', scope),
           fakeCommit('feat', 'add theme export'),
         ];
-        const entry = generateChangelogEntry(commits, '1.1.0', 'minor');
+        const entry = generateChangelogEntry(commits, '1.1.0');
 
         expect(entry).toContain('### ✨ Added');
         expect(entry).toContain('- Add theme export');
@@ -150,7 +148,7 @@ describe('generateChangelogEntry – changelog section bucketing', () => {
           fakeCommit('chore', 'tweak pipeline cache', scope),
           fakeCommit('style', 'format README'),
         ];
-        const entry = generateChangelogEntry(commits, '1.0.1', 'patch');
+        const entry = generateChangelogEntry(commits, '1.0.1');
 
         expect(entry).toContain('### 🔧 Changed');
         expect(entry).toContain('- Format README');
@@ -166,7 +164,7 @@ describe('generateChangelogEntry – changelog section bucketing', () => {
         fakeCommit('fix', 'uppercase scope noise', 'CI'),
         fakeCommit('fix', 'real consumer fix'),
       ];
-      const entry = generateChangelogEntry(commits, '1.0.1', 'patch');
+      const entry = generateChangelogEntry(commits, '1.0.1');
       expect(entry).toContain('- Real consumer fix');
       expect(entry).toContain('### 🤖 Internal');
       expect(entry).toContain('- Uppercase scope noise');
@@ -174,7 +172,7 @@ describe('generateChangelogEntry – changelog section bucketing', () => {
 
     it('non-internal scopes still appear in the correct section', () => {
       const commits = [fakeCommit('fix', 'resolve token lookup', 'core')];
-      const entry = generateChangelogEntry(commits, '1.0.1', 'patch');
+      const entry = generateChangelogEntry(commits, '1.0.1');
       expect(entry).toContain('### 🐛 Fixed');
       expect(entry).toContain('- Resolve token lookup');
       expect(entry).not.toContain('### 🤖 Internal');
@@ -186,7 +184,7 @@ describe('generateChangelogEntry – changelog section bucketing', () => {
       const commits = [
         fakeCommit('fix', 'BREAKING CHANGE drop Node 16 support', 'ci'),
       ];
-      const entry = generateChangelogEntry(commits, '2.0.0', 'major');
+      const entry = generateChangelogEntry(commits, '2.0.0');
 
       expect(entry).toContain('### ⚠️ BREAKING CHANGES');
       expect(entry).toContain('- BREAKING CHANGE drop Node 16 support');
@@ -198,19 +196,18 @@ describe('generateChangelogEntry – changelog section bucketing', () => {
       const commits = [
         fakeCommit('fix', 'drop Node 16 support', 'ci', { breakingMarker: true }),
       ];
-      const entry = generateChangelogEntry(commits, '2.0.0', 'major');
+      const entry = generateChangelogEntry(commits, '2.0.0');
 
       expect(entry).toContain('### ⚠️ BREAKING CHANGES');
       expect(entry).toContain('- Drop Node 16 support');
       expect(entry).not.toContain('### 🤖 Internal');
     });
 
-    it('feat(build)!: still bumps major and documents the break', () => {
+    it('feat(build)!: documents the break', () => {
       const commits = [
         fakeCommit('feat', 'remove legacy build pipeline', 'build', { breakingMarker: true }),
       ];
-      expect(determineBumpType(commits)).toBe('major');
-      const entry = generateChangelogEntry(commits, '2.0.0', 'major');
+      const entry = generateChangelogEntry(commits, '2.0.0');
       expect(entry).toContain('### ⚠️ BREAKING CHANGES');
       expect(entry).toContain('- Remove legacy build pipeline');
       expect(entry).not.toContain('### 🤖 Internal');
@@ -220,14 +217,14 @@ describe('generateChangelogEntry – changelog section bucketing', () => {
   describe('issue #581: human-readable changelog descriptions', () => {
     it('capitalizes the first character of each entry', () => {
       const commits = [fakeCommit('fix', 'bucket docs under Changed (#570)')];
-      const entry = generateChangelogEntry(commits, '1.0.1', 'patch');
+      const entry = generateChangelogEntry(commits, '1.0.1');
       expect(entry).toContain('- Bucket docs under Changed (#570)');
       expect(entry).not.toContain('- bucket docs under Changed (#570)');
     });
 
     it('preserves trailing PR refs from the commit message', () => {
       const commits = [fakeCommit('feat', 'add dark mode toggle (#580)')];
-      const entry = generateChangelogEntry(commits, '1.1.0', 'minor');
+      const entry = generateChangelogEntry(commits, '1.1.0');
       expect(entry).toContain('- Add dark mode toggle (#580)');
     });
 
@@ -249,7 +246,7 @@ describe('generateChangelogEntry – changelog section bucketing', () => {
         fakeCommit('ci', 'add lint job'), // ignored type
         fakeCommit('fix', 'address greptile P2 findings', 'ci'), // Internal scope
       ];
-      const entry = generateChangelogEntry(commits, '1.1.1', 'minor');
+      const entry = generateChangelogEntry(commits, '1.1.1');
 
       expect(entry).toContain('### ✨ Added');
       expect(entry).toContain('- Add theme export');
@@ -273,7 +270,7 @@ describe('generateChangelogEntry – changelog section bucketing', () => {
   describe('scoped commits', () => {
     it('docs(site) commit goes to Internal, not Changed/Fixed (#718)', () => {
       const commits = [fakeCommit('docs', 'add API reference', 'site')];
-      const entry = generateChangelogEntry(commits, '1.0.1', 'patch');
+      const entry = generateChangelogEntry(commits, '1.0.1');
       expect(entry).toContain('### 🤖 Internal');
       expect(entry).toContain('- Add API reference');
       expect(entry).not.toContain('### 🔧 Changed');
@@ -282,7 +279,7 @@ describe('generateChangelogEntry – changelog section bucketing', () => {
 
     it('fix(core) commit goes to Fixed', () => {
       const commits = [fakeCommit('fix', 'resolve token lookup', 'core')];
-      const entry = generateChangelogEntry(commits, '1.0.1', 'patch');
+      const entry = generateChangelogEntry(commits, '1.0.1');
       expect(entry).toContain('### 🐛 Fixed');
       expect(entry).not.toContain('### 🔧 Changed');
     });
@@ -339,50 +336,6 @@ describe('parseCommit – breaking marker', () => {
   });
 });
 
-describe('determineBumpType – patchTypes still trigger patch bump', () => {
-  it.each(['docs', 'style', 'refactor', 'perf', 'test', 'chore'] as const)(
-    '"%s" commit triggers a patch bump',
-    (type) => {
-      const commits = [fakeCommit(type, 'some change')];
-      const bumpType = determineBumpType(commits);
-      expect(bumpType).toBe('patch');
-    },
-  );
-
-  it.each(['fix', 'bugfix', 'patch'] as const)(
-    '"%s" commit triggers a patch bump',
-    (type) => {
-      const commits = [fakeCommit(type, 'some fix')];
-      const bumpType = determineBumpType(commits);
-      expect(bumpType).toBe('patch');
-    },
-  );
-
-  describe('issue #581: scoped ci/build commits still trigger release bumps', () => {
-    it('fix(ci) still triggers a patch bump', () => {
-      const commits = [fakeCommit('fix', 'address greptile findings', 'ci')];
-      expect(determineBumpType(commits)).toBe('patch');
-    });
-
-    it('feat(build) still triggers a minor bump', () => {
-      const commits = [fakeCommit('feat', 'add build cache', 'build')];
-      expect(determineBumpType(commits)).toBe('minor');
-    });
-
-    it('type ci (not scope) still does not trigger a bump', () => {
-      const commits = [fakeCommit('ci', 'update workflow')];
-      expect(determineBumpType(commits)).toBeNull();
-    });
-
-    it('fix(ci)!: triggers a major bump', () => {
-      const commits = [
-        fakeCommit('fix', 'drop Node 16 support', 'ci', { breakingMarker: true }),
-      ];
-      expect(determineBumpType(commits)).toBe('major');
-    });
-  });
-});
-
 describe('changelog wrapping and emphasis escaping', () => {
   it('wraps long bullets with a two-space hanging indent at 88 columns', () => {
     const commits = [
@@ -391,7 +344,7 @@ describe('changelog wrapping and emphasis escaping', () => {
         'Bump browserslist and postcss-selector-parser in examples/tailwind for OSV advisories (#933)',
       ),
     ];
-    const entry = generateChangelogEntry(commits, '0.42.6', 'patch');
+    const entry = generateChangelogEntry(commits, '0.42.6');
     expect(entry).toContain(
       '- Bump browserslist and postcss-selector-parser in examples/tailwind for OSV advisories\n  (#933)',
     );
@@ -404,7 +357,7 @@ describe('changelog wrapping and emphasis escaping', () => {
     const longTitle =
       'refactor the generated theme pipeline so that every adapter, coverage shim, and catalog entry is produced from one audited source of truth without duplicating steps';
     const commits = [fakeCommit('fix', longTitle)];
-    const entry = generateChangelogEntry(commits, '1.0.1', 'patch');
+    const entry = generateChangelogEntry(commits, '1.0.1');
     for (const line of entry.split('\n')) {
       expect(line.length).toBeLessThanOrEqual(88);
     }
@@ -413,21 +366,41 @@ describe('changelog wrapping and emphasis escaping', () => {
 
   it('escapes bare emphasis markers from titles', () => {
     const commits = [fakeCommit('fix', 'handle a*b and c_d inputs')];
-    const entry = generateChangelogEntry(commits, '1.0.1', 'patch');
+    const entry = generateChangelogEntry(commits, '1.0.1');
     expect(entry).toContain('a\\*b');
     expect(entry).toContain('c\\_d');
   });
 
   it('leaves inline code spans untouched', () => {
     const commits = [fakeCommit('fix', 'support `foo_bar` flag')];
-    const entry = generateChangelogEntry(commits, '1.0.1', 'patch');
+    const entry = generateChangelogEntry(commits, '1.0.1');
     expect(entry).toContain('`foo_bar`');
   });
 
   it('does not double-escape an already-escaped marker', () => {
     const commits = [fakeCommit('fix', 'literal \\* stays escaped')];
-    const entry = generateChangelogEntry(commits, '1.0.1', 'patch');
+    const entry = generateChangelogEntry(commits, '1.0.1');
     expect(entry).toContain('\\*');
     expect(entry).not.toContain('\\\\*');
+  });
+});
+
+describe('insertChangelogEntry', () => {
+  const entry = generateChangelogEntry([fakeCommit('feat', 'add a theme')], '1.1.0', '2026-12-01');
+
+  it('dates the section with the given release date', () => {
+    expect(entry.startsWith('## [1.1.0] - 2026-12-01\n\n### ✨ Added\n\n- Add a theme\n')).toBe(true);
+  });
+
+  it('empties Unreleased and puts the section above the previous release', () => {
+    const previous = '## [1.0.0] - 2026-01-01\n\n- old\n';
+    const before = `# Changelog\n\n## [Unreleased]\n\n### Added\n\n- draft note\n\n${previous}`;
+    expect(insertChangelogEntry(before, entry)).toBe(
+      `# Changelog\n\n## [Unreleased]\n\n### Added\n\n- TBD\n\n${entry}${previous}`,
+    );
+  });
+
+  it('returns null without an Unreleased heading', () => {
+    expect(insertChangelogEntry('# Changelog\n\n## [1.0.0] - 2026-01-01\n', entry)).toBeNull();
   });
 });

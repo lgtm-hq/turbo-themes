@@ -1,0 +1,120 @@
+import { accessSync, constants, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { describe, expect, test } from 'vitest';
+import { render } from './helpers/gha-expression';
+import { lgtmCiPins } from './helpers/release-notifier';
+import { CALLER_FILE, hookAllowedPaths, loadVersionPrCaller, REUSABLE, ROOT } from './helpers/release-version-pr-caller';
+
+// Issue #1526: version PRs come from lgtm-ci's reusable-release-version-pr.yml.
+// What the reusable does with these inputs (live-tip computation, own-PR
+// identification, the tokenless hook job, path and size checks, failure
+// issues) is lgtm-ci's and tested there; these tests pin the caller settings
+// this repository chose and that the maintainer approved.
+
+const caller = loadVersionPrCaller();
+const [job] = caller.jobs;
+const inputs = job.with;
+const EXACT = /^\d+\.\d+\.\d+$/;
+
+function pushContext(eventName: string): Record<string, unknown> {
+  return { github: { event_name: eventName, ref: 'refs/heads/main', repository: 'lgtm-hq/turbo-themes' } };
+}
+
+describe(`${CALLER_FILE} (issue #1526)`, () => {
+  test('is one job that only calls the reusable, and the only caller of it', () => {
+    expect(caller.jobs.map((j) => j.id)).toEqual(['version-pr']);
+    const workflows = readdirSync(join(ROOT, '.github/workflows')).filter((f) => /\.ya?ml$/.test(f));
+    const callers = workflows.filter((f) => readFileSync(join(ROOT, '.github/workflows', f), 'utf8').includes(REUSABLE));
+    expect(callers).toEqual([CALLER_FILE.split('/').pop()]);
+  });
+
+  test('uses the repository-wide lgtm-ci pin with its exact version comment', () => {
+    const pins = lgtmCiPins();
+    expect(pins.size).toBe(1);
+    const [pin] = [...pins];
+    expect(job.uses).toBe(`${REUSABLE}@${pin.split(' ')[0]}`);
+    expect(caller.raw).toContain(`${REUSABLE}@${pin}`);
+  });
+
+  test('keeps the triggers of the old workflow: pushes to main and manual runs', () => {
+    expect(caller.on).toEqual({ push: { branches: ['main'] }, workflow_dispatch: null });
+  });
+
+  test('serialises every run in one group without cancelling a pending one', () => {
+    const groups = ['push', 'workflow_dispatch'].map((event) => render(caller.concurrency.group, pushContext(event)));
+    expect(new Set(groups).size).toBe(1);
+    expect(caller.concurrency['cancel-in-progress']).toBe(false);
+  });
+
+  test('grants nothing at workflow level and exactly what the reusable requests', () => {
+    expect(caller.permissions).toEqual({});
+    // prepare: contents/pull-requests read; version-update-hook: contents
+    // read; version-pr: contents/pull-requests write; report-release-failure:
+    // actions read, issues write. A job cannot get more than the caller grants.
+    expect(job.permissions).toEqual({
+      actions: 'read',
+      contents: 'write',
+      issues: 'write',
+      'pull-requests': 'write',
+    });
+  });
+
+  test('passes the release App by name, nothing inherited', () => {
+    expect(job.secrets).toEqual({
+      RELEASE_APP_ID: '${{ secrets.RELEASE_APP_ID }}',
+      RELEASE_APP_PRIVATE_KEY: '${{ secrets.RELEASE_APP_PRIVATE_KEY }}',
+    });
+  });
+
+  test('sets only the decided inputs; release rules, labels, branch and egress stay shared defaults', () => {
+    expect(Object.keys(inputs).sort()).toEqual(
+      [
+        'auto-merge',
+        'changelog',
+        'egress-policy',
+        'hook-allowed-endpoints',
+        'hook-allowed-paths',
+        'hook-bun-version-file',
+        'hook-node-version',
+        'version-update-script',
+      ].sort(),
+    );
+    // The hook writes the changelog in this repository's format.
+    expect(inputs.changelog).toBe(false);
+    // Off, as in py-lintro, until lgtm-ci holds auto-merge off after a
+    // failed or cancelled run.
+    expect(inputs['auto-merge']).toBe(false);
+    expect(inputs['egress-policy']).toBe('block');
+  });
+
+  test('adds the npm registry to the tokenless hook job only', () => {
+    // allowed-endpoints would reach the token-holding jobs too.
+    expect(inputs).not.toHaveProperty('allowed-endpoints');
+    expect(inputs['hook-allowed-endpoints']).toBe('registry.npmjs.org:443');
+  });
+
+  test('installs exact toolchain versions in the hook job', () => {
+    const manifest = JSON.parse(readFileSync(join(ROOT, String(inputs['hook-bun-version-file'])), 'utf8')) as {
+      packageManager: string;
+    };
+    expect(manifest.packageManager).toMatch(/^bun@\d+\.\d+\.\d+$/);
+    expect(String(inputs['hook-node-version'])).toMatch(EXACT);
+  });
+
+  test('runs an executable hook script from this repository', () => {
+    const script = String(inputs['version-update-script']);
+    expect(script.startsWith('scripts/ci/')).toBe(true);
+    expect(() => accessSync(join(ROOT, script), constants.X_OK)).not.toThrow();
+  });
+
+  test('lists each path the hook may change once, as a tracked file outside .github', () => {
+    const paths = hookAllowedPaths(caller);
+    expect(paths).toEqual([...new Set(paths)].sort());
+    const tracked = execFileSync('git', ['ls-files', '--', ...paths], { cwd: ROOT, encoding: 'utf8' })
+      .split('\n')
+      .filter(Boolean);
+    expect(tracked.sort()).toEqual(paths);
+    expect(paths.filter((p) => p.startsWith('.github/'))).toEqual([]);
+  });
+});

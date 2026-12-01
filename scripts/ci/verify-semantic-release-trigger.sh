@@ -238,11 +238,12 @@ fi
 # SEMANTIC RELEASE ANALYSIS
 # ============================================================================
 
-# Release rules aligned with scripts/ci/version-bump.mjs (the release pipeline's
-# single source of truth): feat -> minor; fix/bugfix/patch/docs/style/refactor/
-# perf/test/chore -> patch; BREAKING CHANGE -> major; ci/build/release ignored.
+# Release rules of lgtm-ci's reusable-release-version-pr.yml defaults, which
+# release-version-pr.yml uses (#1526): feat/feature -> minor; fix/bugfix/hotfix
+# -> patch; a breaking change is capped at minor (max-bump default); every
+# other type releases nothing.
 
-RELEASE_TYPES="feat|fix|bugfix|patch|docs|style|refactor|perf|test|chore"
+RELEASE_TYPES="feat|feature|fix|bugfix|hotfix"
 BREAKING_PATTERN="BREAKING CHANGE"
 
 WILL_RELEASE=false
@@ -258,7 +259,7 @@ while IFS= read -r commit_msg; do
     continue
   fi
 
-  # Skip release bump commits (excluded via ignorePatterns in version-bump.mjs)
+  # Skip release bump commits (the reusable's skip pattern)
   if [[ "$commit_msg" =~ ^chore\(release\): ]]; then
     echo "⏭️  Skipping release commit: $commit_msg"
     continue
@@ -268,7 +269,7 @@ while IFS= read -r commit_msg; do
   if [[ "$commit_msg" =~ $BREAKING_PATTERN ]]; then
     echo "🚨 Breaking change detected: $commit_msg"
     WILL_RELEASE=true
-    RELEASE_TYPE="major"
+    RELEASE_TYPE="minor (breaking change, capped at minor)"
     break
   fi
 

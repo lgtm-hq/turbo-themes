@@ -22,8 +22,9 @@ export const Notifier = {
 } as const;
 export type Notifier = (typeof Notifier)[keyof typeof Notifier];
 
+// release-version-pr.yml is not a lane here: lgtm-ci's version PR reusable
+// reports its own failures (#1526).
 export const LANES = [
-  { file: 'release-version-pr.yml', notifier: Notifier.Branch },
   { file: 'release-auto-tag.yml', notifier: Notifier.Branch },
   { file: 'release-publish-pr.yml', notifier: Notifier.Tag },
   { file: 'publish-npm.yml', notifier: Notifier.Tag },

@@ -218,34 +218,39 @@ from sibling workflows listed in the bundle manifest.
 **Triggers:** Push to main, Manual (workflow_dispatch) **Purpose:** Create a version
 bump PR with CHANGELOG updates
 
-**What it does:**
+**What it does:** calls lgtm-ci's `reusable-release-version-pr.yml` at the repository's
+lgtm-ci pin (#1526).
 
-- Triggered automatically on every push to main (or manually via workflow_dispatch)
-- Analyzes conventional commits since last tag to determine version bump
-- Revalidates `main`, tags and open version PRs right before publishing, and skips
-  stale or already-shipped versions (#1227, see `docs/RELEASE-TRAIN.md`)
-- Creates a PR with:
-  - Updated package.json version
-  - Generated/updated CHANGELOG.md with categorized changes
-  - Detailed PR description with commit analysis
+- Triggered automatically on every push to main (or manually via workflow_dispatch);
+  every run computes on the tip of `main` and the tags as they are when it starts
+- Releases only for features and fixes: `feat:` → minor, `fix:` → patch, a breaking
+  change → minor (the shared cap). `docs:`, `style:`, `refactor:`, `perf:`, `test:`,
+  `chore:`, `ci:` and `build:` release nothing and ship with the next release; a
+  docs-only README change reaches npm and PyPI that way
+- Runs `scripts/ci/release-version-update-hook.sh` in a job with no secrets and no token
+  (Bun from `package.json`, Node 26, `registry.npmjs.org` as its only extra host); the
+  reusable accepts only changes to the files in `hook-allowed-paths`
+- Opens the PR from `release/v<version>` with label `release-bump`, requests the code
+  owner's review, leaves auto-merge off, and reports its own failures in a
+  `release automation failed` issue
 
-**Optimization:** Skips quality gates and build checks (trust-and-skip pattern)
+**Permissions:** `actions: read`, `contents: write`, `issues: write`,
+`pull-requests: write` on the calling job, the union of what the reusable's jobs request;
+none at workflow level.
 
-**Conventional Commits Analysis:**
-
-- `feat:` → minor version bump
-- `fix:` → patch version bump
-- `BREAKING CHANGE` → major version bump
-- `docs:`, `style:`, `refactor:`, `perf:`, `test:`, `chore:` → patch version bump
+**Recovery:** outcomes and recovery are those of lgtm-ci's `docs/workflow-contract.md`
+("Live release state, duplicate-PR guard and recovery"). A red run after `main` moved
+during the build, or after a failed push, needs **"Re-run all jobs"** ("Re-run failed
+jobs" reuses the old base). The workflow's own open PR for another version stops the run
+red: close that PR, then re-run all jobs. Version PRs must be squash-merged. Details in
+`docs/RELEASE-TRAIN.md`.
 
 **Use case:** Creates version bump PR for review and approval before tag creation
 
-**Failure issue (#1344):** `notify-failure` calls lgtm-ci
-`reusable-main-failure-notifier.yml` when `version-pr` failed or timed out on
-`main`, and files or comments on one issue per branch
-(`main-workflow-failure:release-version-pr:main`). It never closes it. Delete the job
-at the cutover to lgtm-ci's `reusable-release-version-pr.yml` (#1526), which has its
-own failure reporting. See `docs/RELEASE-TRAIN.md`, "Release failure issues".
+**Failure issue (#1344):** no `notify-failure` job since the cutover (#1526): the
+reusable's own `report-release-failure` job files or comments on one issue per branch
+when one of its jobs failed (not on a timeout or cancellation). See
+`docs/RELEASE-TRAIN.md`, "Release failure issues".
 
 #### release-auto-tag.yml
 

@@ -145,7 +145,7 @@ describe(`${FILE}: SBOM upload (issue #1342)`, () => {
     const callers = files.filter((f) => readFileSync(join(WORKFLOWS, f), 'utf8').includes(UPLOADER));
     expect(callers).toEqual([FILE]);
     expect(upload.uses).toBe(`${UPLOADER}@${PIN}`);
-    expect(raw).toContain(`${UPLOADER}@968daa8e7407e9350fa58aebe35bce420f26356a # v0.117.0`);
+    expect(raw).toContain(`${UPLOADER}@0c7211cbd5cb10a5187cce227b5421c824b08f6c # v0.118.0`);
   });
 
   test('uploads only after the release exists and the artifact passed both checks', () => {

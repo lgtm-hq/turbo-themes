@@ -234,6 +234,10 @@ Accepted limits, not enforced by the browser, the guard or the fixtures:
 ## Commits and PRs
 
 - Use conventional commits (e.g., `feat:`, `fix:`, `docs:`)
+- Only features (`feat:`) and fixes (`fix:`) produce a release. A merge that is only
+  `docs`, `chore`, `refactor`, `perf`, `style`, `test`, `ci` or `build` releases nothing
+  and ships with the next feature or fix release; that includes a docs-only change to
+  the README shown on npm or PyPI. See [docs/RELEASE-TRAIN.md](docs/RELEASE-TRAIN.md).
 - Include a clear description and link to issues
 - Ensure checks are green (lint, tests, typecheck if applicable)
 - Be respectful and follow the Code of Conduct
