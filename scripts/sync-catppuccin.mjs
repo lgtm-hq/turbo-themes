@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 /* SPDX-License-Identifier: MIT */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -134,7 +134,9 @@ function buildPackage() {
   };
 }
 
-const outPath = path.join(projectRoot, 'src', 'themes', 'packs', 'catppuccin.synced.ts');
+// Repository-relative, so the formatter launch below is a literal command.
+const OUT_FILE = 'src/themes/packs/catppuccin.synced.ts';
+const outPath = path.join(projectRoot, OUT_FILE);
 
 // Ensure output directory exists
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
@@ -185,7 +187,7 @@ export const catppuccinSynced: ThemePackage = ${formatObject(pkg)} as const;
 // skipping formatting commits differently-quoted output and breaks the
 // theme-sync determinism check (issue #651).
 fs.writeFileSync(outPath, rawContent, 'utf8');
-execSync(`bunx oxfmt --ignore-path=.gitignore "${outPath}"`, {
+execFileSync('bunx', ['oxfmt', '--ignore-path=.gitignore', OUT_FILE], {
   cwd: projectRoot,
   stdio: 'inherit',
 });

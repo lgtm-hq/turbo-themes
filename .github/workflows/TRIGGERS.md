@@ -235,9 +235,10 @@ lgtm-ci pin (#1526).
   rebuild the three `tokens.json` files and the JavaScript bundles; the reusable accepts
   only changes to the files in `hook-allowed-paths`
 - Opens the PR from `release/v<version>` with label `release-bump`, assigns the code
-  owner and requests their review, leaves auto-merge off, and reports its own failures
-  in a
+  owner and requests their review, and reports its own failures in a
   `release automation failed` issue
+- Auto-merge stays off (`auto-merge: false`, as in py-lintro): the reusable turns it off
+  after a failed run, but not after a cancelled or timed-out one
 
 **Permissions:** `actions: read`, `contents: write`, `issues: write`,
 `pull-requests: write` on the calling job, the union of what the reusable's jobs request;

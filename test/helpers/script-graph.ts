@@ -1,30 +1,34 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, extname, join, relative, resolve } from 'node:path';
+import { dirname, extname, join, relative, resolve, sep } from 'node:path';
+import { moduleLaunches } from './module-launches';
 
 /**
  * Everything a shell command line runs from this repository, as text to
  * inspect: the command strings, package.json scripts reached through
- * `<package manager> run` (following `cd`), and every local file the
- * commands name (scripts, configs), with the relative modules those import
- * and the shell files they source.
+ * `<package manager> run` (following `cd`), every local file the commands
+ * name (scripts, configs), the relative modules those import, the shell
+ * files they source, the command lines of reached shell scripts, and the
+ * processes reached JavaScript modules launch (./module-launches.ts).
  *
- * It fails closed on shell command lines and package.json scripts: a part
- * led by a runner (`bun`, `node`, `npm`, `./x.sh`, ...) that is neither a
- * known script, a local file nor `bun install` throws. Commands a reached
- * JavaScript module spawns itself (execSync and the like) are not walked;
- * callers scan the text of every reached file, which includes those
- * command strings.
+ * It fails closed: a part led by a runner (`bun`, `node`, `npm`, `./x.sh`,
+ * ...) that is neither a known script, a local file, `bun install` nor a
+ * declared dependency's binary throws, and so does any import, source or
+ * process launch it cannot resolve.
  */
 export interface ScriptGraph {
   /** Command strings, with the directory they run in. */
   commands: { cwd: string; command: string }[];
   /** Absolute paths of local files the commands run or load. */
   files: string[];
+  /** Processes reached modules launch, as `<file>:<line>` and the command. */
+  launches: { at: string; cwd: string; command: string }[];
 }
 
 const RUNNERS = new Set(['bun', 'bunx', 'node', 'npm', 'npx', 'pnpm', 'yarn', 'uv', 'uvx', 'bash', 'sh', 'deno']);
 const PACKAGE_MANAGERS = new Set(['bun', 'npm', 'pnpm', 'yarn']);
+const PACKAGE_EXECUTORS = new Set(['bunx', 'npx']);
 const LOCAL_FILE = /^[\w./-]+\.(?:sh|mjs|cjs|js|ts|mts)$/;
+const SCRIPT_MODULE = /\.(?:mjs|cjs|js|ts|mts)$/;
 // Static imports and re-exports at the start of a statement (`... from '...'`,
 // not text inside strings that happens to contain it), side-effect imports,
 // and dynamic import/require.
@@ -33,10 +37,28 @@ const MODULE_IMPORT =
 const SHELL_SOURCE = /^\s*(?:source|\.)\s+["']?([\w./${}-]+)["']?/gm;
 const MODULE_SUFFIXES = ['', '.mjs', '.js', '.ts', '.cjs', '.mts', '/index.mjs', '/index.js', '/index.ts'];
 
+function readJson(path: string): Record<string, unknown> {
+  return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+}
+
 function scriptsOf(dir: string): Record<string, string> {
   const manifest = join(dir, 'package.json');
   if (!existsSync(manifest)) throw new Error(`no package.json in ${dir}`);
-  return (JSON.parse(readFileSync(manifest, 'utf8')) as { scripts?: Record<string, string> }).scripts ?? {};
+  return (readJson(manifest).scripts as Record<string, string> | undefined) ?? {};
+}
+
+/** Whether a package.json from `dir` up to `root` declares `name` as a dependency. */
+function declaresDependency(root: string, dir: string, name: string): boolean {
+  for (let here = dir; ; here = dirname(here)) {
+    const manifest = join(here, 'package.json');
+    if (existsSync(manifest)) {
+      const json = readJson(manifest);
+      if (['dependencies', 'devDependencies'].some((key) => name in ((json[key] as object | undefined) ?? {}))) {
+        return true;
+      }
+    }
+    if (here === root || !here.startsWith(root)) return false;
+  }
 }
 
 function isFile(path: string): boolean {
@@ -49,31 +71,47 @@ export function startsWithRunner(line: string): boolean {
   return RUNNERS.has(first) || first.startsWith('./');
 }
 
-/** Adds a file and, recursively, the local modules it imports or sources. */
-function addFile(path: string, files: Set<string>): void {
-  if (files.has(path)) return;
-  files.add(path);
-  const text = readFileSync(path, 'utf8');
-  const shell = extname(path) === '.sh';
-  for (const match of text.matchAll(shell ? SHELL_SOURCE : MODULE_IMPORT)) {
-    const specifier = match[1] ?? match[2] ?? match[3];
-    const base = resolve(dirname(path), specifier);
-    // TypeScript resolves an import of `x.js` to `x.ts` as well.
-    const typescript = base.endsWith('.js') ? [base.replace(/\.js$/, '.ts')] : [];
-    const target = [...MODULE_SUFFIXES.map((suffix) => base + suffix), ...typescript].find(isFile);
-    if (target) addFile(target, files);
-    else if (!specifier.includes('$')) throw new Error(`${path}: cannot resolve ${specifier}`);
-  }
-}
-
 /** Walks `commandLine`, run in `cwd` (inside `root`), through every script it reaches. */
 export function scriptGraph(root: string, cwd: string, commandLine: string): ScriptGraph {
   const commands: ScriptGraph['commands'] = [];
+  const launches: ScriptGraph['launches'] = [];
   const files = new Set<string>();
   const visited = new Set<string>();
+  const where = (dir: string): string => relative(root, dir) || '.';
+
+  // `here` is the working directory of the process that loads the file.
+  const addFile = (path: string, here: string): void => {
+    const key = `${here}#${path}`;
+    if (visited.has(key)) return;
+    visited.add(key);
+    files.add(path);
+    const text = readFileSync(path, 'utf8');
+    const shell = extname(path) === '.sh';
+    for (const match of text.matchAll(shell ? SHELL_SOURCE : MODULE_IMPORT)) {
+      const specifier = match[1] ?? match[2] ?? match[3];
+      const base = resolve(dirname(path), specifier);
+      // TypeScript resolves an import of `x.js` to `x.ts` as well.
+      const typescript = base.endsWith('.js') ? [base.replace(/\.js$/, '.ts')] : [];
+      const target = [...MODULE_SUFFIXES.map((suffix) => base + suffix), ...typescript].find(isFile);
+      if (target) addFile(target, here);
+      else if (!specifier.includes('$')) throw new Error(`${path}: cannot resolve ${specifier}`);
+    }
+    if (shell) {
+      text.split('\n').map((line) => line.trim()).filter(startsWithRunner).forEach((line) => walk(here, line));
+    } else if (SCRIPT_MODULE.test(path)) {
+      for (const launch of moduleLaunches(path, text)) {
+        const dir = launch.cwd ?? here;
+        if (dir !== root && !dir.startsWith(root + sep)) {
+          throw new Error(`${path}:${launch.line}: launches in ${dir}, outside the repository`);
+        }
+        launches.push({ at: `${relative(root, path)}:${launch.line}`, cwd: where(dir), command: launch.command });
+        walk(dir, launch.command);
+      }
+    }
+  };
 
   const walk = (dir: string, line: string): void => {
-    commands.push({ cwd: relative(root, dir) || '.', command: line });
+    commands.push({ cwd: where(dir), command: line });
     let here = dir;
     for (const part of line.split(/&&|\|\||;|\|/).map((p) => p.trim())) {
       const words = part.split(/\s+/).filter((w) => w !== '' && !/^\w+=/.test(w));
@@ -83,7 +121,7 @@ export function scriptGraph(root: string, cwd: string, commandLine: string): Scr
         continue;
       }
       if (PACKAGE_MANAGERS.has(words[0]) && words[1] === 'run' && words[2]) {
-        const key = `${here}#${words[2]}`;
+        const key = `${here}#run#${words[2]}`;
         if (visited.has(key)) continue;
         visited.add(key);
         const script = scriptsOf(here)[words[2]];
@@ -92,14 +130,17 @@ export function scriptGraph(root: string, cwd: string, commandLine: string): Scr
         continue;
       }
       const local = words.filter((word) => LOCAL_FILE.test(word) && isFile(resolve(here, word)));
-      local.forEach((word) => addFile(resolve(here, word), files));
+      local.forEach((word) => addFile(resolve(here, word), here));
       const isInstall = words[0] === 'bun' && words[1] === 'install';
-      if (startsWithRunner(words.join(' ')) && local.length === 0 && !isInstall) {
-        throw new Error(`cannot analyse "${part}" in ${relative(root, here) || '.'}`);
+      // `bunx <bin>` of a declared dependency runs that package, not repository code.
+      const isDependencyBinary =
+        PACKAGE_EXECUTORS.has(words[0]) && words[1] !== undefined && declaresDependency(root, here, words[1]);
+      if (startsWithRunner(words.join(' ')) && local.length === 0 && !isInstall && !isDependencyBinary) {
+        throw new Error(`cannot analyse "${part}" in ${where(here)}`);
       }
     }
   };
 
   walk(cwd, commandLine);
-  return { commands, files: [...files].sort() };
+  return { commands, files: [...files].sort(), launches };
 }

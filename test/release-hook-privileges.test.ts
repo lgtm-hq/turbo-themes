@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { loadVersionPrCaller, ROOT } from './helpers/release-version-pr-caller';
-import { scriptGraph, startsWithRunner } from './helpers/script-graph';
+import { scriptGraph } from './helpers/script-graph';
 
 // Issue #1526 / lgtm-hq/lgtm-ci#1770: lgtm-ci is turning on harden-runner's
 // disable-sudo-and-containers for the version-update hook job. The hook and every
@@ -13,40 +13,42 @@ import { scriptGraph, startsWithRunner } from './helpers/script-graph';
 const FORBIDDEN = /\b(?:sudo|docker|podman|nerdctl|buildah)\b/i;
 const HOOK = String(loadVersionPrCaller().jobs[0].with['version-update-script']);
 
-/**
- * The command lines the hook runs: every line led by a runner or a local
- * executable. The hook's own text is scanned as a whole besides.
- */
-function hookCommandLines(text: string): string[] {
-  return text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(startsWithRunner);
+/** Everything the hook runs, walked from the hook as the reusable starts it. */
+function hookGraph(root: string, hook: string) {
+  return scriptGraph(root, root, `./${hook}`);
 }
 
-function offenders(root: string, hookPath: string): string[] {
-  const hookText = readFileSync(hookPath, 'utf8');
-  const found = FORBIDDEN.test(hookText) ? [relative(root, hookPath)] : [];
-  for (const line of hookCommandLines(hookText)) {
-    const graph = scriptGraph(root, root, line);
-    found.push(...graph.commands.filter((c) => FORBIDDEN.test(c.command)).map((c) => `${c.cwd}: ${c.command}`));
-    found.push(...graph.files.filter((f) => FORBIDDEN.test(readFileSync(f, 'utf8'))).map((f) => relative(root, f)));
-  }
-  return found;
+function offenders(root: string, hook: string): string[] {
+  const graph = hookGraph(root, hook);
+  return [
+    ...graph.commands.filter((c) => FORBIDDEN.test(c.command)).map((c) => `${c.cwd}: ${c.command}`),
+    ...graph.files.filter((f) => FORBIDDEN.test(readFileSync(f, 'utf8'))).map((f) => relative(root, f)),
+  ];
 }
 
 describe('the version-update hook needs no sudo and no containers', () => {
+  const graph = hookGraph(ROOT, HOOK);
+
   test('neither the hook nor anything it runs mentions sudo or a container runtime', () => {
-    expect(offenders(ROOT, join(ROOT, HOOK))).toEqual([]);
+    expect(offenders(ROOT, HOOK)).toEqual([]);
   });
 
-  test('the walk reaches the build scripts and the bundler config', () => {
-    const files = hookCommandLines(readFileSync(join(ROOT, HOOK), 'utf8'))
-      .flatMap((line) => scriptGraph(ROOT, ROOT, line).files)
-      .map((f) => relative(ROOT, f));
+  test('the walk reaches the hook, the build scripts and the bundler config', () => {
+    const files = graph.files.map((f) => relative(ROOT, f));
+    expect(files).toContain(HOOK);
     expect(files).toContain('scripts/prepare-style-dictionary.mjs');
     expect(files).toContain('vite.js.config.js');
     expect(files).toContain('scripts/utils/validation.mjs');
+  });
+
+  test('every process a reached module launches is resolved and walked', () => {
+    // scriptGraph throws on any launch it cannot resolve; here each one it
+    // resolved must also have been walked as a command line.
+    expect(graph.launches.length).toBeGreaterThan(0);
+    for (const launch of graph.launches) {
+      expect(graph.commands, launch.at).toContainEqual({ cwd: launch.cwd, command: launch.command });
+    }
+    expect(graph.launches.map((l) => l.command)).toContain('bun run build:core');
   });
 });
 
@@ -143,7 +145,7 @@ describe('scriptGraph', () => {
   test('walks every runner-led line of a hook, not only bun and node', () => {
     write('tools/check.sh', '#!/usr/bin/env bash\nsudo true\n');
     write('hook.sh', '#!/usr/bin/env bash\n./tools/check.sh\nbun run build\n');
-    expect(offenders(root, join(root, 'hook.sh'))).toEqual(['tools/check.sh']);
+    expect(offenders(root, 'hook.sh')).toEqual(['tools/check.sh']);
   });
 
   test.each([
@@ -153,10 +155,54 @@ describe('scriptGraph', () => {
     ['a sub-package config', 'pkg/vite.config.js', '// spawns podman\n'],
   ])('reports sudo or a container runtime in %s', (_, path, text) => {
     write(path, text);
-    expect(offenders(root, join(root, 'hook.sh'))).not.toEqual([]);
+    expect(offenders(root, 'hook.sh')).not.toEqual([]);
+  });
+
+  describe('processes a reached module launches', () => {
+    const LAUNCHER = "import { execSync } from 'node:child_process';\n";
+
+    test('follows a helper script an imported module runs, and reports sudo in it (review M3)', () => {
+      write('tools/lib/b.mjs', `${LAUNCHER}execSync('./tools/m3-helper.sh');\nexport const b = () => 1;\n`);
+      write('tools/m3-helper.sh', '#!/usr/bin/env bash\nsudo true\n');
+      expect(offenders(root, 'hook.sh')).toEqual(['tools/m3-helper.sh']);
+    });
+
+    test('refuses a command built at run time, naming the file and line', () => {
+      write('tools/lib/b.mjs', `${LAUNCHER}const name = process.argv[2];\nexecSync(\`bun run \${name}\`);\n`);
+      expect(() => offenders(root, 'hook.sh')).toThrow(/tools\/lib\/b\.mjs:3: execSync with a command that is not a literal/);
+    });
+
+    test('walks a launched command chain, cd included', () => {
+      write('tools/lib/b.mjs', `${LAUNCHER}execSync('bun run inner && cd pkg && bun run build');\n`);
+      const graph = scriptGraph(root, root, 'node tools/a.mjs');
+      expect(graph.launches).toEqual([
+        { at: 'tools/lib/b.mjs:2', cwd: '.', command: 'bun run inner && cd pkg && bun run build' },
+      ]);
+      expect(graph.commands).toContainEqual({ cwd: 'pkg', command: 'FOO=1 vite build --config vite.config.js' });
+    });
+
+    test('runs a launch in the cwd the module computes from its own location', () => {
+      write(
+        'tools/lib/b.mjs',
+        "import { execFileSync } from 'node:child_process';\nimport path from 'node:path';\n" +
+          "import { fileURLToPath } from 'node:url';\n" +
+          "const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');\n" +
+          "const SCRIPT = 'build';\n" +
+          "execFileSync('bun', ['run', SCRIPT], { cwd: path.join(projectRoot, 'pkg'), stdio: 'inherit' });\n",
+      );
+      const graph = scriptGraph(root, root, 'node tools/a.mjs');
+      expect(graph.launches).toEqual([{ at: 'tools/lib/b.mjs:6', cwd: 'pkg', command: 'bun run build' }]);
+      expect(graph.files.map((f) => relative(root, f))).toContain('pkg/vite.config.js');
+    });
+
+    test('allows bunx of a declared dependency and refuses an undeclared one', () => {
+      write('package.json', JSON.stringify({ devDependencies: { formatter: '1.0.0' }, scripts: {} }));
+      expect(scriptGraph(root, root, 'bunx formatter --write x').files).toEqual([]);
+      expect(() => scriptGraph(root, root, 'bunx stranger --write x')).toThrow('cannot analyse "bunx stranger --write x"');
+    });
   });
 
   test('reports nothing for a clean tree', () => {
-    expect(offenders(root, join(root, 'hook.sh'))).toEqual([]);
+    expect(offenders(root, 'hook.sh')).toEqual([]);
   });
 });

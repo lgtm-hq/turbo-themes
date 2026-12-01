@@ -101,8 +101,8 @@ describe(`${CALLER_FILE} (issue #1526)`, () => {
         'version-update-script',
       ].sort(),
     );
-    // Off, as in py-lintro, until lgtm-ci holds auto-merge off after a
-    // failed or cancelled run.
+    // Off, as in py-lintro: the reusable holds auto-merge off after a failed
+    // run, not after a cancelled or timed-out one.
     expect(inputs['auto-merge']).toBe(false);
     expect(inputs['egress-policy']).toBe('block');
   });

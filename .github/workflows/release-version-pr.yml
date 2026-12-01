@@ -46,9 +46,11 @@ jobs:
         "ruby": {"version-rb": "lib/turbo-themes/version.rb"},
         "swift": {"version-swift": "swift/Sources/TurboThemes/Version.swift"}}
       manifests: '{"VERSION":"raw"}'
-      # As py-lintro: off until lgtm-ci turns auto-merge off after a failed
-      # or cancelled run; version PRs are merged once checked current and
-      # green. Then winnow's setting (true, patch only) is the target.
+      # As py-lintro: off. The reusable turns auto-merge off after a failed
+      # run ("Hold auto-merge off after a failure"), but that step runs on
+      # failure() only, so a cancelled or timed-out run leaves it on. Version
+      # PRs are merged once checked current and green. When lgtm-ci covers
+      # those runs too, winnow's setting (true, patch only) is the target.
       auto-merge: false
       egress-policy: block
       # Rebuilds what the build stamps with package.json's version: the three

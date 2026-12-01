@@ -65,7 +65,11 @@ rebuilds the committed artifacts that embed the version. The reusable opens the 
 
 **Requirements:**
 
-- PR requires manual approval before merge; auto-merge is off
+- PR requires manual approval before merge; auto-merge is off (`auto-merge: false`, as
+  in py-lintro). lgtm-ci turns auto-merge off after a failed run, but its "Hold
+  auto-merge off after a failure" step runs only on `failure()`, so a cancelled or
+  timed-out run would leave it on. Version PRs are merged once checked current and
+  green.
 - Merge version PRs with **squash**: lgtm-ci recognises the release commit by its
   subject `chore(release): version X.Y.Z` and supports only squash or rebase merges
 - Conventional commit rules apply (same as step 2)
@@ -304,9 +308,13 @@ Between the last check and GitHub's merge, commits can still land on `main` and 
 inside the release but outside its changelog. Requiring branches to be up to date before
 merging, or a merge queue, for version PRs closes that; it is a repository setting.
 
-Upstream in lgtm-ci, with no local patch: the hook job runs without harden-runner's
-`disable-sudo-and-containers` (#1473 has it on this repository's own jobs), and a
-version-PR job that is cancelled or times out files no failure issue.
+Upstream in lgtm-ci, with no local patch:
+
+- the hook job runs without harden-runner's `disable-sudo-and-containers` (#1473 has it
+  on this repository's own jobs); lgtm-hq/lgtm-ci#1770 turns it on, and
+  `test/release-hook-privileges.test.ts` keeps the hook free of sudo and containers;
+- a version-PR job that is cancelled or times out files no failure issue and does not
+  turn auto-merge off; the hold covers failed runs only.
 
 ### `.github/workflows/release-auto-tag.yml`
 

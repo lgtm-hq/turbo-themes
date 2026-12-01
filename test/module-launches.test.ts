@@ -1,0 +1,77 @@
+import { describe, expect, test } from 'vitest';
+import { moduleLaunches } from './helpers/module-launches';
+
+// Issue #1526, review round 2: the script walker must follow the processes a
+// module launches and refuse any it cannot resolve from the source.
+
+const FILE = '/repo/scripts/tool.mjs';
+const IMPORT = "import { execSync, execFileSync, spawn } from 'node:child_process';\n";
+
+describe('moduleLaunches', () => {
+  test('reads literal commands, argument lists and module-level constants', () => {
+    const text =
+      IMPORT +
+      "const TARGET = 'src/out.ts';\n" +
+      "execSync('bun run build:core', { stdio: 'inherit' });\n" +
+      "execFileSync('bunx', ['oxfmt', '--write', TARGET], { stdio: 'inherit' });\n" +
+      "spawn(\"node\", ['scripts/x.mjs']);\n";
+    expect(moduleLaunches(FILE, text)).toEqual([
+      { line: 3, command: 'bun run build:core', cwd: undefined },
+      { line: 4, command: 'bunx oxfmt --write src/out.ts', cwd: undefined },
+      { line: 5, command: 'node scripts/x.mjs', cwd: undefined },
+    ]);
+  });
+
+  test('evaluates a cwd computed from import.meta.url, dirname, join and resolve', () => {
+    const text =
+      IMPORT +
+      "const __dirname = dirname(fileURLToPath(import.meta.url));\n" +
+      "const projectRoot = join(__dirname, '..');\n" +
+      "execSync('bun run a', { cwd: resolve(projectRoot, 'pkg') });\n" +
+      "const cwd = projectRoot;\n" +
+      "execSync('bun run b', { cwd });\n";
+    expect(moduleLaunches(FILE, text).map((l) => l.cwd)).toEqual(['/repo/pkg', '/repo']);
+  });
+
+  test('follows an aliased import', () => {
+    const text = "import { execSync as run } from 'node:child_process';\nrun('bun run a');\n";
+    expect(moduleLaunches(FILE, text)).toEqual([{ line: 2, command: 'bun run a', cwd: undefined }]);
+  });
+
+  test('ignores mentions in comments and strings, regex .exec and modules that launch nothing', () => {
+    const text =
+      IMPORT +
+      '// execSync(`anything ${x}`) in a comment\n' +
+      "const help = 'call execSync(cmd) to run';\n" +
+      'const m = /x/.exec(help);\n';
+    expect(moduleLaunches(FILE, text)).toEqual([]);
+    expect(moduleLaunches(FILE, 'const m = /x/.exec("y");\n')).toEqual([]);
+  });
+
+  test.each([
+    ['a template with interpolation', 'execSync(`bun run ${name}`);', /tool\.mjs:2: execSync with a command that is not a literal/],
+    ['a variable command', 'const c = pick();\nexecSync(c);', /tool\.mjs:3: execSync with a command that is not a literal: c/],
+    ['a computed argument', "execFileSync('bun', ['run', pick()]);", /execFileSync with an argument that is not a literal: pick\(\)/],
+    ['an unresolvable cwd', "execSync('bun run a', { cwd: process.cwd() });", /execSync with a cwd that is not a literal/],
+    ['options in a variable', "const o = {};\nexecSync('bun run a', o);", /execSync with options that are not an object literal/],
+    ['a launcher passed around', 'const run = execSync;\nrun("x");', /tool\.mjs:2: execSync is used other than by a direct call/],
+  ])('refuses %s', (_, body, message) => {
+    expect(() => moduleLaunches(FILE, `${IMPORT}${body}\n`)).toThrow(message);
+  });
+
+  test.each([
+    ['a namespace import', "import * as cp from 'node:child_process';\ncp.execSync('x');\n"],
+    ['a default import', "import cp from 'child_process';\n"],
+    ['require', "const cp = require('child_process');\n"],
+    ['a dynamic import', "const cp = await import('node:child_process');\n"],
+  ])('refuses child_process through %s', (_, text) => {
+    expect(() => moduleLaunches(FILE, text)).toThrow('child_process is used other than through named imports');
+  });
+
+  test.each([
+    ['Bun.spawn', "Bun.spawn(['ls']);\n"],
+    ['Bun shell', "import { $ } from 'bun';\nawait $`ls`;\n"],
+  ])("refuses Bun's process API (%s)", (_, text) => {
+    expect(() => moduleLaunches(FILE, text)).toThrow("Bun's process API cannot be analysed");
+  });
+});
