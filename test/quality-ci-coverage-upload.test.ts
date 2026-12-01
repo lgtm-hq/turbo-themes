@@ -53,7 +53,9 @@ const steps: Step[] = job.steps ?? [];
 const uploadIndex = steps.findIndex((s) => usesOf(s) === UPLOAD_ACTION);
 const upload = steps[uploadIndex];
 const testStep = steps.find((s) => String(s.run ?? '').includes(TEST_SCRIPT));
-const followUps = steps.slice(uploadIndex + 1).filter((s) => /coverage/i.test(s.name ?? ''));
+// Every later step that touches the coverage report, by name, inputs or
+// command, so a renamed step is still selected.
+const followUps = steps.slice(uploadIndex + 1).filter((s) => /coverage/i.test(JSON.stringify(s)));
 
 const EVENTS = [
   { event_name: 'pull_request', ref: 'refs/pull/1/merge' },

@@ -100,7 +100,9 @@ allowed-endpoints: >
 
 A host that shares an address with an allowed one can appear to work, so check
 by name, not by whether past runs passed. `test/quality-ci-coverage-upload.test.ts`
-records the table and fails when the allowlist and the table disagree.
+pins the first three rows: it fails when any of them is added to or removed
+from the allowlist without updating the test. The storage and telemetry hosts
+are not pinned.
 
 ### Sigstore (SBOM Signing)
 
