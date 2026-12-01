@@ -61,7 +61,7 @@ computes the next version from the commits since the last tag on the current tip
 release section to `CHANGELOG.md`. Then it runs
 `scripts/ci/release-version-update-hook.sh` in a job with no secrets and no token, which
 rebuilds the committed artifacts that embed the version. The reusable opens the PR from
-`release/v<version>` and requests the code owner's review.
+`release/v<version>`, assigns the code owner and requests their review.
 
 **Requirements:**
 

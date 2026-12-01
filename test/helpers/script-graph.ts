@@ -8,9 +8,12 @@ import { dirname, extname, join, relative, resolve } from 'node:path';
  * commands name (scripts, configs), with the relative modules those import
  * and the shell files they source.
  *
- * It fails closed: a part led by a runner (`bun`, `node`, `npm`, `./x.sh`,
- * ...) that is neither a known script, a local file nor `bun install`
- * throws, so a new invocation shape cannot slip past the callers' checks.
+ * It fails closed on shell command lines and package.json scripts: a part
+ * led by a runner (`bun`, `node`, `npm`, `./x.sh`, ...) that is neither a
+ * known script, a local file nor `bun install` throws. Commands a reached
+ * JavaScript module spawns itself (execSync and the like) are not walked;
+ * callers scan the text of every reached file, which includes those
+ * command strings.
  */
 export interface ScriptGraph {
   /** Command strings, with the directory they run in. */
@@ -22,10 +25,11 @@ export interface ScriptGraph {
 const RUNNERS = new Set(['bun', 'bunx', 'node', 'npm', 'npx', 'pnpm', 'yarn', 'uv', 'uvx', 'bash', 'sh', 'deno']);
 const PACKAGE_MANAGERS = new Set(['bun', 'npm', 'pnpm', 'yarn']);
 const LOCAL_FILE = /^[\w./-]+\.(?:sh|mjs|cjs|js|ts|mts)$/;
-// Static imports and re-exports at the start of a statement (not text inside
-// strings that happens to contain `from '...'`), and dynamic import/require.
+// Static imports and re-exports at the start of a statement (`... from '...'`,
+// not text inside strings that happens to contain it), side-effect imports,
+// and dynamic import/require.
 const MODULE_IMPORT =
-  /^\s*(?:import|export)\b[^'"`;]*?(?:from\s+)?['"](\.{1,2}\/[^'"]+)['"]|\b(?:import|require)\s*\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/gm;
+  /^\s*(?:import|export)\b[^'"`;]*?\bfrom\s+['"](\.{1,2}\/[^'"]+)['"]|^\s*import\s+['"](\.{1,2}\/[^'"]+)['"]|\b(?:import|require)\s*\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/gm;
 const SHELL_SOURCE = /^\s*(?:source|\.)\s+["']?([\w./${}-]+)["']?/gm;
 const MODULE_SUFFIXES = ['', '.mjs', '.js', '.ts', '.cjs', '.mts', '/index.mjs', '/index.js', '/index.ts'];
 
@@ -52,7 +56,7 @@ function addFile(path: string, files: Set<string>): void {
   const text = readFileSync(path, 'utf8');
   const shell = extname(path) === '.sh';
   for (const match of text.matchAll(shell ? SHELL_SOURCE : MODULE_IMPORT)) {
-    const specifier = match[1] ?? match[2];
+    const specifier = match[1] ?? match[2] ?? match[3];
     const base = resolve(dirname(path), specifier);
     // TypeScript resolves an import of `x.js` to `x.ts` as well.
     const typescript = base.endsWith('.js') ? [base.replace(/\.js$/, '.ts')] : [];

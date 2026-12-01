@@ -54,6 +54,7 @@ fi
 # (git hooks), esbuild's binary check and @parcel/watcher's source build,
 # which bun blocks anyway. The build is byte-identical without them (#1526).
 bun install --frozen-lockfile --ignore-scripts
+# `build` makes the tokens and packages; the browser bundles are separate scripts.
 bun run build
 bun run build:js:dev
 bun run build:js:prod

@@ -86,7 +86,7 @@ describe(`${CALLER_FILE} (issue #1526)`, () => {
     });
   });
 
-  test('sets only the decided inputs; release rules, changelog, labels, branch and egress stay shared defaults', () => {
+  test('sets only the decided inputs; release rules, changelog, labels and branch stay shared defaults', () => {
     expect(Object.keys(inputs).sort()).toEqual(
       [
         'auto-merge',

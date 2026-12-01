@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { loadVersionPrCaller, ROOT } from './helpers/release-version-pr-caller';
 import { scriptGraph, startsWithRunner } from './helpers/script-graph';
 
-// Issue #1526 / lgtm-hq/lgtm-ci#1770: lgtm-ci runs the version-update hook
-// job with harden-runner's disable-sudo-and-containers. The hook and every
+// Issue #1526 / lgtm-hq/lgtm-ci#1770: lgtm-ci is turning on harden-runner's
+// disable-sudo-and-containers for the version-update hook job. The hook and every
 // script it runs must therefore never call sudo or a container runtime;
 // this fails as soon as any of them mentions one.
 
@@ -90,13 +90,19 @@ describe('scriptGraph', () => {
     expect(graph.files.map((f) => relative(root, f))).toEqual(['tools/a.mjs', 'tools/lib/b.mjs']);
   });
 
-  test('follows extensionless imports and sourced shell files', () => {
-    write('tools/a.mjs', "import { b } from './lib/b';\n");
-    write('tools/run.sh', '#!/usr/bin/env bash\nsource ./tools/lib.sh\n. "./tools/other.sh"\n');
+  test('follows extensionless and side-effect imports, not path-like string constants', () => {
+    write('tools/a.mjs', "import { b } from './lib/b';\nimport './lib/setup.mjs';\nexport const DIST = './dist';\n");
+    write('tools/lib/setup.mjs', 'globalThis.x = 1;\n');
+    expect(scriptGraph(root, root, 'node tools/a.mjs').files.map((f) => relative(root, f))).toEqual([
+      'tools/a.mjs',
+      'tools/lib/b.mjs',
+      'tools/lib/setup.mjs',
+    ]);
+  });
+
+  test('follows shell files a script sources, relative to the sourcing file', () => {
     write('tools/lib.sh', 'true\n');
     write('tools/other.sh', 'true\n');
-    expect(scriptGraph(root, root, 'node tools/a.mjs').files.map((f) => relative(root, f))).toContain('tools/lib/b.mjs');
-    // Sourced paths resolve from the sourcing file's directory.
     write('tools/run.sh', '#!/usr/bin/env bash\nsource ./lib.sh\n. "./other.sh"\n');
     expect(scriptGraph(root, root, './tools/run.sh').files.map((f) => relative(root, f))).toEqual([
       'tools/lib.sh',

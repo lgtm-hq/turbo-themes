@@ -185,4 +185,11 @@ describe('gha-expression helper: stepsContext', () => {
   test.each(['', 'steps.'])('refuses the empty path %j', (path) => {
     expect(() => stepsContext({ [path]: 'x' })).toThrow('empty context path');
   });
+
+  test.each([
+    [{ 'steps.a': 'x', 'steps.a.outcome': 'y' }],
+    [{ 'steps.a.outcome': 'y', 'steps.a': 'x' }],
+  ])('refuses a path that collides with another in either order: %j', (flat) => {
+    expect(() => stepsContext(flat)).toThrow('conflicting context path');
+  });
 });

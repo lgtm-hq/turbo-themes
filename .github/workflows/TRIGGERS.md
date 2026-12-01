@@ -234,8 +234,9 @@ lgtm-ci pin (#1526).
   (Bun from `package.json`, Node 26, `registry.npmjs.org` as its only extra host) to
   rebuild the three `tokens.json` files and the JavaScript bundles; the reusable accepts
   only changes to the files in `hook-allowed-paths`
-- Opens the PR from `release/v<version>` with label `release-bump`, requests the code
-  owner's review, leaves auto-merge off, and reports its own failures in a
+- Opens the PR from `release/v<version>` with label `release-bump`, assigns the code
+  owner and requests their review, leaves auto-merge off, and reports its own failures
+  in a
   `release automation failed` issue
 
 **Permissions:** `actions: read`, `contents: write`, `issues: write`,

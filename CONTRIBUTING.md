@@ -234,10 +234,10 @@ Accepted limits, not enforced by the browser, the guard or the fixtures:
 ## Commits and PRs
 
 - Use conventional commits (e.g., `feat:`, `fix:`, `docs:`)
-- Only features (`feat:`) and fixes (`fix:`) produce a release; a breaking change
-  (`feat!:`, `fix!:`) makes a minor release. A merge with any other type releases
-  nothing and ships with the next feature or fix release; that includes a docs-only
-  change to the README shown on npm or PyPI. See
+- Features (`feat:`) and fixes (`fix:`) produce a release. A breaking change, marked
+  `type!:` or with a `BREAKING CHANGE` footer on any type, makes a minor release. Any
+  other merge releases nothing and ships with the next release; that includes a
+  docs-only change to the README shown on npm or PyPI. See
   [docs/RELEASE-TRAIN.md](docs/RELEASE-TRAIN.md).
 - Include a clear description and link to issues
 - Ensure checks are green (lint, tests, typecheck if applicable)

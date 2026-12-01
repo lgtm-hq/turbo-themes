@@ -372,12 +372,15 @@ export function stepsContext(flat: Record<string, string>): Record<string, Value
       const next = node[key];
       if (isRecord(next)) {
         node = next;
-      } else {
+      } else if (next === undefined) {
         const created: Record<string, Value> = {};
         node[key] = created;
         node = created;
+      } else {
+        throw new Error(`conflicting context path: "${path}"`);
       }
     }
+    if (node[last] !== undefined) throw new Error(`conflicting context path: "${path}"`);
     node[last] = value;
   }
   return root;
