@@ -77,14 +77,16 @@ describe('scriptGraph', () => {
     expect(() => scriptGraph(root, root, line)).toThrow('cannot analyse');
   });
 
-  test('resolves a .js import to its .ts source and ignores import text inside strings', () => {
+  test('resolves a .js import to its .ts source; imports in comments and strings are not code', () => {
     write(
-      'tools/a.mjs',
-      "/** @returns {import('./lib/types.js').T} */\nconst code = `import x from './generated/nowhere.js';`;\n",
+      'tools/a.ts',
+      "import type { T } from './lib/types.js';\n" +
+        "/** @returns {import('./generated/in-a-comment.js').T} */\n" +
+        "const code = `import x from './generated/in-a-string.js';`;\n",
     );
     write('tools/lib/types.ts', 'export type T = string;\n');
-    expect(scriptGraph(root, root, 'node tools/a.mjs').files.map((f) => relative(root, f))).toEqual([
-      'tools/a.mjs',
+    expect(scriptGraph(root, root, 'bun tools/a.ts').files.map((f) => relative(root, f))).toEqual([
+      'tools/a.ts',
       'tools/lib/types.ts',
     ]);
   });
@@ -98,6 +100,46 @@ describe('scriptGraph', () => {
     expect(scriptGraph(root, root, 'bun install --frozen-lockfile --ignore-scripts').files).toEqual([]);
   });
 
+  test('allows bunx of a declared dependency and refuses an undeclared one', () => {
+    write('package.json', JSON.stringify({ devDependencies: { formatter: '1.0.0' }, scripts: {} }));
+    expect(scriptGraph(root, root, 'bunx formatter --write x').files).toEqual([]);
+    expect(() => scriptGraph(root, root, 'bunx stranger --write x')).toThrow('cannot analyse "bunx stranger --write x"');
+  });
+
+  describe('workspace packages', () => {
+    beforeEach(() => {
+      write('package.json', JSON.stringify({ workspaces: ['packages/*'], scripts: {} }));
+      write(
+        'packages/core/package.json',
+        JSON.stringify({ name: '@acme/core', exports: { '.': { import: './dist/index.js' }, './tokens': './dist/tokens.js' } }),
+      );
+      write('packages/core/dist/index.js', "export { tokens } from './tokens.js';\n");
+      write('packages/core/dist/tokens.js', 'export const tokens = {};\n');
+    });
+
+    test('follows a bare import of one through its exports', () => {
+      write('tools/a.mjs', "import { tokens } from '@acme/core';\nimport '@acme/core/tokens';\n");
+      expect(scriptGraph(root, root, 'node tools/a.mjs').files.map((f) => relative(root, f))).toEqual([
+        'packages/core/dist/index.js',
+        'packages/core/dist/tokens.js',
+        'tools/a.mjs',
+      ]);
+    });
+
+    test('refuses a subpath it does not export, or one not built yet', () => {
+      write('tools/a.mjs', "import x from '@acme/core/private';\n");
+      expect(() => scriptGraph(root, root, 'node tools/a.mjs')).toThrow('cannot resolve @acme/core/private: no built export ./private');
+      write('tools/a.mjs', "import x from '@acme/core';\n");
+      write('packages/core/package.json', JSON.stringify({ name: '@acme/core', exports: { '.': './dist/missing.js' } }));
+      expect(() => scriptGraph(root, root, 'node tools/a.mjs')).toThrow('no built export .');
+    });
+
+    test('refuses a bare package that is neither a workspace nor allowed', () => {
+      write('tools/a.mjs', "import x from '@other/core';\n");
+      expect(() => scriptGraph(root, root, 'node tools/a.mjs')).toThrow('module "@other/core" is not in the allowed set');
+    });
+  });
+
   test('walks every runner-led line of a hook, not only bun and node', () => {
     write('tools/check.sh', '#!/usr/bin/env bash\nsudo true\n');
     write('hook.sh', '#!/usr/bin/env bash\n./tools/check.sh\nbun run build\n');
@@ -105,13 +147,18 @@ describe('scriptGraph', () => {
   });
 
   test.each([
-    ['the hook itself', 'hook.sh', '#!/usr/bin/env bash\nsudo true\nbun run build\n'],
-    ['a package.json script', 'package.json', JSON.stringify({ scripts: { build: 'bun run inner', inner: 'docker run x' } })],
-    ['an imported module', 'tools/lib/b.mjs', "execSync('sudo apt-get install x');\n"],
-    ['a sub-package config', 'pkg/vite.config.js', '// spawns podman\n'],
-  ])('reports sudo or a container runtime in %s', (_, path, text) => {
-    write(path, text);
-    expect(offenders(root, 'hook.sh')).not.toEqual([]);
+    ['the hook itself', 'hook.sh', '#!/usr/bin/env bash\nsudo true\nbun run build\n', 'hook.sh'],
+    [
+      'a package.json script',
+      'package.json',
+      JSON.stringify({ scripts: { build: 'bun run inner', inner: 'docker run x' } }),
+      '.: docker run x',
+    ],
+    ['an imported module', 'tools/lib/b.mjs', "const note = 'needs sudo';\n", 'tools/lib/b.mjs'],
+    ['a sub-package config', 'pkg/vite.config.js', '// spawns podman\n', 'pkg/vite.config.js'],
+  ])('reports sudo or a container runtime in %s, and only there', (_, path, content, expected) => {
+    write(path, content);
+    expect(offenders(root, 'hook.sh')).toEqual([expected]);
   });
 
   describe('shell scripts', () => {
@@ -125,12 +172,13 @@ describe('scriptGraph', () => {
       expect(offenders(root, 'hook.sh')).toEqual(['tools/check.sh']);
     });
 
-    test('follow a runner behind a known wrapper and refuse one behind an unknown word', () => {
+    test('follow a script behind any wrapper, and refuse a runner behind an unknown word', () => {
       write('tools/check.sh', '#!/usr/bin/env bash\nsudo true\n');
       write('hook.sh', '#!/usr/bin/env bash\ntimeout 300 ./tools/check.sh\n');
       expect(offenders(root, 'hook.sh')).toEqual(['tools/check.sh']);
+      // A local script among a command's arguments is followed whatever runs it.
       write('hook.sh', '#!/usr/bin/env bash\nwrap ./tools/check.sh\n');
-      expect(() => offenders(root, 'hook.sh')).toThrow('cannot analyse "wrap ./tools/check.sh"');
+      expect(offenders(root, 'hook.sh')).toEqual(['tools/check.sh']);
       write('hook.sh', '#!/usr/bin/env bash\nwrap -q bun run build\n');
       expect(() => offenders(root, 'hook.sh')).toThrow('cannot analyse "wrap -q bun run build"');
     });
@@ -143,6 +191,12 @@ describe('scriptGraph', () => {
     test('ignore runner names inside quoted text', () => {
       write('hook.sh', '#!/usr/bin/env bash\necho "run bun or node by hand"\n');
       expect(offenders(root, 'hook.sh')).toEqual([]);
+    });
+
+    test('accept a cd to a ./ path, a lookup of a runner and copies of ./ files', () => {
+      write('pkg/build.sh', '#!/usr/bin/env bash\ndocker build .\n');
+      write('hook.sh', '#!/usr/bin/env bash\ncommand -v bun\ncp ./a.json ./b.json\ncd ./pkg\n./build.sh\n');
+      expect(offenders(root, 'hook.sh')).toEqual(['pkg/build.sh']);
     });
 
     test('keep a cd for the lines after it', () => {
@@ -198,11 +252,6 @@ describe('scriptGraph', () => {
       expect(graph.files.map((f) => relative(root, f))).toContain('pkg/vite.config.js');
     });
 
-    test('allows bunx of a declared dependency and refuses an undeclared one', () => {
-      write('package.json', JSON.stringify({ devDependencies: { formatter: '1.0.0' }, scripts: {} }));
-      expect(scriptGraph(root, root, 'bunx formatter --write x').files).toEqual([]);
-      expect(() => scriptGraph(root, root, 'bunx stranger --write x')).toThrow('cannot analyse "bunx stranger --write x"');
-    });
   });
 
   test('reports nothing for a clean tree', () => {

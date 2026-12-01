@@ -18,16 +18,19 @@ const inputs = job.with;
 const EXACT = /^\d+\.\d+\.\d+$/;
 
 /** Every path value of the ecosystem-config overrides. */
-// The ecosystem-config keys lgtm-ci reads as file paths (its other keys,
-// such as ruby's `gem`, are names).
+// The ecosystem-config keys lgtm-ci's updaters read, by kind. A key in
+// neither set fails the test, so a new one is classified on purpose.
 const PATH_KEYS = new Set(['package', 'pyproject', 'init', 'version-rb', 'version-swift']);
+const NAME_KEYS = new Set(['gem']);
 
 function updaterOverridePaths(): string[] {
   const config = JSON.parse(String(inputs['ecosystem-config'])) as Record<string, Record<string, string>>;
-  const paths = Object.values(config).flatMap((overrides) =>
-    Object.entries(overrides)
-      .filter(([key]) => PATH_KEYS.has(key))
-      .map(([, path]) => path),
+  const paths = Object.entries(config).flatMap(([ecosystem, overrides]) =>
+    Object.entries(overrides).flatMap(([key, value]) => {
+      if (PATH_KEYS.has(key)) return [value];
+      if (NAME_KEYS.has(key)) return [];
+      throw new Error(`ecosystem-config ${ecosystem}.${key}: unknown key, classify it as a path or a name`);
+    }),
   );
   return [...new Set(paths)];
 }

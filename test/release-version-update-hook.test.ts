@@ -125,8 +125,12 @@ describe('release-version-update-hook.sh (issue #1526)', () => {
     let built: ReturnType<typeof preparedCheckout>;
     let result: ReturnType<typeof runHook>;
 
+    // Separate hooks, so the hook run's own timeout falls inside its budget.
     beforeAll(() => {
       built = preparedCheckout();
+    }, 60_000);
+
+    beforeAll(() => {
       result = runHook(built.dir, { NEXT_VERSION: built.next });
     }, 300_000);
 

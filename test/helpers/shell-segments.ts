@@ -13,7 +13,7 @@
 // Words that may precede a command, or end a block, without being one.
 const PREFIXES = new Set([
   'if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'esac',
-  'time', '!', '{', '}', 'exec', 'command', 'nohup',
+  'time', '!', '{', '}', 'exec', 'nohup',
 ]);
 const ASSIGNMENT = /^[A-Za-z_]\w*=/;
 
@@ -24,6 +24,9 @@ function normalise(segment: string): string {
     const first = words[0];
     if (first === undefined) break;
     if (PREFIXES.has(first) || ASSIGNMENT.test(first)) {
+      words.shift();
+    } else if (first === 'command' && !words[1]?.startsWith('-')) {
+      // `command x` runs x; `command -v x` only looks it up.
       words.shift();
     } else if (first === 'env') {
       words.shift();
@@ -76,6 +79,11 @@ export function commandSegments(text: string): string[] {
       i = end === -1 ? source.length : end - 1;
     } else if (ch === '`') {
       throw new Error(`backtick command substitution cannot be analysed: ${text.trim()}`);
+    } else if (source.startsWith('$((', i)) {
+      // Arithmetic expansion runs no command: an empty placeholder up to its `))`.
+      const end = source.indexOf('))', i + 3);
+      current += '$(())';
+      i = (end === -1 ? source.length : end + 2) - 1;
     } else if (two === '$(') {
       open();
       i += 1;

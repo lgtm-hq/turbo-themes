@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, relative, resolve, sep } from 'node:path';
-import { moduleLaunches } from './module-launches';
+import { analyseModule } from './module-analysis';
 import { commandSegments } from './shell-segments';
+import { resolveWorkspaceImport, splitSpecifier, workspacePackages } from './workspace-packages';
 
 /**
  * Everything a shell command line runs from this repository, as text to
@@ -9,7 +10,7 @@ import { commandSegments } from './shell-segments';
  * `<package manager> run` (following `cd`), every local file the commands
  * name (scripts, configs), the relative modules those import, every command
  * of reached shell scripts and the files they source (./shell-segments.ts),
- * and the processes reached JavaScript modules launch (./module-launches.ts).
+ * and what reached JavaScript modules load and launch (./module-analysis.ts).
  *
  * It fails closed: a part led by a runner (`bun`, `node`, `npm`, `./x.sh`,
  * ...) that is neither a known script, a local file, `bun install` nor a
@@ -28,13 +29,10 @@ export interface ScriptGraph {
 const RUNNERS = new Set(['bun', 'bunx', 'node', 'npm', 'npx', 'pnpm', 'yarn', 'uv', 'uvx', 'bash', 'sh', 'deno']);
 const PACKAGE_MANAGERS = new Set(['bun', 'npm', 'pnpm', 'yarn']);
 const PACKAGE_EXECUTORS = new Set(['bunx', 'npx']);
+// Commands that name a program without running it (`command -v bun`).
+const LOOKUPS = new Set(['command', 'which', 'type', 'hash']);
 const LOCAL_FILE = /^[\w./-]+\.(?:sh|mjs|cjs|js|ts|mts)$/;
 const SCRIPT_MODULE = /\.(?:mjs|cjs|js|ts|mts)$/;
-// Static imports and re-exports at the start of a statement (`... from '...'`,
-// not text inside strings that happens to contain it), side-effect imports,
-// and dynamic import/require.
-const MODULE_IMPORT =
-  /^\s*(?:import|export)\b[^'"`;]*?\bfrom\s+['"](\.{1,2}\/[^'"]+)['"]|^\s*import\s+['"](\.{1,2}\/[^'"]+)['"]|\b(?:import|require)\s*\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/gm;
 const MODULE_SUFFIXES = ['', '.mjs', '.js', '.ts', '.cjs', '.mts', '/index.mjs', '/index.js', '/index.ts'];
 
 function readJson(path: string): Record<string, unknown> {
@@ -78,6 +76,8 @@ export function scriptGraph(root: string, cwd: string, commandLine: string): Scr
   const files = new Set<string>();
   const visited = new Set<string>();
   const where = (dir: string): string => relative(root, dir) || '.';
+  const workspace = workspacePackages(root);
+  const workspaceNames = new Set(workspace.keys());
 
   // `here` is the working directory of the process that loads the file.
   const addFile = (path: string, here: string): void => {
@@ -86,20 +86,24 @@ export function scriptGraph(root: string, cwd: string, commandLine: string): Scr
     visited.add(key);
     files.add(path);
     const text = readFileSync(path, 'utf8');
-    const shell = extname(path) === '.sh';
-    for (const match of shell ? [] : text.matchAll(MODULE_IMPORT)) {
-      const specifier = match[1] ?? match[2] ?? match[3];
-      const base = resolve(dirname(path), specifier);
-      // TypeScript resolves an import of `x.js` to `x.ts` as well.
-      const typescript = base.endsWith('.js') ? [base.replace(/\.js$/, '.ts')] : [];
-      const target = [...MODULE_SUFFIXES.map((suffix) => base + suffix), ...typescript].find(isFile);
-      if (!target) throw new Error(`${path}: cannot resolve ${specifier}`);
-      addFile(target, here);
-    }
-    if (shell) {
+    if (extname(path) === '.sh') {
       walkSegments(here, commandSegments(text));
     } else if (SCRIPT_MODULE.test(path)) {
-      for (const launch of moduleLaunches(path, text)) {
+      const reads = analyseModule(path, text, workspaceNames);
+      for (const specifier of reads.imports) {
+        if (!specifier.startsWith('.')) {
+          const dir = workspace.get(splitSpecifier(specifier).name) as string;
+          addFile(resolveWorkspaceImport(dir, specifier), here);
+          continue;
+        }
+        const base = resolve(dirname(path), specifier);
+        // TypeScript resolves an import of `x.js` to `x.ts` as well.
+        const typescript = base.endsWith('.js') ? [base.replace(/\.js$/, '.ts')] : [];
+        const target = [...MODULE_SUFFIXES.map((suffix) => base + suffix), ...typescript].find(isFile);
+        if (!target) throw new Error(`${path}: cannot resolve ${specifier}`);
+        addFile(target, here);
+      }
+      for (const launch of reads.launches) {
         const dir = launch.cwd ?? here;
         if (dir !== root && !dir.startsWith(root + sep)) {
           throw new Error(`${path}:${launch.line}: launches in ${dir}, outside the repository`);
@@ -128,17 +132,19 @@ export function scriptGraph(root: string, cwd: string, commandLine: string): Scr
         addFile(target, here);
         continue;
       }
-      if (words[0] === 'eval' || words[0] === 'xargs') throw new Error(`cannot analyse "${part}" in ${where(here)}`);
-      // A command named through a variable or quotes (`"${DIR}/build.sh"`), or
-      // a runner behind an unknown word (`wrap -q bun run x`), hides what runs.
-      const unquoted = part.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, ' ').split(/\s+/).filter(Boolean);
-      if (/[$"'`]/.test(words[0]) || (!startsWithRunner(part) && unquoted.slice(1).some(startsWithRunner))) {
-        throw new Error(`cannot analyse "${part}" in ${where(here)}`);
-      }
       if (words[0] === 'cd') {
         if (!words[1] || !/^[\w./-]+$/.test(words[1])) throw new Error(`cannot follow "${part}" in ${where(here)}`);
         here = resolve(here, words[1]);
         continue;
+      }
+      if (words[0] === 'eval' || words[0] === 'xargs') throw new Error(`cannot analyse "${part}" in ${where(here)}`);
+      // A command named through a variable or quotes (`"${DIR}/build.sh"`), or
+      // a runner behind an unknown word (`wrap -q bun run x`), hides what runs.
+      // Local script paths among the arguments are followed below anyway.
+      const unquoted = part.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, ' ').split(/\s+/).filter(Boolean);
+      const hidesRunner = !startsWithRunner(part) && !LOOKUPS.has(words[0]) && unquoted.slice(1).some((w) => RUNNERS.has(w));
+      if (/[$"'`]/.test(words[0]) || hidesRunner) {
+        throw new Error(`cannot analyse "${part}" in ${where(here)}`);
       }
       if (PACKAGE_MANAGERS.has(words[0]) && words[1] === 'run' && words[2]) {
         const key = `${here}#run#${words[2]}`;

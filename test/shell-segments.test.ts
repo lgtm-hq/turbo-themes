@@ -13,6 +13,8 @@ describe('commandSegments', () => {
     ['a condition', 'if ./tools/check.sh; then bun run a; fi', ['./tools/check.sh', 'bun run a']],
     ['a loop', 'for f in a b; do node x.mjs; done', ['for f in a b', 'node x.mjs']],
     ['wrappers', 'timeout -s KILL 300 bun run a; env -i FOO=1 node x.mjs; nice -n 10 ./x.sh', ['bun run a', 'node x.mjs', './x.sh']],
+    ['arithmetic expansion', 'n=$((patch + 1)); echo "$(( n * 2 ))"', ['echo "$(())"']],
+    ['a lookup and a wrapped command', 'command -v bun; command ./x.sh', ['command -v bun', './x.sh']],
     ['a subshell', '(cd pkg && ./build.sh)', ['cd pkg', './build.sh']],
     ['assignments and negation before a command', 'FOO=1 BAR=2 ! node x.mjs', ['node x.mjs']],
     ['a line continuation', 'bun run \\\n  build', ['bun run build']],

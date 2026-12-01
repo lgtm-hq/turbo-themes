@@ -235,9 +235,9 @@ Accepted limits, not enforced by the browser, the guard or the fixtures:
 
 - Use conventional commits (e.g., `feat:`, `fix:`, `docs:`)
 - Features (`feat:`) and fixes (`fix:`) produce a release. A breaking change, marked
-  `type!:` or with a `BREAKING CHANGE` footer on any type, makes a minor release. Any
-  other merge releases nothing and ships with the next release; that includes a
-  docs-only change to the README shown on npm or PyPI. See
+  `type!:` or with `BREAKING CHANGE` / `BREAKING-CHANGE` in the commit message, on any
+  type, makes a minor release. Any other merge releases nothing and ships with the next
+  release; that includes a docs-only change to the README shown on npm or PyPI. See
   [docs/RELEASE-TRAIN.md](docs/RELEASE-TRAIN.md).
 - Include a clear description and link to issues
 - Ensure checks are green (lint, tests, typecheck if applicable)

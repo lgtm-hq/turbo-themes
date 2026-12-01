@@ -30,6 +30,21 @@ describe('the version-update hook needs no sudo and no containers', () => {
     expect(files).toContain('scripts/utils/validation.mjs');
   });
 
+  test('the build scripts dynamic imports are literal and followed into what they load', () => {
+    // packages/css/scripts/build.mjs and packages/adapters/bulma/scripts/
+    // build-css.mjs load built output; generate-native-contract.mjs loads
+    // TypeScript sources, which import a workspace package.
+    expect(graph().files.map((f) => relative(ROOT, f))).toEqual(
+      expect.arrayContaining([
+        'packages/core/dist/tokens/index.js',
+        'packages/css/dist/index.js',
+        'packages/adapters/bulma/dist/index.js',
+        'packages/core/src/tokens/index.ts',
+        'packages/css/src/generator.ts',
+      ]),
+    );
+  });
+
   test('every process a reached module launches is resolved, and the files it names are walked', () => {
     // scriptGraph throws on any launch it cannot resolve. The files a launch
     // names (the formatted sources) are reached through that launch only.

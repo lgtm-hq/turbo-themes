@@ -43,12 +43,8 @@ if (!existsSync(coreMappingsDist)) {
 }
 
 // Bun executes TypeScript directly, so the generator can be imported as-is.
-const { flavors } = await import(
-  join(projectRoot, 'packages/core/src/tokens/index.ts')
-);
-const { generateCssVarsFromTokens } = await import(
-  join(projectRoot, 'packages/css/src/generator.ts')
-);
+const { flavors } = await import('../../packages/core/src/tokens/index.ts');
+const { generateCssVarsFromTokens } = await import('../../packages/css/src/generator.ts');
 
 /** @type {Map<string, number>} variable name -> number of flavors emitting it */
 const counts = new Map();

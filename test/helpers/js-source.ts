@@ -1,44 +1,22 @@
 import { dirname, join, resolve } from 'node:path';
 
 /**
- * Static reading of the processes a JavaScript module launches through
- * `node:child_process`, for the script walker in ./script-graph.ts.
- *
- * Every launch must be resolvable from the source alone: the command (or
- * program and argument list) is a string literal or a module-level constant
- * bound to one, and a `cwd` option is a path the module computes from
- * literals, `import.meta.url` and `path.join` / `resolve` / `dirname`.
- * Anything else throws with the file and line: a command built at run time,
- * a launcher passed around or imported other than by name, Bun's own
- * process API.
+ * Reading JavaScript and TypeScript source without running it, for the
+ * release hook's module analysis (./module-analysis.ts): a lexer that blanks
+ * comments, strings and regular expressions while keeping offsets, bracket
+ * and argument splitting, string literals, and the evaluation of the path
+ * expressions modules build from `import.meta.url`.
  */
-export interface Launch {
-  line: number;
-  /** The command line as a shell would see it. */
-  command: string;
-  /** Absolute working directory, or undefined to inherit the caller's. */
-  cwd: string | undefined;
-}
 
-const LAUNCHERS = new Set(['exec', 'execSync', 'execFile', 'execFileSync', 'spawn', 'spawnSync']);
-const SHELL_LAUNCHERS = new Set(['exec', 'execSync']);
-const CHILD_PROCESS = String.raw`['"](?:node:)?child_process['"]`;
-const NAMED_IMPORT = new RegExp(String.raw`import\s*\{([^}]*)\}\s*from\s*${CHILD_PROCESS}`, 'g');
-// Every mention of the module; each must sit inside a named import.
-const CHILD_PROCESS_MENTION = new RegExp(CHILD_PROCESS, 'g');
-// Any use of Bun's runtime object or module: its process APIs cannot be analysed.
-const BUN_PROCESS = /\bBun\s*\.|\bfrom\s*['"]bun['"]|\bimport\s*\(\s*['"]bun['"]/;
-// Any named import once string contents are blanked: never a call site.
-const NAMED_IMPORT_MASKED = /import\s*\{[^}]*\}\s*from\s*['"] *['"]/g;
 const CONSTANT = /^(?:export\s+)?const\s+(\w+)\s*=\s*([^;\n]+?);?\s*$/gm;
 const CLOSERS: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
 
-function lineOf(text: string, index: number): number {
+export function lineOf(text: string, index: number): number {
   return text.slice(0, index).split('\n').length;
 }
 
 /** The text inside the bracket at `open`, skipping quoted strings. */
-function bracketed(text: string, open: number): string {
+export function bracketed(text: string, open: number): string {
   const stack = [CLOSERS[text[open]]];
   let quote = '';
   for (let i = open + 1; i < text.length; i += 1) {
@@ -59,7 +37,7 @@ function bracketed(text: string, open: number): string {
 }
 
 /** Splits at commas outside brackets and strings; drops a trailing empty part. */
-function topLevel(text: string): string[] {
+export function topLevel(text: string): string[] {
   const parts: string[] = [];
   let depth = 0;
   let quote = '';
@@ -82,13 +60,13 @@ function topLevel(text: string): string[] {
 }
 
 /** The value of a string literal with no interpolation, else undefined. */
-function stringLiteral(expr: string): string | undefined {
+export function stringLiteral(expr: string): string | undefined {
   const match = /^'([^'\\]*)'$|^"([^"\\]*)"$|^`([^`\\$]*)`$/.exec(expr.trim());
   return match ? (match[1] ?? match[2] ?? match[3]) : undefined;
 }
 
 /** Evaluates literals, known constants, `fileURLToPath(import.meta.url)` and path calls. */
-function evaluate(expr: string, file: string, constants: Map<string, string>): string | undefined {
+export function evaluate(expr: string, file: string, constants: Map<string, string>): string | undefined {
   const e = expr.trim();
   const literal = stringLiteral(e);
   if (literal !== undefined) return literal;
@@ -109,7 +87,7 @@ function evaluate(expr: string, file: string, constants: Map<string, string>): s
  * left out, so a launch using it is refused instead of resolved to the
  * wrong binding.
  */
-function moduleConstants(file: string, text: string, code: string): Map<string, string> {
+export function moduleConstants(file: string, text: string, code: string): Map<string, string> {
   const constants = new Map<string, string>();
   for (const match of text.matchAll(CONSTANT)) {
     // A declaration inside a string or template (generated source) is blanked
@@ -137,11 +115,11 @@ const BEFORE_REGEX_WORD = /\b(?:return|typeof|case|do|else|in|of|new|delete|void
 
 /**
  * The text with comments blanked (newlines and offsets kept). Unless
- * `keepStrings`, string, template and regular-expression contents and the
- * named imports are blanked too, so names are only found where code uses
- * them; code inside a template's `${...}` stays visible either way.
+ * `keepStrings`, string, template and regular-expression contents are
+ * blanked too (their delimiters stay), so names are only found where code
+ * uses them; code inside a template's `${...}` stays visible either way.
  */
-function codeOnly(text: string, keepStrings = false): string {
+export function codeOnly(text: string, keepStrings = false): string {
   const out = text.split('');
   const blank = (from: number, to: number): void => {
     for (let i = from; i < to; i += 1) if (out[i] !== '\n') out[i] = ' ';
@@ -213,79 +191,5 @@ function codeOnly(text: string, keepStrings = false): string {
     return i + 1;
   };
   scanCode(0, false);
-  const masked = out.join('');
-  return keepStrings ? masked : masked.replace(NAMED_IMPORT_MASKED, (m) => m.replace(/[^\n]/g, ' '));
-}
-
-/** The named child_process imports: local name, imported name and offset. */
-function childProcessImports(prose: string): { local: string; imported: string; index: number }[] {
-  const imports: { local: string; imported: string; index: number }[] = [];
-  for (const match of prose.matchAll(NAMED_IMPORT)) {
-    for (const spec of match[1].split(',').map((s) => s.trim()).filter(Boolean)) {
-      if (spec.startsWith('type ')) continue; // erased at compile time
-      const [imported, local = imported] = spec.split(/\s+as\s+/).map((s) => s.trim());
-      imports.push({ local, imported, index: match.index });
-    }
-  }
-  return imports;
-}
-
-/** Every process `file` launches, resolved; throws on any it cannot resolve. */
-export function moduleLaunches(file: string, text: string): Launch[] {
-  const refuse = (index: number, why: string): never => {
-    throw new Error(`${file}:${lineOf(text, index)}: ${why}`);
-  };
-  // Comments blanked, strings kept: what the refusals and argument parsing read.
-  const prose = codeOnly(text, true);
-  const namedSpans = [...prose.matchAll(NAMED_IMPORT)].map((m) => [m.index, m.index + m[0].length]);
-  for (const mention of prose.matchAll(CHILD_PROCESS_MENTION)) {
-    if (!namedSpans.some(([from, to]) => mention.index >= from && mention.index < to)) {
-      refuse(mention.index, 'child_process is used other than through named imports');
-    }
-  }
-  const bun = BUN_PROCESS.exec(prose);
-  if (bun) refuse(bun.index, "Bun's process API cannot be analysed");
-  const imports = childProcessImports(prose);
-  for (const { imported, index } of imports) {
-    if (!LAUNCHERS.has(imported)) refuse(index, `child_process ${imported} cannot be analysed`);
-  }
-
-  const code = codeOnly(text);
-  const constants = moduleConstants(file, text, code);
-  const launches: Launch[] = [];
-  for (const { local, imported: launcher } of imports) {
-    for (const use of code.matchAll(new RegExp(String.raw`(?<![\w.$])${local}\b`, 'g'))) {
-      const open = use.index + local.length + (/^\s*/.exec(code.slice(use.index + local.length))?.[0].length ?? 0);
-      if (code[open] !== '(') refuse(use.index, `${local} is used other than by a direct call`);
-      const args = topLevel(bracketed(prose, open));
-      const resolveArg = (arg: string | undefined, what: string): string => {
-        const value = arg === undefined ? undefined : evaluate(arg, file, constants);
-        return value ?? refuse(use.index, `${launcher} with ${what} that is not a literal: ${arg ?? '(none)'}`);
-      };
-      let command: string;
-      let options: string | undefined;
-      if (SHELL_LAUNCHERS.has(launcher)) {
-        command = resolveArg(args[0], 'a command');
-        options = args[1];
-      } else {
-        const program = resolveArg(args[0], 'a program');
-        const list = args[1]?.startsWith('[') ? topLevel(bracketed(args[1], 0)) : undefined;
-        const rest = (list ?? []).map((arg) => resolveArg(arg, 'an argument'));
-        command = [program, ...rest].join(' ');
-        options = list ? args[2] : args[1];
-      }
-      let cwd: string | undefined;
-      if (options !== undefined) {
-        if (!options.startsWith('{')) refuse(use.index, `${launcher} with options that are not an object literal`);
-        const property = topLevel(bracketed(options, 0)).find((p) => /^cwd\b/.test(p));
-        if (property !== undefined) {
-          cwd = resolveArg(property.includes(':') ? property.replace(/^cwd\s*:/, '') : 'cwd', 'a cwd');
-        } else if (/\bcwd\b/.test(options)) {
-          refuse(use.index, `${launcher} with a cwd that is not a plain property`);
-        }
-      }
-      launches.push({ line: lineOf(text, use.index), command, cwd });
-    }
-  }
-  return launches.sort((a, b) => a.line - b.line);
+  return out.join('');
 }
