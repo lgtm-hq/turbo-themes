@@ -15,6 +15,7 @@ export function copyTrackedFiles(source: string, target: string): string[] {
     cwd: source,
     encoding: 'utf8',
     env: { ...scrubbedEnv(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    maxBuffer: 64 * 1024 * 1024,
   })
     .split('\0')
     // lstat, not exists: a dangling tracked symlink is still copied.

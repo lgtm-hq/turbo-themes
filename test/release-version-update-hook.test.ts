@@ -8,8 +8,10 @@ import { scrubbedEnv } from './helpers/scrubbed-env';
 import { copyTrackedFiles } from './helpers/tracked-copy';
 
 // Issue #1526: the version-update hook, run as lgtm-ci runs it: from the root
-// of a checkout whose version files lgtm-ci's updaters already wrote, with
-// NEXT_VERSION and RELEASE_METADATA_PATH, no token and no CI variables. The
+// of a checkout, with NEXT_VERSION and RELEASE_METADATA_PATH, no token and no
+// CI variables. Of the files lgtm-ci's updaters write before the hook, only
+// package.json is set to the next version here: it is the one the hook and
+// the build read (the build stamps its version into every artifact). The
 // checkout is a copy of this repository's tracked files, so the real install
 // and build run. It needs Bun's package cache or the npm registry.
 
@@ -48,13 +50,19 @@ function preparedCheckout(): { dir: string; current: string; next: string } {
   return { dir, current, next };
 }
 
-function runHook(dir: string, env: NodeJS.ProcessEnv) {
+// Below the 300 s budget of the real run, so a stalled install fails the test.
+const HOOK_TIMEOUT_MS = 280_000;
+
+/** Runs the hook from `cwd` (the checkout root by default), as the reusable does. */
+function runHook(dir: string, env: NodeJS.ProcessEnv, cwd = dir) {
   const metadata = join(dirname(dir), 'release-metadata.json');
   writeFileSync(metadata, '{"schema":1}\n');
   return spawnSync(join(dir, HOOK), [], {
-    cwd: dir,
+    cwd,
     env: { ...gitEnv(), RELEASE_METADATA_PATH: metadata, ...env },
     encoding: 'utf8',
+    timeout: HOOK_TIMEOUT_MS,
+    killSignal: 'SIGKILL',
   });
 }
 
@@ -105,13 +113,7 @@ describe('release-version-update-hook.sh (issue #1526)', () => {
   });
 
   test('refuses to run outside the repository root, and changes nothing', () => {
-    const metadata = join(dirname(checkout.dir), 'release-metadata.json');
-    writeFileSync(metadata, '{"schema":1}\n');
-    const result = spawnSync(join(checkout.dir, HOOK), [], {
-      cwd: join(checkout.dir, 'scripts'),
-      env: { ...gitEnv(), RELEASE_METADATA_PATH: metadata, NEXT_VERSION: checkout.next },
-      encoding: 'utf8',
-    });
+    const result = runHook(checkout.dir, { NEXT_VERSION: checkout.next }, join(checkout.dir, 'scripts'));
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('run from the repository root');
     expect(changedPaths(checkout.dir)).toEqual([]);

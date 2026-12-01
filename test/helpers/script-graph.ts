@@ -129,8 +129,10 @@ export function scriptGraph(root: string, cwd: string, commandLine: string): Scr
         continue;
       }
       if (words[0] === 'eval' || words[0] === 'xargs') throw new Error(`cannot analyse "${part}" in ${where(here)}`);
-      // Something unknown in front of a runner (`foo bun run x`) hides what runs.
-      if (!startsWithRunner(part) && words[1] !== undefined && startsWithRunner(words[1])) {
+      // A command named through a variable or quotes (`"${DIR}/build.sh"`), or
+      // a runner behind an unknown word (`wrap -q bun run x`), hides what runs.
+      const unquoted = part.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, ' ').split(/\s+/).filter(Boolean);
+      if (/[$"'`]/.test(words[0]) || (!startsWithRunner(part) && unquoted.slice(1).some(startsWithRunner))) {
         throw new Error(`cannot analyse "${part}" in ${where(here)}`);
       }
       if (words[0] === 'cd') {

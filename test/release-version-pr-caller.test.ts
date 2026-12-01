@@ -18,9 +18,18 @@ const inputs = job.with;
 const EXACT = /^\d+\.\d+\.\d+$/;
 
 /** Every path value of the ecosystem-config overrides. */
+// The ecosystem-config keys lgtm-ci reads as file paths (its other keys,
+// such as ruby's `gem`, are names).
+const PATH_KEYS = new Set(['package', 'pyproject', 'init', 'version-rb', 'version-swift']);
+
 function updaterOverridePaths(): string[] {
   const config = JSON.parse(String(inputs['ecosystem-config'])) as Record<string, Record<string, string>>;
-  return Object.values(config).flatMap((overrides) => Object.values(overrides));
+  const paths = Object.values(config).flatMap((overrides) =>
+    Object.entries(overrides)
+      .filter(([key]) => PATH_KEYS.has(key))
+      .map(([, path]) => path),
+  );
+  return [...new Set(paths)];
 }
 
 /** From the `## [Unreleased]` heading up to the next release heading or the end. */

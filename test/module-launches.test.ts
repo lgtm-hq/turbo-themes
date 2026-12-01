@@ -83,7 +83,13 @@ describe('moduleLaunches', () => {
       /execSync with a command that is not a literal: T/,
     ],
     ['a constant shadowed by a parameter', "const T = 'a';\nconst f = (T) => execSync(T);", /not a literal: T/],
-    ['a reassigned binding', "let T = 'a';\nT = pick();\nexecSync(T);", /not a literal: T/],
+    ['a reassigned constant', "const T = 'a';\nfunction f() {\n  T = pick();\n}\nexecSync(T);", /not a literal: T/],
+    ['a non-const binding', "let T = 'a';\nexecSync(T);", /not a literal: T/],
+    [
+      'a declaration that only exists in generated source',
+      "const generated = `\nconst T = 'a';\n`;\nexecSync(T);",
+      /not a literal: T/,
+    ],
   ])('refuses %s', (_, body, message) => {
     expect(() => moduleLaunches(FILE, `${IMPORT}${body}\n`)).toThrow(message);
   });
@@ -93,6 +99,7 @@ describe('moduleLaunches', () => {
     ['a default import', "import cp from 'child_process';\n"],
     ['require', "const cp = require('child_process');\n"],
     ['a dynamic import', "const cp = await import('node:child_process');\n"],
+    ['a default import beside named ones', "import cp, { execSync } from 'node:child_process';\ncp.execSync('x');\n"],
   ])('refuses child_process through %s', (_, text) => {
     expect(() => moduleLaunches(FILE, text)).toThrow('child_process is used other than through named imports');
   });
@@ -107,6 +114,7 @@ describe('moduleLaunches', () => {
   test.each([
     ['Bun.spawn', "Bun.spawn(['ls']);\n"],
     ['Bun shell', "import { $ } from 'bun';\nawait $`ls`;\n"],
+    ['Bun.$ without an import', 'await Bun.$`ls`;\n'],
   ])("refuses Bun's process API (%s)", (_, text) => {
     expect(() => moduleLaunches(FILE, text)).toThrow("Bun's process API cannot be analysed");
   });

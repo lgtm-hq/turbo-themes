@@ -24,10 +24,10 @@ const LAUNCHERS = new Set(['exec', 'execSync', 'execFile', 'execFileSync', 'spaw
 const SHELL_LAUNCHERS = new Set(['exec', 'execSync']);
 const CHILD_PROCESS = String.raw`['"](?:node:)?child_process['"]`;
 const NAMED_IMPORT = new RegExp(String.raw`import\s*\{([^}]*)\}\s*from\s*${CHILD_PROCESS}`, 'g');
-const OTHER_IMPORT = new RegExp(
-  String.raw`import\s+(?:\*\s+as\s+)?\w+\s+from\s*${CHILD_PROCESS}|require\s*\(\s*${CHILD_PROCESS}\s*\)|import\s*\(\s*${CHILD_PROCESS}`,
-);
-const BUN_PROCESS = /\bBun\.spawn(?:Sync)?\b|\bfrom\s*['"]bun['"]/;
+// Every mention of the module; each must sit inside a named import.
+const CHILD_PROCESS_MENTION = new RegExp(CHILD_PROCESS, 'g');
+// Any use of Bun's runtime object or module: its process APIs cannot be analysed.
+const BUN_PROCESS = /\bBun\s*\.|\bfrom\s*['"]bun['"]|\bimport\s*\(\s*['"]bun['"]/;
 // Any named import once string contents are blanked: never a call site.
 const NAMED_IMPORT_MASKED = /import\s*\{[^}]*\}\s*from\s*['"] *['"]/g;
 const CONSTANT = /^(?:export\s+)?const\s+(\w+)\s*=\s*([^;\n]+?);?\s*$/gm;
@@ -112,6 +112,10 @@ function evaluate(expr: string, file: string, constants: Map<string, string>): s
 function moduleConstants(file: string, text: string, code: string): Map<string, string> {
   const constants = new Map<string, string>();
   for (const match of text.matchAll(CONSTANT)) {
+    // A declaration inside a string or template (generated source) is blanked
+    // in `code`, so its head no longer reads there.
+    const head = match[0].slice(0, match[0].indexOf('='));
+    if (code.slice(match.index, match.index + head.length) !== head) continue;
     const value = evaluate(match[2], file, constants);
     if (value !== undefined) constants.set(match[1], value);
   }
@@ -233,8 +237,12 @@ export function moduleLaunches(file: string, text: string): Launch[] {
   };
   // Comments blanked, strings kept: what the refusals and argument parsing read.
   const prose = codeOnly(text, true);
-  const other = OTHER_IMPORT.exec(prose);
-  if (other) refuse(other.index, 'child_process is used other than through named imports');
+  const namedSpans = [...prose.matchAll(NAMED_IMPORT)].map((m) => [m.index, m.index + m[0].length]);
+  for (const mention of prose.matchAll(CHILD_PROCESS_MENTION)) {
+    if (!namedSpans.some(([from, to]) => mention.index >= from && mention.index < to)) {
+      refuse(mention.index, 'child_process is used other than through named imports');
+    }
+  }
   const bun = BUN_PROCESS.exec(prose);
   if (bun) refuse(bun.index, "Bun's process API cannot be analysed");
   const imports = childProcessImports(prose);

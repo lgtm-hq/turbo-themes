@@ -40,7 +40,7 @@ done
 
 # The reusable runs the hook from the repository root.
 if [[ ! -f package.json || ! -f bun.lock ]]; then
-  fail "run from the repository root (no package.json and bun.lock in ${PWD})"
+  fail "run from the repository root (package.json or bun.lock is missing in ${PWD})"
 fi
 
 # The build stamps package.json's version into every artifact. If lgtm-ci's
