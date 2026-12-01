@@ -106,22 +106,22 @@ spam.
 **Inputs:**
 
 - `github-token` (required): GitHub token for authentication
-- `marker` (required): Unique identifier for the comment (e.g., `coverage-report`)
+- `marker` (required): Unique identifier for the comment (e.g., `lighthouse-ci-comment`)
 - `comment-body` (required): The comment content (supports markdown)
 - `update-mode` (optional): `replace` or `append` (default: `replace`)
 
 **Usage:**
 
 ```yaml
-- name: Post coverage comment
+- name: Post Lighthouse comment
   uses: ./.github/actions/post-pr-comment
   with:
     github-token: ${{ secrets.GITHUB_TOKEN }}
-    marker: 'coverage-report'
+    marker: 'lighthouse-ci-comment'
     comment-body: |
-      ## Coverage Report
-      - Lines: 85%
-      - Branches: 78%
+      ## Lighthouse Report
+      - Performance: 98
+      - Accessibility: 100
     update-mode: replace
 ```
 

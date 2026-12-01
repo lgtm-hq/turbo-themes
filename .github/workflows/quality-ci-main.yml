@@ -40,8 +40,8 @@ jobs:
   # already advertise Node 22+, every other workflow pins 22 or 24, and
   # html-validate (enabled in #787) requires Node ^22.22.0 || >= 24.8.0.
   # The node-22-only reporting side effects of the old matrix job (coverage
-  # comment/badges, Pages coverage-html, SBOM artifact) are not
-  # expressible through the reusable's inputs and live in the reporting job.
+  # hand-off, Pages coverage-html, SBOM artifact) are not expressible
+  # through the reusable's inputs and live in the reporting job.
   build:
     # yamllint disable-line rule:line-length
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-build-artifact.yml@968daa8e7407e9350fa58aebe35bce420f26356a # v0.117.0
@@ -80,15 +80,18 @@ jobs:
     permissions:
       contents: read
 
-  # Retained from the pre-migration node-22 matrix leg: coverage reporting,
-  # Pages artifacts, and the repo SBOM artifact. Not a required context.
+  # Retained from the pre-migration node-22 matrix leg: runs the tests and
+  # hands their coverage to the coverage job below, and uploads the Pages
+  # coverage HTML and the repo SBOM artifact. Not a required context.
   reporting:
     name: 📊 Coverage & Reporting
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
       contents: read
-      pull-requests: write
+    outputs:
+      # Empty unless this run uploaded the coverage the coverage job reads.
+      coverage-artifact-id: ${{ steps.upload-coverage.outputs.artifact-id }}
     steps:
       - name: Harden Runner
         if: ${{ !env.ACT }}
@@ -154,6 +157,22 @@ jobs:
       # The steps below need only the local coverage report the pipeline
       # wrote: they run whenever that step succeeded, even if a later check
       # failed, and not after failed tests or a cancelled run (#1535).
+      # LCOV is the hand-off format: lgtm-ci reads it end to end (#1546).
+      - name: Upload coverage for lgtm-ci
+        id: upload-coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.pipeline.outcome == 'success' && !env.ACT }}
+        with:
+          # reusable-coverage.yml downloads every *-coverage artifact.
+          name: vitest-coverage
+          path: coverage/lcov.info
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
+
+      # Stays local until lgtm-ci's coverage-report artifact carries the HTML
+      # report (#1546): reusable-coverage.yml uploads only its merged file
+      # and badge.
       - name: Upload coverage HTML for Pages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && steps.pipeline.outcome == 'success' && github.ref == 'refs/heads/main' && !env.ACT }}
@@ -161,31 +180,6 @@ jobs:
           name: coverage-html
           path: coverage/
           retention-days: 30
-          overwrite: true
-
-      - name: Generate coverage summary for PR comment
-        if: ${{ !cancelled() && steps.pipeline.outcome == 'success' && github.event_name == 'pull_request' }}
-        run: ./scripts/ci/generate-coverage-summary.sh
-
-      - name: Post coverage comment on PR
-        if: ${{ !cancelled() && steps.pipeline.outcome == 'success' && github.event_name == 'pull_request' && !env.ACT }}
-        uses: ./.github/actions/post-pr-comment
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          comment-file: coverage-comment.md
-          marker: coverage-report
-
-      - name: Generate coverage badges
-        if: ${{ !cancelled() && steps.pipeline.outcome == 'success' }}
-        run: npm run coverage:badges
-
-      - name: Upload coverage badges
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() && steps.pipeline.outcome == 'success' && !env.ACT }}
-        with:
-          name: coverage-badges
-          path: assets/static/badges
-          if-no-files-found: ignore
           overwrite: true
 
       - name: Upload built site artifact
@@ -209,6 +203,29 @@ jobs:
           name: sbom-cyclonedx
           path: sbom.cyclonedx.json
           overwrite: true
+
+  # Coverage summary, PR comment and badge through lgtm-ci (#1546). Runs when
+  # the reporting job uploaded its coverage, even if a later check there
+  # failed; not after failed tests, in a cancelled run or under act, where
+  # nothing is uploaded. The gate stays Vitest's four thresholds
+  # (vitest.config.ts): the reusable's threshold takes one number, so it is
+  # left at 0 (off). The comment is posted on same-repository pull requests
+  # only, under the coverage-report marker the old comment used.
+  coverage:
+    needs: reporting
+    if: ${{ !cancelled() && needs.reporting.outputs.coverage-artifact-id != '' }}
+    # yamllint disable-line rule:line-length
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-coverage.yml@968daa8e7407e9350fa58aebe35bce420f26356a # v0.117.0
+    permissions:
+      contents: read
+      # The reusable's publish-test-summary job posts the PR comment.
+      pull-requests: write
+    with:
+      job-name: '📊 Coverage Summary'
+      # Downloaded into coverage-artifacts/ by the reusable.
+      coverage-files: coverage-artifacts/lcov.info
+      format: lcov
+      egress-policy: block
 
   drift:
     name: 🧬 Verify Generated Artifacts

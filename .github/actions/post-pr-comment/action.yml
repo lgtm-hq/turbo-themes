@@ -9,7 +9,7 @@ inputs:
     required: true
   marker:
     description: >-
-      Unique marker to identify the comment (e.g., "coverage-report")
+      Unique marker to identify the comment (e.g., "lighthouse-ci-comment")
     required: true
   comment-body:
     description: 'The comment body content'

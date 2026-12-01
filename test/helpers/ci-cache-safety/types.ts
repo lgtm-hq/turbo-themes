@@ -46,6 +46,12 @@ export interface Step {
 
 export interface Job {
   uses?: string;
+  /** Kept as written; GitHub requires a string or a boolean, read here as text. */
+  if?: string;
+  /** Inputs of a reusable-workflow call. */
+  with?: Record<string, unknown>;
+  /** Job outputs: name -> expression text. */
+  outputs?: Record<string, string>;
   /** Kept as parsed: a number, or an expression string. */
   'timeout-minutes'?: unknown;
   needs?: string | string[];

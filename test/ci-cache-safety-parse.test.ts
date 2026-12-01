@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { analyze } from './helpers/ci-cache-safety/analyze';
+import { parseWorkflow } from './helpers/ci-cache-safety/parse';
 import { EXACT_CACHE, PERMS_OIDC, useLocal, wf } from './helpers/ci-cache-safety/fixtures';
 import type { Repo } from './helpers/ci-cache-safety/types';
 
@@ -19,6 +20,16 @@ describe('issue #1499: documents the detector cannot walk', () => {
       'a job whose uses: is a list',
       { workflows: { 'w.yml': wf('  j:\n    uses:\n      - ./.github/workflows/x.yml\n') }, actions: {} },
       'w.yml#j: uses is not a string',
+    ],
+    [
+      'a reusable-workflow call whose with: is a string',
+      { workflows: { 'w.yml': wf('  j:\n    uses: ./.github/workflows/x.yml\n    with: inputs\n') }, actions: {} },
+      'w.yml#j: with is not a mapping',
+    ],
+    [
+      'a job whose outputs: is a list',
+      { workflows: { 'w.yml': publishing('    outputs:\n      - id\n    steps: []\n') }, actions: {} },
+      'w.yml#j: outputs is not a mapping',
     ],
     ['steps that are a string', { workflows: { 'w.yml': publishing('    steps: run-this\n') }, actions: {} }, 'w.yml#j: steps is not a list'],
     ['a step that is a string', { workflows: { 'w.yml': publishing('    steps:\n      - just-text\n') }, actions: {} }, 'w.yml#j: step 1 is not a mapping'],
@@ -50,5 +61,21 @@ describe('issue #1499: documents the detector cannot walk', () => {
     expect(f.unanalysable).toContain(
       'w.yml#j: uses ./.github/actions/x, which cannot be resolved to a local action in the repository',
     );
+  });
+});
+
+describe('issue #1546: job-level if, with and outputs', () => {
+  test('are read as text, a mapping and text values', () => {
+    const text = wf(
+      "  j:\n    if: true\n    uses: ./.github/workflows/x.yml\n    with:\n      n: 1\n    outputs:\n      id: 7\n",
+    );
+    const { wf: parsed, problems } = parseWorkflow('w.yml', text);
+    expect(problems).toEqual([]);
+    expect(parsed.jobs?.j).toMatchObject({ if: 'true', with: { n: 1 }, outputs: { id: '7' } });
+  });
+
+  test('are undefined when the job does not set them', () => {
+    const { wf: parsed } = parseWorkflow('w.yml', wf('  j:\n    runs-on: ubuntu-latest\n    steps: []\n'));
+    expect(parsed.jobs?.j).toMatchObject({ if: undefined, with: undefined, outputs: undefined });
   });
 });

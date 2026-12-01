@@ -29,7 +29,6 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['text', 'json', 'html', 'lcov', 'json-summary'],
       reportsDirectory: './coverage',
-      all: true,
       include: ['src/**/*.ts', 'packages/*/src/**/*.ts', 'packages/adapters/*/src/**/*.ts'],
       // Exclusion audit: last reviewed 2026-07-17.
       // Re-review quarterly, or whenever a new entry is added.

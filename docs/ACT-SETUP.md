@@ -99,12 +99,13 @@ The following workflow steps automatically skip when running under `act` due to
 `if: ${{ !env.ACT }}` conditions:
 
 1. **Harden Runner** - Network security step (not needed locally)
-2. **Post coverage comment on PR** - GitHub-only feature
+2. **Upload coverage for lgtm-ci** - Artifact upload; with nothing uploaded, the
+   `coverage` job (lgtm-ci `reusable-coverage.yml`: summary, PR comment, badge) is
+   skipped too
 3. **Upload coverage HTML for Pages** - Artifact upload to Pages
-4. **Upload coverage badges** - Artifact upload
-5. **Upload JS dist artifact** - Artifact upload
-6. **Upload built site artifact** - Artifact upload
-7. **Upload SBOM artifact** - Artifact upload
+4. **Upload JS dist artifact** - Artifact upload
+5. **Upload built site artifact** - Artifact upload
+6. **Upload SBOM artifact** - Artifact upload
 
 ### Steps That Run Locally
 
@@ -114,7 +115,6 @@ All core quality checks run in the act environment:
 - ✅ Setup environment (Node, Ruby, dependencies)
 - ✅ Validate commit messages (if pull_request event)
 - ✅ Run CI pipeline (lint, format, build, test, etc.)
-- ✅ Generate coverage badges
 - ✅ Generate SBOM (if installed)
 
 ## Matrix Testing with act

@@ -116,7 +116,6 @@ safe_remove "playwright" "Playwright artifacts"
 # Remove CI-generated comment files
 safe_remove_file "playwright-comment.md" "Playwright PR comment file"
 safe_remove_file "lighthouse-comment.md" "Lighthouse PR comment file"
-safe_remove_file "coverage-comment.md" "Coverage PR comment file"
 
 # Remove any other test output files
 find . -name "test-results" -type d -exec rm -rf {} + 2>/dev/null || true
