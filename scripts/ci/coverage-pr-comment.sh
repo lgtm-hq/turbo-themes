@@ -75,7 +75,6 @@ $COVERAGE_SUMMARY
 
 ### 📁 View Detailed Report
 
-- 📊 [View full coverage report on Codecov](https://codecov.io/gh/${GITHUB_REPOSITORY}/pull/${PR_NUMBER})
 - 📦 [Download coverage artifacts](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})
 
 ---

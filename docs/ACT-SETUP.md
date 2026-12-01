@@ -99,13 +99,12 @@ The following workflow steps automatically skip when running under `act` due to
 `if: ${{ !env.ACT }}` conditions:
 
 1. **Harden Runner** - Network security step (not needed locally)
-2. **Upload coverage to Codecov** - External service upload
-3. **Post coverage comment on PR** - GitHub-only feature
-4. **Upload coverage HTML for Pages** - Artifact upload to Pages
-5. **Upload coverage badges** - Artifact upload
-6. **Upload JS dist artifact** - Artifact upload
-7. **Upload built site artifact** - Artifact upload
-8. **Upload SBOM artifact** - Artifact upload
+2. **Post coverage comment on PR** - GitHub-only feature
+3. **Upload coverage HTML for Pages** - Artifact upload to Pages
+4. **Upload coverage badges** - Artifact upload
+5. **Upload JS dist artifact** - Artifact upload
+6. **Upload built site artifact** - Artifact upload
+7. **Upload SBOM artifact** - Artifact upload
 
 ### Steps That Run Locally
 

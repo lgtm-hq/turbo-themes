@@ -79,31 +79,6 @@ allowed-endpoints: >
 
 - Installing Ruby gems (`bundle install`)
 
-### Codecov
-
-The Coverage & Reporting job in `quality-ci-main.yml` allows:
-
-```yaml
-allowed-endpoints: >
-  codecov.io:443 api.codecov.io:443 cli.codecov.io:443 uploader.codecov.io:443
-```
-
-`codecov/codecov-action` v7.1.1 with this job's inputs contacts:
-
-| Host                                       | Used for                                              | Allowed                   |
-| ------------------------------------------ | ----------------------------------------------------- | ------------------------- |
-| `cli.codecov.io`                           | CLI binary, version lookup, `SHA256SUM` and its `.sig` | Yes (#1535)               |
-| `keybase.io`                               | PGP key that verifies the CLI signature               | No, awaiting approval     |
-| `ingest.codecov.io`                        | Upload endpoint of `upload-coverage`                  | No, awaiting approval     |
-| Storage host returned by the ingest call   | Report payload (pre-signed `PUT`)                     | Unknown until measured    |
-| `o26192.ingest.us.sentry.io`               | CLI telemetry (on unless `disable_telem: true`)       | No                        |
-
-A host that shares an address with an allowed one can appear to work, so check
-by name, not by whether past runs passed. `test/quality-ci-coverage-upload.test.ts`
-pins the first three rows: it fails when any of them is added to or removed
-from the allowlist without updating the test. The storage and telemetry hosts
-are not pinned.
-
 ### Sigstore (SBOM Signing)
 
 ```yaml
@@ -190,8 +165,7 @@ allowed-endpoints: >
   raw.githubusercontent.com:443 github-releases.githubusercontent.com:443
   release-assets.githubusercontent.com:443 rubygems.org:443 api.rubygems.org:443
   index.rubygems.org:443 bundler.rubygems.org:443 rubygems.global.ssl.fastly.net:443
-  cache.ruby-lang.org:443 pypi.org:443 files.pythonhosted.org:443 codecov.io:443
-  api.codecov.io:443 cli.codecov.io:443 uploader.codecov.io:443
+  cache.ruby-lang.org:443 pypi.org:443 files.pythonhosted.org:443
 ```
 
 **Rationale:**
@@ -201,7 +175,6 @@ allowed-endpoints: >
 - npm: Installing and resolving Node.js dependencies
 - Ruby: Installing Ruby and Bundler (RubyGems endpoints and Ruby tarball cache)
 - Python: Installing Python tooling via `uv` and PyPI
-- Codecov: Coverage upload (Coverage & Reporting job; see [Codecov](#codecov))
 
 ### Publish Gem Workflow
 
