@@ -439,3 +439,53 @@ jobs:
           WORKFLOW_TRIGGER: ${{ github.event_name }}
           RUN_ID: ${{ github.run_id }}
         run: ./scripts/ci/verify-sbom-release-signatures.sh "$GH_REPO" "$RELEASE_TAG" "$SBOM_MANIFEST"
+
+  # One issue per release tag when this run does not finish green (#1344),
+  # filed by lgtm-ci's reusable-release-failure-notifier.yml under the
+  # tracking key release-failure:release-publish-pr:<tag>. A later attempt
+  # for the same tag that fails comments on it; one in which every job
+  # succeeds or is skipped closes it. Every other result is filed: failure,
+  # and cancelled, which includes a job that hit its timeout-minutes.
+  #
+  # always(), as the reusable prescribes: it reads every job's result from
+  # toJson(needs) and decides itself, so a green run only closes an open
+  # issue and files nothing. It needs every other job in this file, so it is
+  # the last job and nothing waits on it: its own failure turns the run red,
+  # it cannot turn a failed job green. Only this job holds issues: write. It
+  # checks out no code of this repository, restores no cache and gets no
+  # secrets; the reusable blocks egress to its fixed github-minimal preset.
+  #
+  # Keyed on the validated tag. A manual run whose tag did not resolve has
+  # no tag to key on and is not reported; whoever started it sees it fail.
+  notify-failure:
+    name: Report release failure
+    needs:
+      - resolve-tag
+      - sbom
+      - sbom-artifact-check
+      - sbom-signature-precheck
+      - github-release
+      - sbom-release-upload
+      - sbom-release-verify
+      - sbom-signature-verify
+    if: >-
+      always() &&
+      (needs.resolve-tag.outputs.tag != '' ||
+      (github.event_name == 'push' && github.ref_type == 'tag'))
+    # yamllint disable-line rule:line-length
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-release-failure-notifier.yml@968daa8e7407e9350fa58aebe35bce420f26356a # v0.117.0
+    permissions:
+      # read: the run's jobs and failed-job logs for the issue body
+      actions: read
+      # read: the reusable's own lgtm-ci tooling checkout
+      contents: read
+      # write: file, comment on and close the deduplicated issue
+      issues: write
+    with:
+      workflow-key: release-publish-pr
+      tag: ${{ needs.resolve-tag.outputs.tag || github.ref_name }}
+      channels: ${{ toJson(needs) }}
+      # No automatic re-run watches this workflow, so every failed attempt
+      # files at once.
+      max-reruns: 0
+      egress-policy: block

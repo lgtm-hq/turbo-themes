@@ -330,6 +330,68 @@ A rejection fails the job at once. Without an answer, GitHub fails the waiting j
 - After that, which includes every run that expired waiting: run `publish-python.yml`
   manually on the tag. It rebuilds and asks for approval again.
 
+### Release failure issues
+
+Every release lane files a GitHub issue when it fails (#1344), through one of lgtm-ci's
+two notifier workflows. Each lane ends with a `notify-failure` job (named "Report
+release failure") that needs every other job of its workflow, so nothing waits on it: a
+failed notifier turns the run red but never turns a failed job green. It is the only job
+in its workflow with `issues: write`, and it checks out no code of this repository,
+restores no cache and gets no secrets.
+
+| Lane                           | Workflow                 | lgtm-ci notifier                        | Tracking key (one open issue)                   |
+| ------------------------------ | ------------------------ | --------------------------------------- | ----------------------------------------------- |
+| Version PR                     | `release-version-pr.yml` | `reusable-main-failure-notifier.yml`    | `main-workflow-failure:release-version-pr:main` |
+| Tag creation                   | `release-auto-tag.yml`   | `reusable-main-failure-notifier.yml`    | `main-workflow-failure:release-auto-tag:main`   |
+| GitHub release and SBOM upload | `release-publish-pr.yml` | `reusable-release-failure-notifier.yml` | `release-failure:release-publish-pr:<tag>`      |
+| npm                            | `publish-npm.yml`        | `reusable-release-failure-notifier.yml` | `release-failure:publish-npm:<tag>`             |
+| PyPI                           | `publish-python.yml`     | `reusable-release-failure-notifier.yml` | `release-failure:publish-python:<tag>`          |
+| RubyGems                       | `publish-gem.yml`        | `reusable-release-failure-notifier.yml` | `release-failure:publish-gem:<tag>`             |
+
+**Tag lanes** (the last four): the notifier runs after every run on a tag and reads each
+job's result. A result of `failure` or `cancelled` (which includes a job that hit its
+timeout) files the issue for that tag and lane, titled
+`fix(release): tag publish failed: <tag> (<lane>)`, with a table of every job's result,
+the run link, the commit, the failed job and step. A later attempt for the same tag that
+fails comments on the open issue; one in which every job succeeds or is skipped closes
+it with a comment. A green first run files nothing. A run on a branch is not reported
+(there is no tag to key on); for `release-publish-pr.yml` a manual run is keyed on the
+tag it resolved, and one whose tag did not resolve is not reported.
+
+**Branch lanes** (version PR and tag creation): the notifier runs only when the job on
+`main` failed or was cancelled, and files the issue titled
+`fix(ci): main workflow failed: main (<lane>)`; a later failure comments on it. A green
+run, a no-op and the release-commit skip file nothing. A run that the concurrency group
+cancels before it starts runs no job and files nothing. These issues are keyed on
+`main`, not on the release, and lgtm-ci's branch notifier never closes them: close the
+issue by hand with the link of the run that recovered.
+
+**What to do with an issue:** follow the recovery section of the lane above
+(`release-version-pr.yml`, `release-publish-pr.yml`, `publish-python.yml`). For tag
+creation, a run that failed before pushing the tag can be repeated with "Re-run failed
+jobs", or with the manual trigger and the version. For npm and RubyGems, "Re-run failed
+jobs" repeats the publish; a version that already reached the registry cannot be
+published again, so check the registry first. The issue body itself carries lgtm-ci's
+generic recovery tiers, not these steps (see "Not covered" below).
+
+**Not covered yet** (upstream in lgtm-ci, #1344 stays open for them):
+
+- A PyPI publish left waiting for the `pypi` environment approval. The notifier waits
+  for the `publish` job like for any other job, so nothing is filed until the approval
+  is rejected or GitHub expires it after 30 days. lgtm-ci has no observer for pending
+  approvals.
+- The recovery steps of this document in the issue body: neither notifier takes a
+  recovery text or link from the caller.
+- Closing a branch-lane issue when a later run succeeds.
+
+The version PR lane's notifier goes away at the cutover to lgtm-ci's
+`reusable-release-version-pr.yml` (#1526), which reports its own failures under
+`release-automation-failure:release-version-pr:main`. Close an open
+`main-workflow-failure:release-version-pr:main` issue by hand at that point.
+
+**Proof:** the wiring is tested (`test/release-failure-notifier.test.ts`); that an issue
+is filed, updated and closed can only be shown by a real run.
+
 ### `.github/workflows/publish-npm-test.yml`
 
 Manual publish workflow for pushing test/beta builds to npm under a non-`latest`
@@ -408,10 +470,12 @@ These commit types do not trigger releases:
 
 ### Tag Created But No Release
 
-1. Check `release-publish-pr.yml` workflow (for tagged releases) or
+1. Look for an open issue with the tag in its title (see "Release failure issues"): each
+   lane that failed on the tag has one, with the run link and the failed job
+2. Check `release-publish-pr.yml` workflow (for tagged releases) or
    `publish-npm-test.yml` (for manual test publishes)
-2. Verify npm token permissions and that `NPM_TOKEN` is configured in repository secrets
-3. Check that the GitHub release job completed and attached SBOM artifacts correctly
+3. Verify npm token permissions and that `NPM_TOKEN` is configured in repository secrets
+4. Check that the GitHub release job completed and attached SBOM artifacts correctly
 
 ## 📚 Best Practices
 

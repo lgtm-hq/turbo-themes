@@ -290,3 +290,38 @@ jobs:
           PUBLISHED_STALE: ${{ steps.verify_published.outputs.stale }}
           PUBLISHED_DETAIL: ${{ steps.verify_published.outputs.detail }}
         run: ./scripts/ci/generate-version-pr-summary.sh
+
+  # Files or updates one issue when this workflow fails on main (#1344), with
+  # lgtm-ci's reusable-main-failure-notifier.yml under the tracking key
+  # main-workflow-failure:release-version-pr:main; a later failure comments
+  # on the open issue. Runs only when version-pr failed or was cancelled (a
+  # timeout or a manual cancel; a run the concurrency group cancels before it
+  # starts runs no job at all). A green run, a no-op and the release-commit
+  # skip file nothing. The reusable has no success path, so a later green run
+  # does not close the issue: close it by hand with the run that recovered.
+  # Nothing waits on this job, so it cannot turn a failed job green. Only
+  # this job holds issues: write; it checks out no code of this repository,
+  # restores no cache and gets no secrets.
+  #
+  # Delete this job at the #1526 cutover: lgtm-ci's
+  # reusable-release-version-pr.yml reports its own failures.
+  notify-failure:
+    name: Report release failure
+    needs: [version-pr]
+    if: >-
+      always() &&
+      github.ref == 'refs/heads/main' &&
+      (needs.version-pr.result == 'failure' || needs.version-pr.result == 'cancelled')
+    # yamllint disable-line rule:line-length
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-main-failure-notifier.yml@968daa8e7407e9350fa58aebe35bce420f26356a # v0.117.0
+    permissions:
+      # read: the run's jobs for the issue body
+      actions: read
+      # read: the reusable's own lgtm-ci tooling checkout
+      contents: read
+      # write: file and comment on the deduplicated issue
+      issues: write
+    with:
+      workflow-key: release-version-pr
+      failure-issue-labels: bug,ci,release,automation
+      egress-policy: block

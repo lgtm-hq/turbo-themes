@@ -5,9 +5,12 @@
  *
  * Supported: `${{ }}` wrapping, `!`, `&&`, `||`, `==`, `!=`, parentheses,
  * string/number/boolean/null literals, property paths with `.name`, `[n]` and
- * the `.*` object filter, and the functions `contains`, `startsWith` and
- * `toJSON`. Anything else throws, so an unsupported condition fails the test
- * rather than being evaluated wrongly.
+ * the `.*` object filter, the functions `contains`, `startsWith` and `toJSON`
+ * (names are case-insensitive, as in GitHub, so `toJson` works too), and the
+ * status function `always()`, which is true whatever the job status. The
+ * other status functions (`success()`, `failure()`, `cancelled()`) depend on
+ * the run's state and are not supported. Anything else throws, so an
+ * unsupported condition fails the test rather than being evaluated wrongly.
  *
  * By default a missing property evaluates to `null`. GitHub documents that
  * dereferencing a property that does not exist yields an empty string, which
@@ -127,7 +130,11 @@ const FUNCTIONS: Record<string, (...args: Value[]) => Value> = {
       .toLowerCase()
       .startsWith(String(prefix ?? '').toLowerCase()),
   toJSON: (value) => toJSON(value),
+  always: () => true,
 };
+
+// GitHub matches function names case-insensitively (`toJson`, `toJSON`).
+const FUNCTIONS_BY_NAME = new Map(Object.entries(FUNCTIONS).map(([name, fn]) => [name.toLowerCase(), fn]));
 
 /** Evaluates `expression` against `context` (e.g. `{ github: { event } }`). */
 export function evaluate(
@@ -210,7 +217,7 @@ export function evaluate(
     if (t.value === 'false') return false;
     if (t.value === 'null') return null;
     if (isOp('(')) {
-      const fn = FUNCTIONS[t.value];
+      const fn = FUNCTIONS_BY_NAME.get(t.value.toLowerCase());
       if (!fn) throw new Error(`unsupported function ${t.value}`);
       pos += 1;
       const args: Value[] = [];

@@ -24,6 +24,8 @@ describe('gha-expression helper', () => {
     ["'it''s'", "it's"],
     ['github.event.pull_request.number == 7', true],
     ['null == github.event.nothing', true],
+    ["always() && 'ran'", 'ran'],
+    ["toJson(github.event.pull_request.assignees) == '[]'", true],
   ])('%s', (expression, expected) => {
     expect(evaluate(expression, ctx)).toBe(expected);
   });
@@ -56,7 +58,17 @@ describe('gha-expression helper', () => {
     expect(jobRuns("''", ctx)).toBe(false);
   });
 
-  test.each(['format(1)', "github.event.action > 'a'", "'open", 'a b', '('])('rejects %s', (expression) => {
+  test.each([
+    'format(1)',
+    "github.event.action > 'a'",
+    "'open",
+    'a b',
+    '(',
+    // Status functions other than always() depend on the run's state.
+    'success()',
+    'failure()',
+    'cancelled()',
+  ])('rejects %s', (expression) => {
     expect(() => evaluate(expression, ctx)).toThrow();
   });
 });
