@@ -19,8 +19,13 @@ import { splitSpecifier } from './workspace-packages';
  *   `spawnSync`, called directly, with a literal command (or program and
  *   argument list) or a module-level constant, and an object-literal
  *   options argument whose keys are all known; `cwd` must evaluate.
- * - Never read: the `Bun` global, computed or indirect access to the global
- *   object, `process` bindings, `eval`/`Function`, `createRequire`.
+ * - Never read: the `Bun` global, any reference to `globalThis` or `global`,
+ *   `import.meta` beyond `url`, `dirname` and `filename`, any `.require(`
+ *   member call, `process` bindings and `getBuiltinModule`, `Worker`,
+ *   `eval`/`Function`, `createRequire`, and `\u` escapes in identifiers.
+ *
+ * Scope: see ./script-graph.ts; this is a regression guard for ordinary code,
+ * not the security boundary.
  */
 export interface Launch {
   line: number;
@@ -58,8 +63,12 @@ const OPTION_KEYS = new Set(['cwd', 'stdio', 'encoding', 'timeout', 'maxBuffer',
 // Ways to reach a process or load code that no specifier or launch above names.
 const NEVER_READ: [RegExp, string][] = [
   [/(?<![\w.$])Bun\b/g, 'the Bun global is not read'],
-  [/(?<![\w.$])(?:globalThis|global)\s*(?:\[|\??\.\s*(?:Bun|process|require)\b)/g, 'computed or indirect global access is not read'],
-  [/(?<![\w.$])process\s*(?:\[|\??\.\s*(?:binding|_linkedBinding|dlopen)\b)/g, 'process bindings are not read'],
+  [/(?<![\w.$])(?:globalThis|global)\b/g, 'the global object is not read'],
+  [/(?<![\w.$])import\s*\.\s*meta\b(?!\s*\.\s*(?:url|dirname|filename)\b)/g, 'import.meta is read only as url, dirname or filename'],
+  [/\.\s*require\s*\(/g, 'a .require( member call is not read'],
+  [/(?<![\w.$])process\s*(?:\[|\??\.\s*(?:binding|_linkedBinding|dlopen|getBuiltinModule)\b)/g, 'process bindings are not read'],
+  [/(?<![\w.$])Worker\b/g, 'Worker is not read'],
+  [/\\u[0-9A-Fa-f{]/g, 'an escape in an identifier is not read'],
   [/(?<![\w.$])(?:eval|Function)\s*\(|\bnew\s+Function\b/g, 'code built from strings is not read'],
   [/(?<![\w.$])createRequire\b/g, 'createRequire is not read'],
 ];

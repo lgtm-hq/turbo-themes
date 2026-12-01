@@ -15,7 +15,15 @@ import { resolveWorkspaceImport, splitSpecifier, workspacePackages } from './wor
  * It fails closed: a part led by a runner (`bun`, `node`, `npm`, `./x.sh`,
  * ...) that is neither a known script, a local file, `bun install` nor a
  * declared dependency's binary throws, and so does any import, source or
- * process launch it cannot resolve.
+ * process launch it cannot resolve, and any loaded file it does not read.
+ *
+ * Scope (#1526): a regression guard for code written in the ordinary way,
+ * giving early warning before lgtm-hq/lgtm-ci#1770 turns on
+ * disable-sudo-and-containers for the hook job. It is not the security
+ * boundary: harden-runner enforces that at run time, and a hook that reaches
+ * sudo then fails loudly. Every form ordinary code here could use to load
+ * code or start a process is followed or refused; deliberate obfuscation is
+ * covered only where refusing a whole class is cheap.
  */
 export interface ScriptGraph {
   /** Command strings, with the directory they run in. */
@@ -41,6 +49,10 @@ const KNOWN_COMMANDS = new Set([
 const SHELL_FUNCTION = /^\s*(?:function\s+)?([A-Za-z_][\w-]*)\s*\(\)\s*\{/gm;
 const LOCAL_FILE = /^[\w./-]+\.(?:sh|mjs|cjs|js|ts|mts)$/;
 const SCRIPT_MODULE = /\.(?:mjs|cjs|js|ts|mts)$/;
+// Loaded as data, never run.
+const DATA_FILE = /\.json$/;
+// A dependency binary is named, never reached by a path.
+const BINARY_NAME = /^[A-Za-z0-9_@][\w.@+-]*$/;
 const MODULE_SUFFIXES = ['', '.mjs', '.js', '.ts', '.cjs', '.mts', '/index.mjs', '/index.js', '/index.ts'];
 
 function readJson(path: string): Record<string, unknown> {
@@ -87,15 +99,22 @@ export function scriptGraph(root: string, cwd: string, commandLine: string): Scr
   const workspace = workspacePackages(root);
   const workspaceNames = new Set(workspace.keys());
 
-  // `here` is the working directory of the process that loads the file. For
-  // a shell script, returns the directory it ends in (a sourced `cd` persists).
-  const addFile = (path: string, here: string): string | undefined => {
+  // `here` is the working directory of the process that loads the file;
+  // `as` says how it is loaded: run by a command (by its extension), sourced
+  // by a shell, or imported by a module. A file read neither as a shell
+  // script, nor as a module, nor as JSON data is refused. For a shell script,
+  // returns the directory it ends in (a sourced `cd` persists).
+  const addFile = (path: string, here: string, as: 'run' | 'source' | 'import' = 'run'): string | undefined => {
+    const shell = as === 'source' || (as === 'run' && extname(path) === '.sh');
+    if (!shell && !SCRIPT_MODULE.test(path) && !(as === 'import' && DATA_FILE.test(path))) {
+      throw new Error(`${relative(root, path)} is loaded but is not a file the walker reads`);
+    }
     const key = `${here}#${path}`;
     if (visited.has(key)) return undefined;
     visited.add(key);
     files.add(path);
     const text = readFileSync(path, 'utf8');
-    if (extname(path) === '.sh') {
+    if (shell) {
       const functions = new Set([...text.matchAll(SHELL_FUNCTION)].map((m) => m[1]));
       return walkSegments(here, commandSegments(text), functions);
     }
@@ -104,7 +123,7 @@ export function scriptGraph(root: string, cwd: string, commandLine: string): Scr
       for (const specifier of reads.imports) {
         if (!specifier.startsWith('.')) {
           const dir = workspace.get(splitSpecifier(specifier).name) as string;
-          addFile(resolveWorkspaceImport(dir, specifier), here);
+          addFile(resolveWorkspaceImport(dir, specifier), here, 'import');
           continue;
         }
         const base = resolve(dirname(path), specifier);
@@ -112,7 +131,7 @@ export function scriptGraph(root: string, cwd: string, commandLine: string): Scr
         const typescript = base.endsWith('.js') ? [base.replace(/\.js$/, '.ts')] : [];
         const target = [...MODULE_SUFFIXES.map((suffix) => base + suffix), ...typescript].find(isFile);
         if (!target) throw new Error(`${path}: cannot resolve ${specifier}`);
-        addFile(target, here);
+        addFile(target, here, 'import');
       }
       for (const launch of reads.launches) {
         const dir = launch.cwd ?? here;
@@ -133,6 +152,7 @@ export function scriptGraph(root: string, cwd: string, commandLine: string): Scr
 
   /** Whether `word` is an installed dependency's binary, seen from `dir`. */
   const dependencyBinary = (dir: string, word: string): boolean => {
+    if (!BINARY_NAME.test(word) || word === '..') return false;
     for (let here = dir; here === root || here.startsWith(root + sep); here = dirname(here)) {
       if (isFile(join(here, 'node_modules', '.bin', word))) return true;
       if (here === root) break;
@@ -151,7 +171,7 @@ export function scriptGraph(root: string, cwd: string, commandLine: string): Scr
         const sourced = (words[1] ?? '').replace(/^(['"])(.*)\1$/, '$2');
         const target = resolve(here, sourced);
         if (!/^[\w./-]+$/.test(sourced) || !isFile(target)) throw new Error(`cannot resolve "${part}" in ${where(here)}`);
-        here = addFile(target, here) ?? here;
+        here = addFile(target, here, 'source') ?? here;
         continue;
       }
       if (words[0] === 'cd') {

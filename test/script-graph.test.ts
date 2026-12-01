@@ -51,7 +51,7 @@ describe('scriptGraph', () => {
 
   test('follows extensionless and side-effect imports, not path-like string constants', () => {
     write('tools/a.mjs', "import { b } from './lib/b';\nimport './lib/setup.mjs';\nexport const DIST = './dist';\n");
-    write('tools/lib/setup.mjs', 'globalThis.x = 1;\n');
+    write('tools/lib/setup.mjs', 'export const ready = true;\n');
     expect(scriptGraph(root, root, 'node tools/a.mjs').files.map((f) => relative(root, f))).toEqual([
       'tools/a.mjs',
       'tools/lib/b.mjs',
@@ -95,6 +95,30 @@ describe('scriptGraph', () => {
   test('fails closed on an import it cannot resolve', () => {
     write('tools/a.mjs', "import { c } from './lib/missing';\n");
     expect(() => scriptGraph(root, root, 'node tools/a.mjs')).toThrow('cannot resolve ./lib/missing');
+  });
+
+  test.each(['./x.tsx', './x.jsx', './x.cts', './addon.node'])('refuses an import of %s, which it does not read', (specifier) => {
+    write(`tools/${specifier.slice(2)}`, 'export {};\n');
+    write('tools/a.mjs', `import x from '${specifier}';\n`);
+    expect(() => scriptGraph(root, root, 'node tools/a.mjs')).toThrow('is loaded but is not a file the walker reads');
+  });
+
+  test('reads an imported .json file as data', () => {
+    write('tools/data.json', '{}\n');
+    write('tools/a.mjs', "import data from './data.json' with { type: 'json' };\n");
+    expect(scriptGraph(root, root, 'node tools/a.mjs').files.map((f) => relative(root, f))).toEqual(['tools/a.mjs', 'tools/data.json']);
+  });
+
+  test('reads a sourced file as shell whatever its name', () => {
+    write('tools/env', 'python3 x.py\n');
+    write('hook.sh', '#!/usr/bin/env bash\nsource ./tools/env\n');
+    expect(() => scriptGraph(root, root, './hook.sh')).toThrow('cannot analyse "python3 x.py"');
+  });
+
+  test('accepts only a plain name as a dependency binary', () => {
+    write('node_modules/tools/evil', '');
+    write('hook.sh', '#!/usr/bin/env bash\n../tools/evil\n');
+    expect(() => scriptGraph(root, root, './hook.sh')).toThrow('cannot analyse "../tools/evil"');
   });
 
   test('allows bun install, which runs no repository script', () => {

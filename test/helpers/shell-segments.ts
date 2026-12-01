@@ -25,9 +25,10 @@ function normalise(segment: string): string {
     if (first === undefined) break;
     if (PREFIXES.has(first) || ASSIGNMENT.test(first)) {
       words.shift();
-    } else if (first === 'command' && !words[1]?.startsWith('-')) {
-      // `command x` runs x; `command -v x` only looks it up.
+    } else if (first === 'command' && words[1] !== '-v' && words[1] !== '-V') {
+      // `command [-p] x` runs x; only `command -v x` / `-V x` look it up.
       words.shift();
+      while (words[0]?.startsWith('-')) words.shift();
     } else if (first === 'env') {
       words.shift();
       while (words[0]?.startsWith('-')) words.shift();
@@ -67,20 +68,30 @@ export function commandSegments(text: string): string[] {
   // Inside `[[ ... ]]`, `&&`, `||` and parentheses are test operators.
   const inTest = (): boolean => (current.match(/\[\[/g)?.length ?? 0) > (current.match(/\]\]/g)?.length ?? 0);
   // A heredoc's body (from the next line to its delimiter) is data, not commands.
-  let heredoc: { delimiter: string } | undefined;
+  // An unquoted heredoc expands `$(...)`, backticks and `${...}` in its body,
+  // which would run commands; such a body is refused rather than skipped.
+  let heredoc: { delimiter: string; expands: boolean } | undefined;
   const source = text.replace(/\\\n/g, ' ');
   for (let i = 0; i < source.length; i += 1) {
     const ch = source[i];
     const two = source.slice(i, i + 2);
-    const heredocStart = quote === '' && two === '<<' && source[i + 2] !== '<' ? /^<<-?\s*(['"]?)(\w+)\1/.exec(source.slice(i)) : null;
-    if (heredocStart) {
-      heredoc = { delimiter: heredocStart[2] };
+    const heredocStart = quote === '' && two === '<<' ? /^<<-?\s*(['"]?)(\w+)\1/.exec(source.slice(i)) : null;
+    if (quote === '' && source.startsWith('<<<', i)) {
+      // A here-string feeds a word to stdin; the line goes on as usual.
+      current += '<<<';
+      i += 2;
+    } else if (heredocStart) {
+      heredoc = { delimiter: heredocStart[2], expands: heredocStart[1] === '' };
       current += heredocStart[0];
       i += heredocStart[0].length - 1;
     } else if (ch === '\n' && heredoc !== undefined) {
       flush();
       const body = source.slice(i + 1).split('\n');
       const end = body.findIndex((line) => line.trim() === heredoc?.delimiter);
+      const lines = end === -1 ? body : body.slice(0, end);
+      if (heredoc.expands && lines.some((line) => /\$\(|`|\$\{/.test(line))) {
+        throw new Error(`a heredoc body with command or parameter substitutions cannot be analysed: <<${heredoc.delimiter}`);
+      }
       i = end === -1 ? source.length : i + 1 + body.slice(0, end + 1).join('\n').length;
       heredoc = undefined;
     } else if (quote === "'") {
@@ -95,8 +106,11 @@ export function commandSegments(text: string): string[] {
     } else if (ch === '`') {
       throw new Error(`backtick command substitution cannot be analysed: ${text.trim()}`);
     } else if (source.startsWith('$((', i)) {
-      // Arithmetic expansion runs no command: an empty placeholder up to its `))`.
+      // Arithmetic expansion runs no command unless it holds a substitution:
+      // refused then, an empty placeholder up to its `))` otherwise.
       const end = source.indexOf('))', i + 3);
+      const expression = source.slice(i + 3, end === -1 ? source.length : end);
+      if (/\$\(|`/.test(expression)) throw new Error(`a command substitution inside $(( )) cannot be analysed: ${expression.trim()}`);
       current += '$(())';
       i = (end === -1 ? source.length : end + 2) - 1;
     } else if (two === '$(') {

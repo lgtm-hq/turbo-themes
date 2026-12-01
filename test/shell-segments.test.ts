@@ -18,6 +18,9 @@ describe('commandSegments', () => {
     ['a subshell', '(cd pkg && ./build.sh)', ['cd pkg', './build.sh']],
     ['assignments and negation before a command', 'FOO=1 BAR=2 ! node x.mjs', ['node x.mjs']],
     ['a line continuation', 'bun run \\\n  build', ['bun run build']],
+    ['a here-string, and the command after it', 'jq . <<< word\n./tools/check.sh', ['jq . <<< word', './tools/check.sh']],
+    ['a quoted heredoc with substitutions in its body', "cat <<'EOF'\n$(./x.sh) \x60y\x60 ${z}\nEOF\nnode a.mjs", ["cat <<'EOF'", 'node a.mjs']],
+    ['command -p and command -V', 'command -p ./x.sh; command -V bun', ['./x.sh', 'command -V bun']],
   ])('splits %s', (_, text, expected) => {
     expect(commandSegments(text)).toEqual(expected);
   });
@@ -28,6 +31,15 @@ describe('commandSegments', () => {
 
   test('drops comments, backticks in them included', () => {
     expect(commandSegments('# run `x` first\nbun run a # trailing `y`\n')).toEqual(['bun run a']);
+  });
+
+  test.each([
+    ['an unquoted heredoc running a command', 'cat <<EOF\n$(./x.sh)\nEOF', 'a heredoc body with command or parameter substitutions'],
+    ['an unquoted heredoc with a backtick', 'cat <<EOF\n\x60./x.sh\x60\nEOF', 'a heredoc body with command or parameter substitutions'],
+    ['an unquoted heredoc with a parameter expansion', 'cat <<EOF\n${PATH}\nEOF', 'a heredoc body with command or parameter substitutions'],
+    ['a command substitution in arithmetic', 'n=$(( $(./x.sh) + 1 ))', 'a command substitution inside $(( )) cannot be analysed'],
+  ])('refuses %s', (_, text, message) => {
+    expect(() => commandSegments(text)).toThrow(message);
   });
 
   test('refuses backtick command substitution', () => {
