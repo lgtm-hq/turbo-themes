@@ -33,14 +33,21 @@ export interface Findings {
 }
 
 export interface Step {
+  /** Kept as parsed; GitHub requires a string, but the parser does not check it. */
+  id?: unknown;
   name?: string;
+  /** Kept as parsed: a number, or an expression string. */
+  'timeout-minutes'?: unknown;
   uses?: string;
+  run?: unknown;
   if?: string;
   with?: Record<string, unknown>;
 }
 
 export interface Job {
   uses?: string;
+  /** Kept as parsed: a number, or an expression string. */
+  'timeout-minutes'?: unknown;
   needs?: string | string[];
   permissions?: unknown;
   strategy?: unknown;

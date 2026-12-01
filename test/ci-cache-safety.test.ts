@@ -17,6 +17,7 @@ import { load } from 'js-yaml';
 import { describe, expect, test } from 'vitest';
 import { analyze } from './helpers/ci-cache-safety/analyze';
 import { loadRepo } from './helpers/ci-cache-safety/repo';
+import { allowedEndpoints } from './helpers/ci-cache-safety/steps';
 
 // Issue #1473: the cache rules in test/helpers/ci-cache-safety/, applied to
 // this repository's workflows, composite actions and Pages bundle manifest.
@@ -150,10 +151,6 @@ describe('PyPI build/publish split (issue #1347)', () => {
   const stepUsing = (job: SplitJob, name: string): SplitStep | undefined => job.steps.find((s) => action(s) === name);
   const stepRunning = (job: SplitJob, script: string): SplitStep | undefined =>
     job.steps.find((s) => (s.run ?? '').includes(script));
-  const allowlist = (job: SplitJob): string[] =>
-    String(stepUsing(job, 'step-security/harden-runner')?.with?.['allowed-endpoints'] ?? '')
-      .split(/\s+/)
-      .filter(Boolean);
   const runScripts = (job: SplitJob): string[] =>
     job.steps.flatMap((s) => [...(s.run ?? '').matchAll(/\.\/scripts\/[\w./-]+/g)].map((m) => m[0]));
 
@@ -177,8 +174,8 @@ describe('PyPI build/publish split (issue #1347)', () => {
 
   test('the build job restores no cache and its install reaches the npm registry', () => {
     expect(stepUsing(build, './.github/actions/setup-env')?.with?.cache).toBe('false');
-    expect(allowlist(build)).toContain('registry.npmjs.org:443');
-    expect(allowlist(build)).not.toContain('upload.pypi.org:443');
+    expect(allowedEndpoints(build)).toContain('registry.npmjs.org:443');
+    expect(allowedEndpoints(build)).not.toContain('upload.pypi.org:443');
   });
 
   test('the publish job holds the identity and needs the build job', () => {
@@ -242,7 +239,7 @@ describe('PyPI build/publish split (issue #1347)', () => {
   });
 
   test('both jobs block egress, and the publish job has no package registry to install from', () => {
-    const hosts = allowlist(publish);
+    const hosts = allowedEndpoints(publish);
     expect(hosts).toContain('upload.pypi.org:443');
     for (const host of ['registry.npmjs.org:443', 'npmjs.org:443', 'bun.sh:443', 'files.pythonhosted.org:443']) {
       expect(hosts).not.toContain(host);

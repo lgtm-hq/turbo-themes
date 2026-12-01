@@ -101,3 +101,37 @@ describe('gha-expression helper: render', () => {
     expect(render('x${{ github.nothing }}y', { github: {} })).toBe('xy');
   });
 });
+
+describe('gha-expression helper: status functions', () => {
+  const ok = { failed: false, cancelled: false };
+  const failed = { failed: true, cancelled: false };
+  const cancelled = { failed: false, cancelled: true };
+
+  test.each([
+    ['success()', ok, true],
+    ['success()', failed, false],
+    ['success()', cancelled, false],
+    ['failure()', failed, true],
+    ['failure()', ok, false],
+    ['cancelled()', cancelled, true],
+    ['!cancelled()', failed, true],
+    ['always()', cancelled, true],
+  ])('%s with %o is %s', (expression, status, expected) => {
+    expect(evaluate(expression, {}, { status })).toBe(expected);
+  });
+
+  test('without the status option a status function is refused', () => {
+    expect(() => evaluate('always()', {})).toThrow(/status option/);
+  });
+
+  test.each([
+    ["github.event_name == 'push'", failed, false],
+    ["github.event_name == 'push'", ok, true],
+    [undefined, failed, false],
+    ["!cancelled() && github.event_name == 'push'", failed, true],
+    ["${{ !cancelled() && github.event_name == 'push' }}", cancelled, false],
+    ["'success()'", failed, false],
+  ])('jobRuns applies the implicit success(): %s with %o is %s', (condition, status, expected) => {
+    expect(jobRuns(condition, { github: { event_name: 'push' } }, { status })).toBe(expected);
+  });
+});

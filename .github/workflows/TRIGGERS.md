@@ -50,8 +50,14 @@ turbo-themes, their triggers, and purposes.
 - Executes tests with coverage
 - Builds TypeScript and Jekyll site
 - Validates HTML
-- Uploads coverage to Codecov
-- Posts coverage comment on PRs
+- Uploads coverage to Codecov (Coverage & Reporting job). The upload step has a
+  5-minute timeout, so a blocked or unreachable Codecov host fails the job in
+  minutes instead of hanging until the 45-minute job limit (#1535). A failed or
+  timed-out upload leaves the job red.
+- Posts coverage comment on PRs, and publishes the coverage HTML and badges. These
+  steps need only the local coverage report, so they still run after a failed or
+  timed-out upload; they are skipped when the CI pipeline (tests) failed or the
+  job was cancelled.
 
 #### quality-semantic-pr-title.yml
 

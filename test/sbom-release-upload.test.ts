@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { load } from 'js-yaml';
 import { describe, expect, test } from 'vitest';
+import { allowedEndpoints } from './helpers/ci-cache-safety/steps';
 import { scrubbedEnv } from './helpers/scrubbed-env';
 
 // Issue #1342: release-publish-pr.yml generates and signs the SBOMs with
@@ -79,11 +80,7 @@ const jobs = wf.jobs;
 const action = (s: Step): string => (s.uses ?? '').split('@')[0];
 const stepUsing = (job: Job, name: string): Step | undefined => job.steps?.find((s) => action(s) === name);
 const runSteps = (job: Job): Step[] => (job.steps ?? []).filter((s) => s.run);
-const hosts = (job: Job): string[] =>
-  String(stepUsing(job, 'step-security/harden-runner')?.with?.['allowed-endpoints'] ?? '')
-    .split(/\s+/)
-    .filter(Boolean)
-    .sort();
+const hosts = (job: Job): string[] => allowedEndpoints(job).sort();
 const sparse = (job: Job): string[] =>
   String(stepUsing(job, 'actions/checkout')?.with?.['sparse-checkout'] ?? '')
     .trim()

@@ -49,3 +49,11 @@ export function toolCacheProblems(s: Step): string[] {
   }
   return out;
 }
+
+/** The hosts a job's harden-runner step allows, in file order; empty when the job has none. */
+export function allowedEndpoints(job: { steps?: Step[] }): string[] {
+  const harden = (job.steps ?? []).find((s) => usesOf(s) === 'step-security/harden-runner');
+  return String(harden?.with?.['allowed-endpoints'] ?? '')
+    .split(/\s+/)
+    .filter(Boolean);
+}
