@@ -3,7 +3,8 @@
  * in ./script-graph.ts: at `&&`, `||`, `;`, `|`, `&` and newlines, with each
  * `$( ... )` (also inside double quotes) and `( ... )` subshell yielding its
  * own commands while the command around it continues. Single-quoted text is
- * never split; comments and line continuations are handled. Each command
+ * never split; comments and line continuations (removed with nothing in their
+ * place, as bash does) are handled. Each command
  * loses leading keywords, `!`, braces, block terminators, variable
  * assignments and the wrappers `env`, `nice`, `timeout` and `nohup`, so a
  * runner is found wherever a command starts. Backtick substitution is
@@ -51,8 +52,8 @@ function normalise(segment: string): string {
 
 export function commandSegments(text: string): string[] {
   const segments: string[] = [];
-  // The command interrupted by each open `$(` or `(`, and its quote state.
-  const outer: { current: string; quote: string }[] = [];
+  // The command interrupted by each open `$(` or `(`, its quote state and `[[` depth.
+  const outer: { current: string; quote: string; testDepth: number }[] = [];
   let current = '';
   let quote = '';
   // Depth of unquoted `[[ ... ]]`: inside, `&&`, `||` and parentheses are test operators.
@@ -64,14 +65,16 @@ export function commandSegments(text: string): string[] {
     testDepth = 0;
   };
   const open = (): void => {
-    outer.push({ current, quote });
+    outer.push({ current, quote, testDepth });
     current = '';
     quote = '';
+    testDepth = 0;
   };
   // A heredoc's body (from the next line to its delimiter) is data, not commands.
   // An unquoted heredoc expands `$(...)`, backticks and `${...}` in its body,
   // which would run commands; such a body is refused rather than skipped.
-  let heredoc: { delimiter: string; expands: boolean } | undefined;
+  // Bash reads the bodies of all heredocs on a line one after another.
+  const heredocs: { delimiter: string; expands: boolean }[] = [];
   // Line continuations are joined where bash joins them (in code and double
   // quotes), not inside comments, single quotes or heredoc bodies.
   const source = text;
@@ -84,24 +87,26 @@ export function commandSegments(text: string): string[] {
       current += '<<<';
       i += 2;
     } else if (heredocStart) {
-      heredoc = { delimiter: heredocStart[2], expands: heredocStart[1] === '' };
+      heredocs.push({ delimiter: heredocStart[2], expands: heredocStart[1] === '' });
       current += heredocStart[0];
       i += heredocStart[0].length - 1;
-    } else if (ch === '\n' && heredoc !== undefined) {
+    } else if (ch === '\n' && heredocs.length > 0) {
       flush();
-      const body = source.slice(i + 1).split('\n');
-      const end = body.findIndex((line) => line.trim() === heredoc?.delimiter);
-      const lines = end === -1 ? body : body.slice(0, end);
-      if (heredoc.expands && lines.some((line) => /\$\(|`|\$\{/.test(line))) {
-        throw new Error(`a heredoc body with command or parameter substitutions cannot be analysed: <<${heredoc.delimiter}`);
+      for (const heredoc of heredocs.splice(0)) {
+        const body = source.slice(i + 1).split('\n');
+        const end = body.findIndex((line) => line.trim() === heredoc.delimiter);
+        const lines = end === -1 ? body : body.slice(0, end);
+        if (heredoc.expands && lines.some((line) => /\$\(|`|\$\{/.test(line))) {
+          throw new Error(`a heredoc body with command or parameter substitutions cannot be analysed: <<${heredoc.delimiter}`);
+        }
+        // i lands on the newline ending the delimiter line, where the next body starts.
+        i = end === -1 ? source.length : i + 1 + body.slice(0, end + 1).join('\n').length;
       }
-      i = end === -1 ? source.length : i + 1 + body.slice(0, end + 1).join('\n').length;
-      heredoc = undefined;
     } else if (quote === "'") {
       if (ch === "'") quote = '';
       current += ch;
     } else if (ch === '\\') {
-      current += source[i + 1] === '\n' ? ' ' : two;
+      if (source[i + 1] !== '\n') current += two;
       i += 1;
     } else if (ch === '#' && quote === '' && /(^|\s)$/.test(current)) {
       const end = source.indexOf('\n', i);
@@ -144,7 +149,7 @@ export function commandSegments(text: string): string[] {
       open();
     } else if (ch === ')') {
       flush();
-      ({ current, quote } = outer.pop() ?? { current: '', quote: '' });
+      ({ current, quote, testDepth } = outer.pop() ?? { current: '', quote: '', testDepth: 0 });
     } else if (two === '&&' || two === '||') {
       flush();
       i += 1;

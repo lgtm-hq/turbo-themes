@@ -191,6 +191,7 @@ describe('scriptGraph', () => {
       ['a command substitution', 'v="$(./tools/check.sh)"'],
       ['a condition', 'if ./tools/check.sh; then true; fi'],
       ['a subshell', '(./tools/check.sh)'],
+      ['an if on a [[ ]] test holding a substitution', 'if [[ "$(jq -r .draft f.json)" != "false" ]]; then\n  ./tools/check.sh\nfi'],
     ])('follow a command in %s', (_, line) => {
       write('tools/check.sh', '#!/usr/bin/env bash\necho "would run sudo"\n');
       write('hook.sh', `#!/usr/bin/env bash\n${line}\n`);
@@ -248,6 +249,16 @@ describe('scriptGraph', () => {
       write('pkg/build.sh', '#!/usr/bin/env bash\necho "would run docker build"\n');
       write('hook.sh', '#!/usr/bin/env bash\nsource ./tools/enter.sh\n./build.sh\n');
       expect(offenders(root, 'hook.sh')).toEqual(['pkg/build.sh']);
+    });
+
+    test('reach the commands of an if on a [[ ]] test holding a substitution', () => {
+      const probe = 'if [[ "$(jq -r .draft f.json)" != "false" ]]; then sudo true; fi';
+      write('hook.sh', `#!/usr/bin/env bash\n${probe}\n`);
+      expect(() => offenders(root, 'hook.sh')).toThrow('cannot analyse "sudo true"');
+      write('package.json', JSON.stringify({ scripts: { build: probe } }));
+      expect(() => scriptGraph(root, root, 'bun run build')).toThrow('cannot analyse "sudo true"');
+      write('hook.sh', '#!/usr/bin/env bash\nif [[ -n "$(jq -r .draft f.json)" ]]; then\n  ./tools/run.sh\nfi\n');
+      expect(() => offenders(root, 'hook.sh')).toThrow('cannot analyse "./tools/run.sh"');
     });
 
     test('keep a cd for the lines after it', () => {

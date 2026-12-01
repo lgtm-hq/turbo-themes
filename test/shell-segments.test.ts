@@ -28,6 +28,17 @@ describe('commandSegments', () => {
       ["cat <<'EOF'", 'node a.mjs'],
     ],
     ['[[ inside quotes, and the command after &&', "echo '[[a]' && ./x.sh", ["echo '[[a]'", './x.sh']],
+    [
+      'a substitution inside [[ ]], and the commands after it',
+      "if [[ \"$(jq -r .draft f.json)\" != \"false\" ]]; then sudo true; fi",
+      ['jq -r .draft f.json', '[[ "" != "false" ]]', 'sudo true'],
+    ],
+    [
+      'a multi-line if on a [[ ]] test holding a substitution',
+      'if [[ -n "$(git status --porcelain)" ]]; then\n  ./x.sh\nfi',
+      ['git status --porcelain', '[[ -n "" ]]', './x.sh'],
+    ],
+    ['a line continuation joined with nothing between', 'echo x\\\n#$(sudo true)', ['sudo true', 'echo x#']],
   ])('splits %s', (_, text, expected) => {
     expect(commandSegments(text)).toEqual(expected);
   });
@@ -45,6 +56,11 @@ describe('commandSegments', () => {
     ['an unquoted heredoc with a backtick', 'cat <<EOF\n\x60./x.sh\x60\nEOF', 'a heredoc body with command or parameter substitutions'],
     ['an unquoted heredoc with a parameter expansion', 'cat <<EOF\n${PATH}\nEOF', 'a heredoc body with command or parameter substitutions'],
     ['a command substitution in arithmetic', 'n=$(( $(./x.sh) + 1 ))', 'a command substitution inside $(( )) cannot be analysed'],
+    [
+      'an unquoted heredoc before a quoted one on the same line',
+      "echo <<A <<'B'\n$(sudo true)\nA\nliteral\nB",
+      'a heredoc body with command or parameter substitutions cannot be analysed: <<A',
+    ],
   ])('refuses %s', (_, text, message) => {
     expect(() => commandSegments(text)).toThrow(message);
   });

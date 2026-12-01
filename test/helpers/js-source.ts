@@ -88,18 +88,46 @@ const BINDINGS = [
   /\bcatch\s*\(([^()]*)\)/g,
   /\bimport\s+(?:type\s+)?([^'"`;]*?)\bfrom\b/g,
 ];
-// Parameter lists: function and method heads (not if/for/while/... heads) and
-// arrows. A list may hold one level of parentheses (`cb: () => void`, `a = f()`).
-const PARAMETER_LIST = String.raw`((?:[^()]|\([^()]*\))*)`;
-const PARAMETERS = [
-  new RegExp(String.raw`\bfunction\b[^(]*\(${PARAMETER_LIST}\)`, 'g'),
-  new RegExp(
-    String.raw`(?<![\w.$])(?!(?:if|for|while|switch|catch|with|return|function)\b)[A-Za-z_$][\w$]*\s*\(${PARAMETER_LIST}\)\s*(?::[^{=;]*)?\{`,
-    'g',
-  ),
-  new RegExp(String.raw`\(${PARAMETER_LIST}\)\s*(?::[^=;{]*)?=>`, 'g'),
-  /(?<![\w.$])([A-Za-z_$][\w$]*)\s*=>/g,
-];
+// Parameter lists, found by their head and closed at the matching parenthesis
+// (so a list may nest parentheses to any depth: `cb = g(h())`, `cb: () => void`).
+// A function head opens the list; a method head (a name, not if/for/while/...)
+// opens it when a body follows; any parenthesised group followed by `=>` is one.
+const FUNCTION_HEAD = /\bfunction\b[^(]*\(/g;
+const METHOD_HEAD = /(?<![\w.$])(?!(?:if|for|while|switch|catch|with|return|function)\b)[A-Za-z_$][\w$]*\s*\(/g;
+const METHOD_BODY = /\s*(?::[^{=;]*)?\{/y;
+const ARROW = /\s*(?::[^=;{]*)?=>/y;
+const SINGLE_ARROW_PARAMETER = /(?<![\w.$])([A-Za-z_$][\w$]*)\s*=>/g;
+
+/** The offset of the matching `)` for each `(` in code (strings and comments blanked). */
+function closingParentheses(code: string): Map<number, number> {
+  const closes = new Map<number, number>();
+  const open: number[] = [];
+  for (let i = 0; i < code.length; i += 1) {
+    if (code[i] === '(') open.push(i);
+    else if (code[i] === ')' && open.length > 0) closes.set(open.pop() as number, i);
+  }
+  return closes;
+}
+
+const followedBy = (pattern: RegExp, code: string, at: number): boolean => {
+  pattern.lastIndex = at;
+  return pattern.test(code);
+};
+
+/** The text of every parameter list in code. */
+function parameterLists(code: string): string[] {
+  const closes = closingParentheses(code);
+  const lists: string[] = [];
+  const add = (open: number, accept: (close: number) => boolean): void => {
+    const close = closes.get(open);
+    if (close !== undefined && accept(close)) lists.push(code.slice(open + 1, close));
+  };
+  for (const m of code.matchAll(FUNCTION_HEAD)) add(m.index + m[0].length - 1, () => true);
+  for (const m of code.matchAll(METHOD_HEAD)) add(m.index + m[0].length - 1, (close) => followedBy(METHOD_BODY, code, close + 1));
+  for (const open of closes.keys()) add(open, (close) => followedBy(ARROW, code, close + 1));
+  for (const m of code.matchAll(SINGLE_ARROW_PARAMETER)) lists.push(m[1]);
+  return lists;
+}
 const ASSIGNMENT = /(?<![\w.$])([A-Za-z_$][\w$]*)\s*=(?![=>])/g;
 
 /** How often each name is bound, by binding sites and by plain assignments. */
@@ -112,7 +140,7 @@ function bindingCounts(code: string): { bound: Map<string, number>; assigned: Ma
   for (const pattern of BINDINGS) for (const m of code.matchAll(pattern)) tally(bound, namesIn(m[1]));
   const assigned = new Map<string, number>();
   tally(assigned, [...code.matchAll(ASSIGNMENT)].map((m) => m[1]));
-  const parameters = new Set(PARAMETERS.flatMap((pattern) => [...code.matchAll(pattern)].flatMap((m) => namesIn(m[1]))));
+  const parameters = new Set(parameterLists(code).flatMap(namesIn));
   return { bound, assigned, parameters };
 }
 
