@@ -6,7 +6,8 @@
  * never split; comments and line continuations (removed with nothing in their
  * place, as bash does) are handled. Each command
  * loses leading keywords, `!`, braces, block terminators, variable
- * assignments and the wrappers `env`, `nice`, `timeout` and `nohup`, so a
+ * assignments and the wrappers `env`, `nice`, `timeout` and `nohup` (with
+ * their options; an option it does not know is refused), so a
  * runner is found wherever a command starts. Backtick substitution is
  * refused: write `$( ... )`.
  */
@@ -17,6 +18,25 @@ const PREFIXES = new Set([
   'time', '!', '{', '}', 'exec', 'nohup',
 ]);
 const ASSIGNMENT = /^[A-Za-z_]\w*=/;
+// Wrapper options without a value, and those taking the next word as one.
+// Any other option is refused: guessing its arity could hide the command.
+const WRAPPER_OPTIONS: Record<string, { flags: RegExp; valued: Set<string> }> = {
+  env: {
+    flags: /^(?:-|-i|-0|--ignore-environment|--null|-u.+|-C.+|--unset=.+|--chdir=.+)$/,
+    valued: new Set(['-u', '--unset', '-C', '--chdir']),
+  },
+  nice: { flags: /^(?:-\d+|-n-?\d+|--adjustment=-?\d+)$/, valued: new Set(['-n', '--adjustment']) },
+};
+
+/** Drops a wrapper's options from the front of words. */
+function dropWrapperOptions(wrapper: string, words: string[], segment: string): void {
+  const { flags, valued } = WRAPPER_OPTIONS[wrapper];
+  while (words[0]?.startsWith('-')) {
+    if (valued.has(words[0])) words.splice(0, 2);
+    else if (flags.test(words[0])) words.shift();
+    else throw new Error(`cannot analyse the ${wrapper} option "${words[0]}": ${segment.trim()}`);
+  }
+}
 
 /** Drops leading keywords, assignments and wrappers; '' when nothing runs. */
 function normalise(segment: string): string {
@@ -30,12 +50,9 @@ function normalise(segment: string): string {
       // `command [-p] x` runs x; only `command -v x` / `-V x` look it up.
       words.shift();
       while (words[0]?.startsWith('-')) words.shift();
-    } else if (first === 'env') {
+    } else if (first === 'env' || first === 'nice') {
       words.shift();
-      while (words[0]?.startsWith('-')) words.shift();
-    } else if (first === 'nice') {
-      words.shift();
-      if (words[0] === '-n') words.splice(0, 2);
+      dropWrapperOptions(first, words, segment);
     } else if (first === 'timeout') {
       words.shift();
       while (words[0]?.startsWith('-')) {
@@ -48,6 +65,22 @@ function normalise(segment: string): string {
     }
   }
   return words.join(' ');
+}
+
+// A heredoc operator and its delimiter word: quoted (the body is literal) or not.
+const HEREDOC = /^<<-?\s*(?:'([^']*)'|"([^"]*)"|([^\s;&|<>()'"\x60]+))/;
+
+/** The offset of the `))` closing an arithmetic `((` whose body starts at `from`, or -1. */
+function arithmeticEnd(source: string, from: number): number {
+  let depth = 0;
+  for (let i = from; i < source.length; i += 1) {
+    if (source[i] === '(') depth += 1;
+    else if (source[i] === ')') {
+      if (depth === 0) return source[i + 1] === ')' ? i : -1;
+      depth -= 1;
+    }
+  }
+  return -1;
 }
 
 export function commandSegments(text: string): string[] {
@@ -81,13 +114,14 @@ export function commandSegments(text: string): string[] {
   for (let i = 0; i < source.length; i += 1) {
     const ch = source[i];
     const two = source.slice(i, i + 2);
-    const heredocStart = quote === '' && two === '<<' ? /^<<-?\s*(['"]?)(\w+)\1/.exec(source.slice(i)) : null;
+    const heredocStart = quote === '' && two === '<<' ? HEREDOC.exec(source.slice(i)) : null;
     if (quote === '' && source.startsWith('<<<', i)) {
       // A here-string feeds a word to stdin; the line goes on as usual.
       current += '<<<';
       i += 2;
     } else if (heredocStart) {
-      heredocs.push({ delimiter: heredocStart[2], expands: heredocStart[1] === '' });
+      const unquoted = heredocStart[3];
+      heredocs.push({ delimiter: heredocStart[1] ?? heredocStart[2] ?? unquoted, expands: unquoted !== undefined });
       current += heredocStart[0];
       i += heredocStart[0].length - 1;
     } else if (ch === '\n' && heredocs.length > 0) {
@@ -95,12 +129,13 @@ export function commandSegments(text: string): string[] {
       for (const heredoc of heredocs.splice(0)) {
         const body = source.slice(i + 1).split('\n');
         const end = body.findIndex((line) => line.trim() === heredoc.delimiter);
-        const lines = end === -1 ? body : body.slice(0, end);
-        if (heredoc.expands && lines.some((line) => /\$\(|`|\$\{/.test(line))) {
+        // Without its delimiter line the rest of the text would be skipped unread.
+        if (end === -1) throw new Error(`a heredoc with no delimiter line cannot be analysed: <<${heredoc.delimiter}`);
+        if (heredoc.expands && body.slice(0, end).some((line) => /\$\(|`|\$\{/.test(line))) {
           throw new Error(`a heredoc body with command or parameter substitutions cannot be analysed: <<${heredoc.delimiter}`);
         }
         // i lands on the newline ending the delimiter line, where the next body starts.
-        i = end === -1 ? source.length : i + 1 + body.slice(0, end + 1).join('\n').length;
+        i += 1 + body.slice(0, end + 1).join('\n').length;
       }
     } else if (quote === "'") {
       if (ch === "'") quote = '';
@@ -113,14 +148,18 @@ export function commandSegments(text: string): string[] {
       i = end === -1 ? source.length : end - 1;
     } else if (ch === '`') {
       throw new Error(`backtick command substitution cannot be analysed: ${text.trim()}`);
-    } else if (source.startsWith('$((', i)) {
-      // Arithmetic expansion runs no command unless it holds a substitution:
-      // refused then, an empty placeholder up to its `))` otherwise.
-      const end = source.indexOf('))', i + 3);
-      const expression = source.slice(i + 3, end === -1 ? source.length : end);
+    } else if (source.startsWith('$((', i) || (two === '((' && quote === '' && /(^|\s)$/.test(current))) {
+      // Arithmetic (`$(( ))` expansion or a `(( ))` command, where `<<` is a
+      // shift) runs no command unless it holds a substitution: refused then,
+      // an empty placeholder otherwise.
+      const expansion = ch === '$';
+      const start = i + (expansion ? 3 : 2);
+      const end = arithmeticEnd(source, start);
+      const expression = source.slice(start, end === -1 ? source.length : end);
+      if (end === -1) throw new Error(`an unterminated arithmetic expression cannot be analysed: ${expression.trim()}`);
       if (/\$\(|`/.test(expression)) throw new Error(`a command substitution inside $(( )) cannot be analysed: ${expression.trim()}`);
-      current += '$(())';
-      i = (end === -1 ? source.length : end + 2) - 1;
+      current += expansion ? '$(())' : '(())';
+      i = end + 1;
     } else if (two === '$(') {
       open();
       i += 1;
