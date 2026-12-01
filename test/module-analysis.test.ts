@@ -33,6 +33,7 @@ describe('analyseModule: module loading', () => {
     ['bare built-ins', "import path from 'path';\nimport { createHash } from 'crypto';\n"],
     ['allowed packages and their subpaths', "import Ajv from 'ajv/dist/2020.js';\nimport StyleDictionary from 'style-dictionary';\n"],
     ['type-only child_process names', "import { type ChildProcess, execSync } from 'node:child_process';\n"],
+    ['a type-only child_process clause', "import type { SpawnOptions } from 'node:child_process';\n"],
     ['loading forms inside comments, strings and generated source', "// import x from 'bun';\nconst s = `import y from 'worker_threads';`;\n"],
   ])('accepts %s', (_, text) => {
     expect(analyse(text).imports).toEqual([]);
@@ -73,6 +74,8 @@ describe('analyseModule: module loading', () => {
     ['a dynamic child_process import', "await import('node:child_process');", 'read only as a named import of its launchers'],
     ['a re-export of child_process', "export { execSync } from 'node:child_process';", 'read only as a named import of its launchers'],
     ['fork', "import { fork } from 'node:child_process';", 'child_process fork is not read'],
+    ['an export-from that does not start its line', "const v = 1; export * from './launcher.mjs';", 'a module loading form the walker does not read'],
+    ['an import-from that does not start its line', "const v = 1; import x from './x.mjs';", 'a module loading form the walker does not read'],
   ])('refuses %s', (_, text, message) => {
     expect(() => analyse(`${text}\n`)).toThrow(message);
   });
@@ -110,6 +113,11 @@ describe('analyseModule: launches', () => {
     expect(analyse(text).launches.map((l) => l.cwd)).toEqual(['/repo/pkg', '/repo']);
   });
 
+  test('keeps a constant that only appears in if, for and switch heads', () => {
+    const text = `${LAUNCH}const R = '/repo';\nif (R) {}\nfor (const x of [R]) {}\nswitch (R) {}\nexecSync('bun run a', { cwd: R });\n`;
+    expect(analyse(text).launches.map((l) => l.cwd)).toEqual(['/repo']);
+  });
+
   test('follows an aliased launcher and ignores a .exec method or mentions in strings', () => {
     const text =
       "import { execSync as run } from 'node:child_process';\nrun('bun run a');\n" +
@@ -133,6 +141,10 @@ describe('analyseModule: launches', () => {
     ['a constant shadowed by a parameter', "const T = 'a';\nconst f = (T) => execSync(T);", 'not a literal: T'],
     ['a reassigned constant', "const T = 'a';\nfunction f() {\n  T = pick();\n}\nexecSync(T);", 'not a literal: T'],
     ['a declaration that only exists in generated source', "const g = `\nconst T = 'a';\n`;\nexecSync(T);", 'not a literal: T'],
+    ['a relative cwd', "execSync('bun run a', { cwd: 'packages/css' });", 'a cwd that is not absolute: packages/css'],
+    ['a constant derived from a shadowed one', "const R = '/repo';\nconst P = join(R, 'pkg');\nfunction f(R) {}\nexecSync('bun run a', { cwd: P });", 'a cwd that is not a literal: P'],
+    ['a constant shadowed by destructuring', "const T = 'a';\nconst { T: U, T } = pick();\nexecSync(T);", 'not a literal: T'],
+    ['a constant shadowed by a catch binding', "const T = 'a';\ntry { go(); } catch (T) { execSync(T); }", 'not a literal: T'],
   ])('refuses %s', (_, body, message) => {
     expect(() => analyse(`${LAUNCH}${body}\n`)).toThrow(message);
   });

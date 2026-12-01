@@ -64,11 +64,26 @@ export function commandSegments(text: string): string[] {
     current = '';
     quote = '';
   };
+  // Inside `[[ ... ]]`, `&&`, `||` and parentheses are test operators.
+  const inTest = (): boolean => (current.match(/\[\[/g)?.length ?? 0) > (current.match(/\]\]/g)?.length ?? 0);
+  // A heredoc's body (from the next line to its delimiter) is data, not commands.
+  let heredoc: { delimiter: string } | undefined;
   const source = text.replace(/\\\n/g, ' ');
   for (let i = 0; i < source.length; i += 1) {
     const ch = source[i];
     const two = source.slice(i, i + 2);
-    if (quote === "'") {
+    const heredocStart = quote === '' && two === '<<' && source[i + 2] !== '<' ? /^<<-?\s*(['"]?)(\w+)\1/.exec(source.slice(i)) : null;
+    if (heredocStart) {
+      heredoc = { delimiter: heredocStart[2] };
+      current += heredocStart[0];
+      i += heredocStart[0].length - 1;
+    } else if (ch === '\n' && heredoc !== undefined) {
+      flush();
+      const body = source.slice(i + 1).split('\n');
+      const end = body.findIndex((line) => line.trim() === heredoc?.delimiter);
+      i = end === -1 ? source.length : i + 1 + body.slice(0, end + 1).join('\n').length;
+      heredoc = undefined;
+    } else if (quote === "'") {
       if (ch === "'") quote = '';
       current += ch;
     } else if (ch === '\\') {
@@ -93,6 +108,13 @@ export function commandSegments(text: string): string[] {
     } else if (ch === "'" || ch === '"') {
       quote = ch;
       current += ch;
+    } else if ((two === '&&' || two === '||') && inTest()) {
+      current += two;
+      i += 1;
+    } else if ((ch === '(' || ch === ')') && inTest()) {
+      current += ch;
+    } else if (ch === '&' && (source[i - 1] === '>' || source[i - 1] === '<' || source[i + 1] === '>')) {
+      current += ch; // a redirection such as >&2 or &>file
     } else if (ch === '(') {
       open();
     } else if (ch === ')') {

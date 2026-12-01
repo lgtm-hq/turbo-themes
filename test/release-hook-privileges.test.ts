@@ -15,8 +15,18 @@ const HOOK = hookScript();
 
 describe('the version-update hook needs no sudo and no containers', () => {
   // Walked lazily, once: a refusal fails a named test, not the whole file.
-  let walked: ScriptGraph | undefined;
-  const graph = (): ScriptGraph => (walked ??= hookGraph(ROOT, HOOK));
+  let walked: { graph: ScriptGraph } | { error: unknown } | undefined;
+  const graph = (): ScriptGraph => {
+    if (walked === undefined) {
+      try {
+        walked = { graph: hookGraph(ROOT, HOOK) };
+      } catch (error: unknown) {
+        walked = { error };
+      }
+    }
+    if ('error' in walked) throw walked.error;
+    return walked.graph;
+  };
 
   test('neither the hook nor anything it runs mentions sudo or a container runtime', () => {
     expect(offenders(ROOT, HOOK, graph())).toEqual([]);

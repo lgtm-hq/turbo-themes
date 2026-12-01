@@ -29,8 +29,16 @@ export interface ScriptGraph {
 const RUNNERS = new Set(['bun', 'bunx', 'node', 'npm', 'npx', 'pnpm', 'yarn', 'uv', 'uvx', 'bash', 'sh', 'deno']);
 const PACKAGE_MANAGERS = new Set(['bun', 'npm', 'pnpm', 'yarn']);
 const PACKAGE_EXECUTORS = new Set(['bunx', 'npx']);
-// Commands that name a program without running it (`command -v bun`).
-const LOOKUPS = new Set(['command', 'which', 'type', 'hash']);
+// Commands accepted without being followed: shell builtins that run no
+// program, lookups that only name one (`command -v bun`), and the utilities
+// the hook graph uses. Anything else that is not a runner, a function of the
+// script itself or an installed dependency's binary is refused.
+const KNOWN_COMMANDS = new Set([
+  ':', 'set', 'echo', 'printf', 'exit', 'return', 'for', '[[', '[', 'test', 'true', 'false', 'local', 'shift',
+  'command', 'which', 'type', 'hash',
+  'cp', 'jq',
+]);
+const SHELL_FUNCTION = /^\s*(?:function\s+)?([A-Za-z_][\w-]*)\s*\(\)\s*\{/gm;
 const LOCAL_FILE = /^[\w./-]+\.(?:sh|mjs|cjs|js|ts|mts)$/;
 const SCRIPT_MODULE = /\.(?:mjs|cjs|js|ts|mts)$/;
 const MODULE_SUFFIXES = ['', '.mjs', '.js', '.ts', '.cjs', '.mts', '/index.mjs', '/index.js', '/index.ts'];
@@ -79,16 +87,19 @@ export function scriptGraph(root: string, cwd: string, commandLine: string): Scr
   const workspace = workspacePackages(root);
   const workspaceNames = new Set(workspace.keys());
 
-  // `here` is the working directory of the process that loads the file.
-  const addFile = (path: string, here: string): void => {
+  // `here` is the working directory of the process that loads the file. For
+  // a shell script, returns the directory it ends in (a sourced `cd` persists).
+  const addFile = (path: string, here: string): string | undefined => {
     const key = `${here}#${path}`;
-    if (visited.has(key)) return;
+    if (visited.has(key)) return undefined;
     visited.add(key);
     files.add(path);
     const text = readFileSync(path, 'utf8');
     if (extname(path) === '.sh') {
-      walkSegments(here, commandSegments(text));
-    } else if (SCRIPT_MODULE.test(path)) {
+      const functions = new Set([...text.matchAll(SHELL_FUNCTION)].map((m) => m[1]));
+      return walkSegments(here, commandSegments(text), functions);
+    }
+    if (SCRIPT_MODULE.test(path)) {
       const reads = analyseModule(path, text, workspaceNames);
       for (const specifier of reads.imports) {
         if (!specifier.startsWith('.')) {
@@ -112,6 +123,7 @@ export function scriptGraph(root: string, cwd: string, commandLine: string): Scr
         walk(dir, launch.command);
       }
     }
+    return undefined;
   };
 
   const walk = (dir: string, line: string): void => {
@@ -119,8 +131,18 @@ export function scriptGraph(root: string, cwd: string, commandLine: string): Scr
     walkSegments(dir, commandSegments(line));
   };
 
-  // Runs the commands in order; a `cd` moves the ones after it.
-  const walkSegments = (dir: string, segments: string[]): void => {
+  /** Whether `word` is an installed dependency's binary, seen from `dir`. */
+  const dependencyBinary = (dir: string, word: string): boolean => {
+    for (let here = dir; here === root || here.startsWith(root + sep); here = dirname(here)) {
+      if (isFile(join(here, 'node_modules', '.bin', word))) return true;
+      if (here === root) break;
+    }
+    return false;
+  };
+
+  // Runs the commands in order; a `cd` moves the ones after it. Returns the
+  // directory the commands end in.
+  const walkSegments = (dir: string, segments: string[], functions = new Set<string>()): string => {
     let here = dir;
     for (const part of segments) {
       const words = part.split(/\s+/);
@@ -129,7 +151,7 @@ export function scriptGraph(root: string, cwd: string, commandLine: string): Scr
         const sourced = (words[1] ?? '').replace(/^(['"])(.*)\1$/, '$2');
         const target = resolve(here, sourced);
         if (!/^[\w./-]+$/.test(sourced) || !isFile(target)) throw new Error(`cannot resolve "${part}" in ${where(here)}`);
-        addFile(target, here);
+        here = addFile(target, here) ?? here;
         continue;
       }
       if (words[0] === 'cd') {
@@ -137,15 +159,11 @@ export function scriptGraph(root: string, cwd: string, commandLine: string): Scr
         here = resolve(here, words[1]);
         continue;
       }
-      if (words[0] === 'eval' || words[0] === 'xargs') throw new Error(`cannot analyse "${part}" in ${where(here)}`);
-      // A command named through a variable or quotes (`"${DIR}/build.sh"`), or
-      // a runner behind an unknown word (`wrap -q bun run x`), hides what runs.
-      // Local script paths among the arguments are followed below anyway.
-      const unquoted = part.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, ' ').split(/\s+/).filter(Boolean);
-      const hidesRunner = !startsWithRunner(part) && !LOOKUPS.has(words[0]) && unquoted.slice(1).some((w) => RUNNERS.has(w));
-      if (/[$"'`]/.test(words[0]) || hidesRunner) {
-        throw new Error(`cannot analyse "${part}" in ${where(here)}`);
-      }
+      // Anything but a runner must be a known command, a function of this
+      // script or a dependency's binary: an unknown word (`make`, `python3
+      // x.py`, `"${DIR}/build.sh"`, `wrap bun run x`) could run anything.
+      const known = KNOWN_COMMANDS.has(words[0]) || functions.has(words[0]) || dependencyBinary(here, words[0]);
+      if (!startsWithRunner(part) && !known) throw new Error(`cannot analyse "${part}" in ${where(here)}`);
       if (PACKAGE_MANAGERS.has(words[0]) && words[1] === 'run' && words[2]) {
         const key = `${here}#run#${words[2]}`;
         if (visited.has(key)) continue;
@@ -165,6 +183,7 @@ export function scriptGraph(root: string, cwd: string, commandLine: string): Scr
         throw new Error(`cannot analyse "${part}" in ${where(here)}`);
       }
     }
+    return here;
   };
 
   walk(cwd, commandLine);

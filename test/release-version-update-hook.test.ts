@@ -1,10 +1,10 @@
-import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { hookAllowedPaths, hookScript, ROOT } from './helpers/release-version-pr-caller';
-import { scrubbedEnv } from './helpers/scrubbed-env';
+import { git, gitEnv, removeTempDir } from './helpers/temp-git';
 import { copyTrackedFiles } from './helpers/tracked-copy';
 
 // Issue #1526: the version-update hook, run as lgtm-ci runs it: from the root
@@ -16,16 +16,6 @@ import { copyTrackedFiles } from './helpers/tracked-copy';
 // and build run. It needs Bun's package cache or the npm registry.
 
 const HOOK = hookScript();
-
-// A clean runner: no user or system git config (signing, hooks, aliases).
-function gitEnv(): NodeJS.ProcessEnv {
-  return { ...scrubbedEnv(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
-}
-
-function git(cwd: string, args: string[]): string {
-  const identity = ['-c', 'user.name=hook-test', '-c', 'user.email=hook-test@example.invalid'];
-  return execFileSync('git', [...identity, ...args], { cwd, env: gitEnv(), encoding: 'utf8' });
-}
 
 function packageVersion(dir: string): string {
   return (JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { version: string }).version;
@@ -83,7 +73,7 @@ describe('release-version-update-hook.sh (issue #1526)', () => {
   }, 60_000);
 
   afterAll(() => {
-    if (checkout) rmSync(dirname(checkout.dir), { recursive: true, force: true });
+    if (checkout) removeTempDir(dirname(checkout.dir));
   });
 
   test('the prepared checkout carries the next version in package.json', () => {
@@ -135,7 +125,7 @@ describe('release-version-update-hook.sh (issue #1526)', () => {
     }, 300_000);
 
     afterAll(() => {
-      if (built) rmSync(dirname(built.dir), { recursive: true, force: true });
+      if (built) removeTempDir(dirname(built.dir));
     });
 
     test('succeeds', () => {
@@ -151,9 +141,13 @@ describe('release-version-update-hook.sh (issue #1526)', () => {
       const changed = changedPaths(built.dir);
       expect(changed.length).toBeGreaterThan(0);
       for (const file of changed) {
-        const added = git(built.dir, ['diff', '-U0', '--', file])
-          .split('\n')
-          .filter((line) => line.startsWith('+') && !line.startsWith('+++'));
+        // A new file has no diff against the index: read it whole.
+        const tracked = git(built.dir, ['ls-files', '--', file]).trim() !== '';
+        const added = tracked
+          ? git(built.dir, ['diff', '-U0', '--', file])
+              .split('\n')
+              .filter((line) => line.startsWith('+') && !line.startsWith('+++'))
+          : [readFileSync(join(built.dir, file), 'utf8')];
         expect(added.some((line) => line.includes(built.next)), file).toBe(true);
       }
     });

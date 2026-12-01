@@ -81,30 +81,55 @@ export function evaluate(expr: string, file: string, constants: Map<string, stri
   return call[1] === 'join' ? join(...values) : resolve(...values);
 }
 
+const IDENTIFIERS = /[A-Za-z_$][\w$]*/g;
+// Binding sites, each capturing the text that holds the bound names.
+const BINDINGS = [
+  /\b(?:const|let|var)\b([^=;]*?)(?==|;|\bof\b|\bin\b)/g, // declarators, destructuring included
+  /\bcatch\s*\(([^()]*)\)/g,
+  /\bimport\s+(?:type\s+)?([^'"`;]*?)\bfrom\b/g,
+];
+// Parameter lists: function and method heads (not if/for/while/... heads) and arrows.
+const PARAMETERS = [
+  /\bfunction\b[^(]*\(([^()]*)\)/g,
+  /(?<![\w.$])(?!(?:if|for|while|switch|catch|with|return|function)\b)[A-Za-z_$][\w$]*\s*\(([^()]*)\)\s*\{/g,
+  /\(([^()]*)\)\s*=>/g,
+  /(?<![\w.$])([A-Za-z_$][\w$]*)\s*=>/g,
+];
+const ASSIGNMENT = /(?<![\w.$])([A-Za-z_$][\w$]*)\s*=(?![=>])/g;
+
+/** How often each name is bound, by binding sites and by plain assignments. */
+function bindingCounts(code: string): { bound: Map<string, number>; assigned: Map<string, number>; parameters: Set<string> } {
+  const tally = (map: Map<string, number>, names: Iterable<string>): void => {
+    for (const name of names) map.set(name, (map.get(name) ?? 0) + 1);
+  };
+  const namesIn = (source: string): string[] => source.match(IDENTIFIERS) ?? [];
+  const bound = new Map<string, number>();
+  for (const pattern of BINDINGS) for (const m of code.matchAll(pattern)) tally(bound, namesIn(m[1]));
+  const assigned = new Map<string, number>();
+  tally(assigned, [...code.matchAll(ASSIGNMENT)].map((m) => m[1]));
+  const parameters = new Set(PARAMETERS.flatMap((pattern) => [...code.matchAll(pattern)].flatMap((m) => namesIn(m[1]))));
+  return { bound, assigned, parameters };
+}
+
 /**
- * Module-level `const` bindings the evaluator can resolve. A name declared
- * more than once (a local or parameter shadowing it, or a reassignment) is
- * left out, so a launch using it is refused instead of resolved to the
- * wrong binding.
+ * Module-level `const` bindings the evaluator can resolve. A name bound more
+ * than once (a local, destructured, imported, caught or parameter binding
+ * shadowing it, or a reassignment) is left out before anything is evaluated,
+ * so a launch using it, or a constant derived from it, is refused instead of
+ * resolved to the wrong binding.
  */
 export function moduleConstants(file: string, text: string, code: string): Map<string, string> {
+  const { bound, assigned, parameters } = bindingCounts(code);
+  const shadowed = (name: string): boolean =>
+    (bound.get(name) ?? 0) > 1 || (assigned.get(name) ?? 0) > 1 || parameters.has(name);
   const constants = new Map<string, string>();
   for (const match of text.matchAll(CONSTANT)) {
     // A declaration inside a string or template (generated source) is blanked
     // in `code`, so its head no longer reads there.
     const head = match[0].slice(0, match[0].indexOf('='));
-    if (code.slice(match.index, match.index + head.length) !== head) continue;
+    if (code.slice(match.index, match.index + head.length) !== head || shadowed(match[1])) continue;
     const value = evaluate(match[2], file, constants);
     if (value !== undefined) constants.set(match[1], value);
-  }
-  const count = (pattern: RegExp): number => code.match(pattern)?.length ?? 0;
-  for (const name of constants.keys()) {
-    const declarations = count(new RegExp(String.raw`\b(?:const|let|var)\s+${name}\b`, 'g'));
-    const assignments = count(new RegExp(String.raw`(?<![\w.$])${name}\s*=(?![=>])`, 'g'));
-    const parameters = [...code.matchAll(/\(([^()]*)\)\s*(?:=>|\{)/g)].filter((m) =>
-      new RegExp(String.raw`\b${name}\b`).test(m[1]),
-    ).length;
-    if (declarations > 1 || assignments > declarations || parameters > 0) constants.delete(name);
   }
   return constants;
 }

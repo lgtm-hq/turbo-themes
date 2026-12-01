@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import { bracketed, codeOnly, evaluate, lineOf, moduleConstants, stringLiteral, topLevel } from './js-source';
 import { splitSpecifier } from './workspace-packages';
 
@@ -64,7 +65,7 @@ const NEVER_READ: [RegExp, string][] = [
 ];
 const STATIC_IMPORT = /^[ \t]*import\b(?!\s*[.(])([^;'"`]*?)(['"`])/gm;
 const STATIC_EXPORT = /^[ \t]*export\b([^;'"`]*?)\bfrom\s*(['"`])/gm;
-const NAMED_CLAUSE = /^\s*(?:type\s+)?\{([^}]*)\}\s*from\s*$/;
+const NAMED_CLAUSE = /^\s*(type\s+)?\{([^}]*)\}\s*from\s*$/;
 const FUNCTION_ARG = /^(?:async\s+)?(?:function\b|\([^)]*\)\s*=>|\w+\s*=>)/;
 // Every identifier that is not a property access; launcher names are looked up among them.
 const IDENTIFIER = /(?<![\w.$])[A-Za-z_$][\w$]*/g;
@@ -99,12 +100,14 @@ export function analyseModule(file: string, text: string, workspace: ReadonlySet
     const value = close === -1 ? undefined : stringLiteral(prose.slice(quoteAt, close + 1));
     return value === undefined ? refuse(quoteAt, 'a module specifier that is not a plain string literal') : { value, end: close + 1 };
   };
-  const loadModule = (specifier: string, at: number, namedClause?: string): void => {
+  // `named` is a static `import { ... }` clause; `typeOnly` for `import type { ... }`.
+  const loadModule = (specifier: string, at: number, named?: { names: string; typeOnly: boolean }): void => {
     if (specifier.startsWith('./') || specifier.startsWith('../') || workspace.has(splitSpecifier(specifier).name)) {
       imports.push(specifier);
     } else if (CHILD_PROCESS.has(specifier)) {
-      if (namedClause === undefined) refuse(at, `${specifier} is read only as a named import of its launchers`);
-      for (const spec of namedClause.split(',').map((s) => s.trim()).filter(Boolean)) {
+      if (named === undefined) refuse(at, `${specifier} is read only as a named import of its launchers`);
+      if (named.typeOnly) return; // erased at compile time
+      for (const spec of named.names.split(',').map((s) => s.trim()).filter(Boolean)) {
         if (spec.startsWith('type ')) continue; // erased at compile time
         const [imported, local = imported] = spec.split(/\s+as\s+/).map((s) => s.trim());
         if (!LAUNCHERS.has(imported)) refuse(at, `child_process ${imported} is not read`);
@@ -123,12 +126,17 @@ export function analyseModule(file: string, text: string, workspace: ReadonlySet
     for (const match of code.matchAll(pattern)) {
       const quoteAt = match.index + match[0].length - 1;
       const { value, end } = readSpecifier(quoteAt);
-      const named = pattern === STATIC_IMPORT ? NAMED_CLAUSE.exec(match[1])?.[1] : undefined;
-      loadModule(value, match.index, named);
+      const clause = pattern === STATIC_IMPORT ? NAMED_CLAUSE.exec(match[1]) : null;
+      loadModule(value, match.index, clause ? { names: clause[2], typeOnly: clause[1] !== undefined } : undefined);
       statementSpans.push([match.index, end]);
     }
   }
   const inStatement = (at: number): boolean => statementSpans.some(([from, to]) => at >= from && at < to);
+  // A `from '...'` clause outside a statement read above (an export or import
+  // that does not start its line) loads a module the walker would not see.
+  for (const clause of code.matchAll(/(?<![\w.$])from\s*['"`]/g)) {
+    if (!inStatement(clause.index)) refuse(clause.index, 'a module loading form the walker does not read');
+  }
 
   for (const use of code.matchAll(/(?<![\w.$])(import|require)\b/g)) {
     if (inStatement(use.index)) continue;
@@ -199,7 +207,10 @@ function readLaunch(
       if (!OPTION_KEYS.has(key)) refuse(`${launcher} with option ${key}, which is not read`);
       if (seen.has(key)) refuse(`${launcher} with option ${key} given twice`);
       seen.add(key);
-      if (key === 'cwd') cwd = literal(value || key, 'a cwd');
+      if (key === 'cwd') {
+        cwd = literal(value || key, 'a cwd');
+        if (!isAbsolute(cwd)) refuse(`${launcher} with a cwd that is not absolute: ${cwd}`);
+      }
     }
   }
   return { line: where.line, command, cwd };

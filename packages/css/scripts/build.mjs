@@ -28,8 +28,6 @@ const themesDir = path.join(distDir, 'themes');
 const componentsDistDir = path.join(distDir, 'components');
 const componentsSrcDir = path.join(packageRoot, 'src', 'components');
 
-// Path to compiled core package
-
 // Component files in order of import
 const COMPONENT_FILES = [
   'buttons.css',

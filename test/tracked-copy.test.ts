@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import {
   existsSync,
   lstatSync,
@@ -6,7 +5,6 @@ import {
   mkdtempSync,
   readFileSync,
   readlinkSync,
-  rmSync,
   statSync,
   symlinkSync,
   unlinkSync,
@@ -16,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { copyTrackedFiles } from './helpers/tracked-copy';
-import { scrubbedEnv } from './helpers/scrubbed-env';
+import { git as runGit, removeTempDir } from './helpers/temp-git';
 
 // Issue #1526, review round 1: the hook test copied the working tree with
 // `--others` and failed in CI on lgtm-ci's untracked `.lgtm-ci-tooling/`
@@ -27,10 +25,7 @@ let source: string;
 let target: string;
 
 function git(args: string[], cwd = source): void {
-  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {
-    cwd,
-    env: { ...scrubbedEnv(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
-  });
+  runGit(cwd, args);
 }
 
 beforeEach(() => {
@@ -61,7 +56,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(root, { recursive: true, force: true });
+  removeTempDir(root);
 });
 
 describe('copyTrackedFiles', () => {

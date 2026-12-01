@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { chmodSync, copyFileSync, lstatSync, mkdirSync, readlinkSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { scrubbedEnv } from './scrubbed-env';
+import { gitEnv } from './temp-git';
 
 /**
  * Copies the files git tracks in `source` (as they are in its working tree)
@@ -14,7 +14,7 @@ export function copyTrackedFiles(source: string, target: string): string[] {
   const files = execFileSync('git', ['ls-files', '-z', '--cached'], {
     cwd: source,
     encoding: 'utf8',
-    env: { ...scrubbedEnv(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    env: gitEnv(),
     maxBuffer: 64 * 1024 * 1024,
   })
     .split('\0')

@@ -401,9 +401,9 @@ on the tag it resolved, and one whose tag did not resolve is not reported.
 
 **Branch lane** (tag creation): the notifier runs only when the job on `main` failed or
 timed out, and files the issue titled `fix(ci): main workflow failed: main (<lane>)`; a
-later failure comments on it. A green run and a run with an unchanged `package.json`
-version file nothing. A run that the concurrency group cancels before it starts runs no
-job and files nothing. These issues are keyed on `main`, not on the release, and
+later failure comments on it. Neither a green run nor a run whose `package.json` version
+is unchanged files an issue. A run that the concurrency group cancels before it starts
+runs no job and files nothing. These issues are keyed on `main`, not on the release, and
 lgtm-ci's branch notifier never closes them: close the issue by hand with the link of
 the run that recovered.
 

@@ -26,6 +26,7 @@ describe('scriptGraph', () => {
     write('tools/lib/b.mjs', 'export const b = () => 1;\n');
     write('pkg/package.json', JSON.stringify({ scripts: { build: 'FOO=1 vite build --config vite.config.js' } }));
     write('pkg/vite.config.js', 'export default {};\n');
+    write('node_modules/.bin/vite', ''); // an installed dependency's binary
     write('hook.sh', '#!/usr/bin/env bash\n# comment\nbun run build\n');
   });
 
@@ -44,7 +45,7 @@ describe('scriptGraph', () => {
   });
 
   test('follows a script run with arguments and parts joined by ;, || or |', () => {
-    const graph = scriptGraph(root, root, 'bun run inner --verbose; true || node tools/a.mjs | cat');
+    const graph = scriptGraph(root, root, 'bun run inner --verbose; true || node tools/a.mjs | true');
     expect(graph.files.map((f) => relative(root, f))).toEqual(['tools/a.mjs', 'tools/lib/b.mjs']);
   });
 
@@ -141,18 +142,18 @@ describe('scriptGraph', () => {
   });
 
   test('walks every runner-led line of a hook, not only bun and node', () => {
-    write('tools/check.sh', '#!/usr/bin/env bash\nsudo true\n');
+    write('tools/check.sh', '#!/usr/bin/env bash\necho "would run sudo"\n');
     write('hook.sh', '#!/usr/bin/env bash\n./tools/check.sh\nbun run build\n');
     expect(offenders(root, 'hook.sh')).toEqual(['tools/check.sh']);
   });
 
   test.each([
-    ['the hook itself', 'hook.sh', '#!/usr/bin/env bash\nsudo true\nbun run build\n', 'hook.sh'],
+    ['the hook itself', 'hook.sh', '#!/usr/bin/env bash\necho "would run sudo"\nbun run build\n', 'hook.sh'],
     [
       'a package.json script',
       'package.json',
-      JSON.stringify({ scripts: { build: 'bun run inner', inner: 'docker run x' } }),
-      '.: docker run x',
+      JSON.stringify({ scripts: { build: 'bun run inner', inner: 'echo docker run x' } }),
+      '.: echo docker run x',
     ],
     ['an imported module', 'tools/lib/b.mjs', "const note = 'needs sudo';\n", 'tools/lib/b.mjs'],
     ['a sub-package config', 'pkg/vite.config.js', '// spawns podman\n', 'pkg/vite.config.js'],
@@ -167,18 +168,17 @@ describe('scriptGraph', () => {
       ['a condition', 'if ./tools/check.sh; then true; fi'],
       ['a subshell', '(./tools/check.sh)'],
     ])('follow a command in %s', (_, line) => {
-      write('tools/check.sh', '#!/usr/bin/env bash\nsudo true\n');
+      write('tools/check.sh', '#!/usr/bin/env bash\necho "would run sudo"\n');
       write('hook.sh', `#!/usr/bin/env bash\n${line}\n`);
       expect(offenders(root, 'hook.sh')).toEqual(['tools/check.sh']);
     });
 
-    test('follow a script behind any wrapper, and refuse a runner behind an unknown word', () => {
-      write('tools/check.sh', '#!/usr/bin/env bash\nsudo true\n');
+    test('follow a script behind a known wrapper, and refuse an unknown command', () => {
+      write('tools/check.sh', '#!/usr/bin/env bash\necho "would run sudo"\n');
       write('hook.sh', '#!/usr/bin/env bash\ntimeout 300 ./tools/check.sh\n');
       expect(offenders(root, 'hook.sh')).toEqual(['tools/check.sh']);
-      // A local script among a command's arguments is followed whatever runs it.
       write('hook.sh', '#!/usr/bin/env bash\nwrap ./tools/check.sh\n');
-      expect(offenders(root, 'hook.sh')).toEqual(['tools/check.sh']);
+      expect(() => offenders(root, 'hook.sh')).toThrow('cannot analyse "wrap ./tools/check.sh"');
       write('hook.sh', '#!/usr/bin/env bash\nwrap -q bun run build\n');
       expect(() => offenders(root, 'hook.sh')).toThrow('cannot analyse "wrap -q bun run build"');
     });
@@ -194,13 +194,44 @@ describe('scriptGraph', () => {
     });
 
     test('accept a cd to a ./ path, a lookup of a runner and copies of ./ files', () => {
-      write('pkg/build.sh', '#!/usr/bin/env bash\ndocker build .\n');
+      write('pkg/build.sh', '#!/usr/bin/env bash\necho "would run docker build"\n');
       write('hook.sh', '#!/usr/bin/env bash\ncommand -v bun\ncp ./a.json ./b.json\ncd ./pkg\n./build.sh\n');
       expect(offenders(root, 'hook.sh')).toEqual(['pkg/build.sh']);
     });
 
+    test.each([
+      ['an interpreter the walker does not follow', 'python3 tools/build.py'],
+      ['a build tool', 'make release'],
+      ['sudo', 'sudo true'],
+      ['eval', 'eval "$command"'],
+      ['xargs', 'xargs ./tools/check.sh'],
+      ['a command named through a variable', '"${DIR}/build.sh" --all'],
+    ])('refuse %s, which is not on the command allowlist', (_, line) => {
+      write('hook.sh', `#!/usr/bin/env bash\n${line}\n`);
+      expect(() => offenders(root, 'hook.sh')).toThrow(`cannot analyse "${line}"`);
+    });
+
+    test('accept the script\'s own functions, builtins and an installed dependency binary', () => {
+      write('hook.sh', '#!/usr/bin/env bash\nfail() {\n  echo "$*" >&2\n  exit 1\n}\n[[ -f x || -f y ]] || fail "missing"\nvite build\n');
+      expect(offenders(root, 'hook.sh')).toEqual([]);
+    });
+
+    test('skip a heredoc body, backticks included', () => {
+      write('hook.sh', "#!/usr/bin/env bash\ncat <<'EOF' > /dev/null\n`make` and sudo\nEOF\nbun run build\n");
+      expect(() => offenders(root, 'hook.sh')).toThrow('cannot analyse "cat <<\'EOF\' > /dev/null"');
+      write('hook.sh', "#!/usr/bin/env bash\necho <<'EOF' > /dev/null\n`make` or python3 x.py\nEOF\nbun run build\n");
+      expect(offenders(root, 'hook.sh')).toEqual([]);
+    });
+
+    test('keep a cd made in a sourced file for the lines after the source', () => {
+      write('tools/enter.sh', 'cd pkg\n');
+      write('pkg/build.sh', '#!/usr/bin/env bash\necho "would run docker build"\n');
+      write('hook.sh', '#!/usr/bin/env bash\nsource ./tools/enter.sh\n./build.sh\n');
+      expect(offenders(root, 'hook.sh')).toEqual(['pkg/build.sh']);
+    });
+
     test('keep a cd for the lines after it', () => {
-      write('pkg/build.sh', '#!/usr/bin/env bash\ndocker build .\n');
+      write('pkg/build.sh', '#!/usr/bin/env bash\necho "would run docker build"\n');
       write('hook.sh', '#!/usr/bin/env bash\ncd pkg\n./build.sh\n');
       expect(offenders(root, 'hook.sh')).toEqual(['pkg/build.sh']);
     });
@@ -220,7 +251,7 @@ describe('scriptGraph', () => {
 
     test('follows a helper script an imported module runs, and reports sudo in it (review M3)', () => {
       write('tools/lib/b.mjs', `${LAUNCHER}execSync('./tools/m3-helper.sh');\nexport const b = () => 1;\n`);
-      write('tools/m3-helper.sh', '#!/usr/bin/env bash\nsudo true\n');
+      write('tools/m3-helper.sh', '#!/usr/bin/env bash\necho "would run sudo"\n');
       expect(offenders(root, 'hook.sh')).toEqual(['tools/m3-helper.sh']);
     });
 
