@@ -209,7 +209,7 @@
     "@catppuccin/palette": "1.8.0",
     "@fullhuman/postcss-purgecss": "9.1.0",
     "@lhci/cli": "0.16.1",
-    "@playwright/test": "1.65.1",
+    "@playwright/test": "1.65.2",
     "@primer/primitives": "11.10.0",
     "@radix-ui/colors": "3.0.0",
     "@rose-pine/palette": "4.0.1",
