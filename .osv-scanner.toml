@@ -5,5 +5,5 @@
 # removes this entry when stale and fails when its timebox expires.
 [[IgnoredVulns]]
 id = "GHSA-c6wh-w8c3-cv3g"
-ignoreUntil = 2027-01-01T00:00:00Z
+ignoreUntil = 2027-01-01
 reason = "Owner-approved through 2027-01-01: latest @lhci/cli 0.16.1 retains chrome-launcher 0.13.4 -> rimraf 3.0.2 -> glob 7.2.3. The inspected launcher cleanup passes only its temporary-profile path and callback, with no ignore/root policy; the advisory's absolute-ignore path is not used there. Modern glob remains >=14.0.6 and scanning remains enabled. Remove after a supported parent fix or corrected advisory data; follow-up: https://github.com/lgtm-hq/turbo-themes/issues/778."

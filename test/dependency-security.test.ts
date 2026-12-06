@@ -1,10 +1,10 @@
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
+import { installedDependencies, type InstalledPackage, type PackageManifest } from './helpers/installed-dependencies';
 
 // Each install root owns its lockfile; workspace overrides cannot protect tools/docs.
 const installRoots = ['.', 'tools/docs'];
@@ -28,6 +28,48 @@ function lockedVersions(root: string, name: string): string[] {
       expect(match[2], 'security locks must use stable exact versions').toMatch(/^\d+\.\d+\.\d+$/);
       return match[2];
     });
+}
+
+function expectApprovedLegacyConsumers(graph: Map<string, InstalledPackage>, root: string): void {
+  const legacy = [...graph.entries()].filter(([, node]) => node.manifest.name === 'glob' && node.manifest.version === '7.2.3');
+  if (root !== '.') {
+    expect(legacy, 'the Lighthouse exception does not cover the docs install').toEqual([]);
+    return;
+  }
+  expect(legacy).toHaveLength(1);
+  const expectConsumers = (file: string, expected: string): string => {
+    const consumers = [...graph.get(file)!.consumers];
+    const identities = consumers.map((key) => {
+      const { name, version } = graph.get(key)!.manifest;
+      return `${name}@${version}`;
+    }).sort();
+    expect(identities, JSON.stringify(identities)).toEqual([expected]);
+    return consumers[0];
+  };
+  const rimraf = expectConsumers(legacy[0][0], 'rimraf@3.0.2');
+  const launcher = expectConsumers(rimraf, 'chrome-launcher@0.13.4');
+  expectConsumers(launcher, '@lhci/cli@0.16.1');
+}
+
+/** A minimal installed tree; no entry points are needed because the graph reads only manifests. */
+function legacyFixture(extra: Record<string, string> = {}): string {
+  const root = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'legacy-consumers-'));
+  const packages: PackageManifest[] = [
+    { name: '@lhci/cli', version: '0.16.1', dependencies: { 'chrome-launcher': '^0.13.4' } },
+    { name: 'chrome-launcher', version: '0.13.4', dependencies: { rimraf: '^3.0.2' } },
+    { name: 'rimraf', version: '3.0.2', dependencies: { glob: '^7.1.3' } },
+    { name: 'glob', version: '7.2.3' },
+    { name: 'extra', version: '1.0.0', dependencies: extra },
+  ];
+  writeFileSync(join(root, 'package.json'), JSON.stringify({
+    name: 'fixture', version: '1.0.0', devDependencies: { '@lhci/cli': '0.16.1', extra: '1.0.0' },
+  }));
+  for (const manifest of packages) {
+    const dir = join(root, 'node_modules', manifest.name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest));
+  }
+  return root;
 }
 
 describe('security-sensitive glob dependencies', () => {
@@ -56,32 +98,44 @@ describe('security-sensitive glob dependencies', () => {
     }
   });
 
-  it('contains no glob affected by GHSA-3g3m-2fjr-6pw4', () => {
-    const versions = lockedVersions('.', 'glob');
-    expect(versions.length).toBeGreaterThan(0);
+  it.each(installRoots)('%s keeps glob at the fixed floor except for the approved root-only legacy installation', (root) => {
+    const versions = lockedVersions(root, 'glob');
+    if (root === '.') expect(versions.length).toBeGreaterThan(0);
     for (const version of versions) {
       const [major, minor, patch] = version.split('.').map(Number);
       // The owner-approved GHSA-c6wh-w8c3-cv3g exception covers only 7.2.3.
       // Modern glob must meet the fixed floor even while that exception exists.
-      expect(version === '7.2.3' || major > 14 || (major === 14 && (minor > 0 || patch >= 6)), version).toBe(true);
+      expect((root === '.' && version === '7.2.3') || major > 14 || (major === 14 && (minor > 0 || patch >= 6)), version).toBe(true);
     }
   });
 
-  it('limits the legacy glob exception to the inspected Lighthouse cleanup dependency path', () => {
-    interface LockedPackage {
-      dependencies?: Record<string, string>;
+  it.each(installRoots)('%s limits resolved legacy glob consumers to the inspected Lighthouse path', (root) => {
+    expectApprovedLegacyConsumers(installedDependencies(root), root);
+  });
+
+  it.each([
+    { rimraf: '~3.0.2' },
+    { 'chrome-launcher': '0.13.4' },
+    { cleanup: 'npm:rimraf@3.0.2' },
+  ])('rejects an additional resolved legacy consumer regardless of its range or alias: %j', (dependencies) => {
+    const root = legacyFixture(dependencies);
+    try {
+      if ('cleanup' in dependencies) symlinkSync('rimraf', join(root, 'node_modules/cleanup'));
+      expect(() => expectApprovedLegacyConsumers(installedDependencies(root), '.')).toThrow(/extra@1\.0\.0/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
-    const lock = load(readFileSync(resolve('bun.lock'), 'utf8')) as {
-      packages: Record<string, [string, string?, LockedPackage?]>;
-    };
-    const entries = Object.entries(lock.packages);
-    expect(entries.filter(([, [spec]]) => spec === 'glob@7.2.3').map(([key]) => key)).toEqual(['rimraf/glob']);
-    expect(entries.filter(([, [, , meta]]) => meta?.dependencies?.rimraf === '^3.0.2').map(([key]) => key)).toEqual([
-      'chrome-launcher',
-    ]);
-    expect(entries.filter(([, [, , meta]]) => meta?.dependencies?.['chrome-launcher'] === '^0.13.4').map(([key]) => key)).toEqual([
-      '@lhci/cli',
-    ]);
+  });
+
+  it('accepts the inspected graph and rejects that same legacy installation in docs', () => {
+    const root = legacyFixture();
+    try {
+      const graph = installedDependencies(root);
+      expectApprovedLegacyConsumers(graph, '.');
+      expect(() => expectApprovedLegacyConsumers(graph, 'tools/docs')).toThrow(/exception does not cover the docs install/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('the actual legacy launcher cleans its literal profile path without an ignore or root policy', async () => {
