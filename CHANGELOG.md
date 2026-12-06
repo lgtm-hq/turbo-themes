@@ -18,6 +18,23 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 ### Security
 
+## [0.44.122] - 2026-12-06
+
+### Changed
+
+- **deps**: update dependency brace-expansion to 5.1.2 (patch) (#1557) (28886df)
+- **release**: split the SBOM release upload tests by responsibility (#1556) (79b2243)
+- **deps**: update dependency @playwright/test to 1.65.2 (patch) (#1555) (250775f)
+- **deps**: update ruby:4.0-bookworm docker digest to 12e5e38 (#1550) (1fa2790)
+- **deps**: update dependency minimatch to 11.0.10 (patch) [security] (#1549) (69fbbc0)
+- **release**: build version PRs with the lgtm-ci reusable (#1544) (e4429d4)
+- **release**: file an issue when a release lane fails (#1542) (1aee2f5)
+
+### Fixed
+
+- **ci**: remove the Codecov upload that never delivered and stalled the coverage job
+  (#1543) (cafc1c4)
+
 ## [0.44.121] - 2026-11-30
 
 ### 🐛 Fixed
