@@ -81,15 +81,15 @@ fi
 # Step 4: Copy Jekyll theme files to root for gem packaging
 print_status "$YELLOW" "  Copying Jekyll theme files to root..."
 if [ -d "apps/site/_layouts" ]; then
-  cp -r apps/site/_layouts .
+  cp -R apps/site/_layouts .
   print_status "$GREEN" "  ✅ _layouts copied"
 fi
 if [ -d "apps/site/_includes" ]; then
-  cp -r apps/site/_includes .
+  cp -R apps/site/_includes .
   print_status "$GREEN" "  ✅ _includes copied"
 fi
 if [ -d "apps/site/_data" ]; then
-  cp -r apps/site/_data .
+  cp -R apps/site/_data .
   print_status "$GREEN" "  ✅ _data copied"
 fi
 

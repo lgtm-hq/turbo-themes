@@ -91,7 +91,7 @@ workflow_support_level() {
     # Check if workflow uses setup-env or setup-node action (requires full-22.04 image with node+ruby)
     # Note: setup-node is a JS action that needs Node.js to run, creating a chicken-and-egg problem
     if grep -qE "(setup-env|setup-node)" "$file"; then
-      if docker images --format "{{.Repository}}:{{.Tag}}" | grep -q "catthehacker/ubuntu:full-22.04"; then
+      if docker images --format "{{.Repository}}:{{.Tag}}" | grep "catthehacker/ubuntu:full-22.04" >/dev/null; then
         echo "supported"
       else
         echo "unsupported"
