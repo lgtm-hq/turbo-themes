@@ -26,7 +26,7 @@ fi
 
 echo "✅ Artifact structure validated"
 mkdir -p apps/site/dist/playwright
-cp -r "$ARTIFACT_PATH"/* apps/site/dist/playwright/ || {
+cp -R "$ARTIFACT_PATH"/* apps/site/dist/playwright/ || {
   echo "❌ Error: Failed to copy Playwright report" >&2
   exit 1
 }

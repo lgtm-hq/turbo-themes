@@ -16,7 +16,7 @@ DEST_PATH="apps/site/dist/$DEST_SUBPATH"
 
 echo "Preparing artifacts for upload..."
 mkdir -p "$DEST_PATH"
-cp -r "$SOURCE_DIR"/* "$DEST_PATH/" || {
+cp -R "$SOURCE_DIR"/* "$DEST_PATH/" || {
   echo "❌ Error: Failed to copy $SOURCE_DIR to $DEST_PATH"
   exit 1
 }

@@ -87,7 +87,7 @@ main() {
     repo_root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
     log_success "Including Lighthouse reports in site deployment"
     mkdir -p "${repo_root}/apps/site/dist/lighthouse-reports/"
-    cp -r "${REPORTS_DIR}"/* "${repo_root}/apps/site/dist/lighthouse-reports/"
+    cp -R "${REPORTS_DIR}"/* "${repo_root}/apps/site/dist/lighthouse-reports/"
     ls -la "${repo_root}/apps/site/dist/lighthouse-reports/"
   else
     log_warning "No Lighthouse reports found, skipping"

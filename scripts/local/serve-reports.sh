@@ -66,7 +66,7 @@ check_port() {
   elif command -v nc &>/dev/null; then
     nc -z localhost "$port" &>/dev/null
   elif command -v ss &>/dev/null; then
-    ss -lntu | grep -q ":$port " &>/dev/null
+    ss -lntu | grep ":$port " &>/dev/null
   else
     # No port checking tools available; assume port is free (return 1) to proceed on minimal systems without port checking tools.
     return 1

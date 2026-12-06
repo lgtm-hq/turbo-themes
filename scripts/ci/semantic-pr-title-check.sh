@@ -66,7 +66,7 @@ else
   regex="^(${types_pipe})(\([^)]+\))?:[[:space:]].+"
 fi
 
-if printf "%s" "$TITLE" | grep -Eq "$regex"; then
+if printf "%s" "$TITLE" | grep -E "$regex" >/dev/null; then
   [[ -n "${GITHUB_OUTPUT:-}" ]] && echo "ok=true" >>"$GITHUB_OUTPUT"
   exit 0
 fi
