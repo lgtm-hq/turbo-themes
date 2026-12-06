@@ -12,7 +12,8 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: e2e-${{ github.ref }}
+  # Preserve every main run; PR heads retain their existing shared group (#1350).
+  group: e2e-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 # Thin callers over the lgtm-ci Playwright reusable (lgtm-ci#520).
