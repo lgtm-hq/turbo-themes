@@ -14,7 +14,7 @@
   "dependencies": {
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "@lgtm-hq/turbo-themes": "0.44.100"
+    "@lgtm-hq/turbo-themes": "0.44.121"
   },
   "devDependencies": {
     "@types/react": "19.3.3",
