@@ -225,7 +225,7 @@
     "ayu": "9.1.0",
     "bulma": "1.0.4",
     "concurrently": "10.0.7",
-    "cssnano": "9.9.0",
+    "cssnano": "10.0.1",
     "esbuild": "0.28.2",
     "happy-dom": "21.0.4",
     "html-validate": "11.23.0",
@@ -265,7 +265,7 @@
     "@isaacs/brace-expansion": "5.0.1",
     "minimatch": "11.0.10",
     "@bundled-es-modules/glob": {
-      "glob": "14.0.7"
+      "glob": "15.0.0"
     },
     "brace-expansion": "5.1.2",
     "tmp": "0.2.7",
@@ -279,7 +279,7 @@
     "js-yaml": "5.5.0",
     "fast-uri": "4.2.4",
     "sharp": "0.35.6",
-    "puppeteer-core": "25.19.0",
+    "puppeteer-core": "26.0.0",
     "vue-tsc": {
       "typescript": "npm:@typescript/typescript6@6.0.2"
     }
