@@ -127,21 +127,19 @@ export default {
   css: {
     postcss: {
       plugins: [
-        require('cssnano')({
-          preset: [
-            'default',
-            {
-              // Preserve custom properties
-              cssDeclarationSorter: false,
-              reduceIdents: false,
-            },
-          ],
-        }),
+        // cssnano 10 runs its default preset when called without options. The default
+        // preset keeps custom properties and does not reorder declarations.
+        require('cssnano')(),
       ],
     },
   },
 };
 ```
+
+Upgrading from cssnano 9: preset strings and preset arrays such as
+`preset: ['default', { colormin: false }]` now throw. Use `disable: ['colormin']` or
+`options: { ... }` instead, and see the
+[cssnano 10 release notes](https://cssnano.github.io/cssnano/blog/cssnano-10-release/).
 
 ## Caching Strategies
 

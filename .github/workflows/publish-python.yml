@@ -33,7 +33,7 @@ jobs:
     steps:
       - name: Harden Runner
         if: ${{ !env.ACT }}
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: block
           # Default-branch cache scope (issue #1473): without sudo, code in
@@ -120,7 +120,7 @@ jobs:
     steps:
       - name: Harden Runner
         if: ${{ !env.ACT }}
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: block
           # Default-branch cache scope (issue #1473): without sudo, code in
@@ -180,9 +180,9 @@ jobs:
       # uv is the only tool installed here: a pinned release checked against
       # the checksum bundled in setup-uv, with no Actions cache.
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.9'
+          version: '0.13.13'
           require-checksums: true
           enable-cache: false
           # Both inputs keep setup-uv off the Astral mirror, which this job
@@ -206,7 +206,7 @@ jobs:
       github.repository == 'lgtm-hq/turbo-themes' &&
       github.ref_type == 'tag'
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-release-failure-notifier.yml@0c7211cbd5cb10a5187cce227b5421c824b08f6c # v0.118.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-release-failure-notifier.yml@f036fe81da14f3171288374521514051fe78ea67 # v0.119.1
     permissions:
       # read: the run's jobs and failed-job logs for the issue body
       actions: read

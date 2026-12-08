@@ -8,6 +8,7 @@ export default {
     // Only purge in production
     ...(process.env.NODE_ENV === 'production' ? [purgeCSSPlugin(purgecssConfig)] : []),
     // Minify after purging
-    ...(process.env.NODE_ENV === 'production' ? [cssnano({ preset: 'default' })] : []),
+    // cssnano 10 runs its default preset when no options are given; preset strings throw.
+    ...(process.env.NODE_ENV === 'production' ? [cssnano()] : []),
   ],
 };

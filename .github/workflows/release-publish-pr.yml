@@ -43,7 +43,7 @@ jobs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: block
           disable-sudo-and-containers: true
@@ -84,7 +84,7 @@ jobs:
       contents: write
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: block
           # Default-branch cache scope (issue #1473): without sudo, code in
@@ -130,7 +130,7 @@ jobs:
 
             ```bash
             cosign verify-blob --bundle sbom.spdx.json.bundle \
-              --certificate-identity 'https://github.com/lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@0c7211cbd5cb10a5187cce227b5421c824b08f6c' \
+              --certificate-identity 'https://github.com/lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@f036fe81da14f3171288374521514051fe78ea67' \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \
               --certificate-github-workflow-repository ${{ github.repository }} \
               --certificate-github-workflow-ref ${{ github.ref }} \
@@ -170,7 +170,7 @@ jobs:
   sbom:
     needs: [resolve-tag]
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@0c7211cbd5cb10a5187cce227b5421c824b08f6c # v0.118.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@f036fe81da14f3171288374521514051fe78ea67 # v0.119.1
     with:
       mode: release-assets
       job-name: '📋 Generate & Sign SBOM'
@@ -184,7 +184,7 @@ jobs:
       formats: 'spdx-json,cyclonedx-json,cyclonedx-xml'
       sign: true
       release-tag: ${{ needs.resolve-tag.outputs.tag }}
-      tooling-ref: '0c7211cbd5cb10a5187cce227b5421c824b08f6c' # v0.118.0
+      tooling-ref: 'f036fe81da14f3171288374521514051fe78ea67' # v0.119.1
       egress-policy: block
       egress-preset: sbom
     permissions:
@@ -216,7 +216,7 @@ jobs:
       manifest: ${{ steps.check.outputs.manifest }}
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: block
           disable-sudo-and-containers: true
@@ -262,7 +262,7 @@ jobs:
       digests: ${{ steps.digests.outputs.digests }}
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: block
           disable-sudo-and-containers: true
@@ -294,16 +294,16 @@ jobs:
       # The installer's own bootstrap release, checked against the SHA-256
       # pinned in the action; no second download or verification step.
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
-          cosign-release: 'v3.1.4'
+          cosign-release: 'v3.1.6'
 
       - name: Verify SBOM artifact signatures
         env:
           GH_REPO: ${{ github.repository }}
           ARTIFACT_DIR: ${{ runner.temp }}/sbom-artifact
           SBOM_MANIFEST: ${{ needs.sbom-artifact-check.outputs.manifest }}
-          SIGNER_IDENTITY: https://github.com/lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@0c7211cbd5cb10a5187cce227b5421c824b08f6c
+          SIGNER_IDENTITY: https://github.com/lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@f036fe81da14f3171288374521514051fe78ea67
           WORKFLOW_REF: ${{ github.ref }}
           WORKFLOW_SHA: ${{ github.sha }}
           WORKFLOW_TRIGGER: ${{ github.event_name }}
@@ -333,7 +333,7 @@ jobs:
     name: 📎 Attach SBOM to Release
     needs: [resolve-tag, github-release, sbom, sbom-artifact-check, sbom-signature-precheck]
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom-release-upload.yml@0c7211cbd5cb10a5187cce227b5421c824b08f6c # v0.118.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom-release-upload.yml@f036fe81da14f3171288374521514051fe78ea67 # v0.119.1
     with:
       artifact-id: ${{ needs.sbom.outputs.artifact-id }}
       # Used only in the uploader's messages once artifact-id is set.
@@ -361,7 +361,7 @@ jobs:
       contents: read
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: block
           disable-sudo-and-containers: true
@@ -403,7 +403,7 @@ jobs:
       contents: read
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: block
           disable-sudo-and-containers: true
@@ -427,9 +427,9 @@ jobs:
       # The installer's own bootstrap release, checked against the SHA-256
       # pinned in the action; no second download or verification step.
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
-          cosign-release: 'v3.1.4'
+          cosign-release: 'v3.1.6'
 
       - name: Verify SBOM signatures on the release
         env:
@@ -437,7 +437,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.resolve-tag.outputs.tag }}
           SBOM_MANIFEST: ${{ needs.sbom-artifact-check.outputs.manifest }}
-          SIGNER_IDENTITY: https://github.com/lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@0c7211cbd5cb10a5187cce227b5421c824b08f6c
+          SIGNER_IDENTITY: https://github.com/lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@f036fe81da14f3171288374521514051fe78ea67
           WORKFLOW_REF: ${{ github.ref }}
           WORKFLOW_SHA: ${{ github.sha }}
           WORKFLOW_TRIGGER: ${{ github.event_name }}
@@ -465,7 +465,7 @@ jobs:
       (needs.resolve-tag.outputs.tag != '' ||
       (github.event_name == 'push' && github.ref_type == 'tag'))
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-release-failure-notifier.yml@0c7211cbd5cb10a5187cce227b5421c824b08f6c # v0.118.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-release-failure-notifier.yml@f036fe81da14f3171288374521514051fe78ea67 # v0.119.1
     permissions:
       # read: the run's jobs and failed-job logs for the issue body
       actions: read

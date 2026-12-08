@@ -92,7 +92,7 @@ jobs:
     steps:
       - name: Harden Runner
         if: ${{ !env.ACT }}
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: block
           # Default-branch cache scope (issue #1473): without sudo, code in
@@ -169,7 +169,7 @@ jobs:
 
       - name: Create signed commit on PR branch
         if: steps.plan.outputs.commit == 'true'
-        uses: lgtm-hq/lgtm-ci/.github/actions/create-signed-commit@0c7211cbd5cb10a5187cce227b5421c824b08f6c # v0.118.0
+        uses: lgtm-hq/lgtm-ci/.github/actions/create-signed-commit@f036fe81da14f3171288374521514051fe78ea67 # v0.119.1
         with:
           token: ${{ steps.app-token.outputs.token }}
           branch: ${{ github.event.workflow_run.head_branch }}
