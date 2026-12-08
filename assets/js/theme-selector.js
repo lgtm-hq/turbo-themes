@@ -4,8 +4,8 @@ var TurboThemeSelector = (function(exports) {
 	var tokens = {
 		$schema: "https://design-tokens.org/schema.json",
 		$description: "Turbo Themes - Flat tokens for 43 themes",
-		$version: "0.44.122",
-		$generated: "509f0f509cb815c5cad27a11974978bdb292ce9a376907d6573d4ad61b12eb3d",
+		$version: "0.44.123",
+		$generated: "d42e97ef9cd0b86721f01388f0490f3aaf91bd2e5d50b763a56d4dabd68539e5",
 		meta: {
 			"themeIds": [
 				"ayu-dark",

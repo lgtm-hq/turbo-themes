@@ -18,6 +18,25 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 ### Security
 
+## [0.44.123] - 2026-12-08
+
+### Changed
+
+- **deps**: catch up on all Renovate updates (#1571) (bb7f30e)
+- **deps**: update dependency path-to-regexp to 9.0.1 (patch) (#1568) (b5c03d9)
+- **deps**: update dependency ws to 8.23.1 (patch) (#1564) (b1b7619)
+- **deps**: update dependency simplecov to 1.3.2 (patch) (#1563) (038d39e)
+- **deps**: update dependency sharp to 0.35.6 (patch) (#1562) (005191f)
+- **deps**: update dependency lint-staged to 17.6.3 (patch) (#1561) (2315fe4)
+- **deps**: update dependency glob to 14.0.7 (patch) (#1560) (02be431)
+
+### Fixed
+
+- **deps**: update npm-astro (#1569) (bf224e8)
+- **deps**: update dependency vue to 3.5.47 (patch) (#1567) (664e148)
+- **deps**: update dependency @lgtm-hq/turbo-themes to 0.44.121 (patch) (#1565)
+  (5120f9d)
+
 ## [0.44.122] - 2026-12-06
 
 ### Changed
