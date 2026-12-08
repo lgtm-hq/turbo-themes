@@ -206,7 +206,7 @@ jobs:
       github.repository == 'lgtm-hq/turbo-themes' &&
       github.ref_type == 'tag'
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-release-failure-notifier.yml@0c7211cbd5cb10a5187cce227b5421c824b08f6c # v0.118.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-release-failure-notifier.yml@f036fe81da14f3171288374521514051fe78ea67 # v0.119.1
     permissions:
       # read: the run's jobs and failed-job logs for the issue body
       actions: read
