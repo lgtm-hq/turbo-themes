@@ -269,8 +269,8 @@ allowed-endpoints: >
 
 # release-publish-pr.yml → sbom-signature-precheck (contents: read)
 allowed-endpoints: >
-  github.com:443 release-assets.githubusercontent.com:443
-  tuf-repo-cdn.sigstore.dev:443
+  github.com:443 raw.githubusercontent.com:443
+  release-assets.githubusercontent.com:443 tuf-repo-cdn.sigstore.dev:443
 
 # release-publish-pr.yml → sbom-release-upload (lgtm-ci
 # reusable-sbom-release-upload.yml, egress-preset: github-tooling;
@@ -288,7 +288,8 @@ allowed-endpoints: >
 # release-publish-pr.yml → sbom-signature-verify (contents: read)
 allowed-endpoints: >
   api.github.com:443 github.com:443
-  release-assets.githubusercontent.com:443 tuf-repo-cdn.sigstore.dev:443
+  raw.githubusercontent.com:443 release-assets.githubusercontent.com:443
+  tuf-repo-cdn.sigstore.dev:443
 ```
 
 **Rationale:**
@@ -299,7 +300,9 @@ allowed-endpoints: >
   download uses GitHub Actions endpoints that harden-runner allows itself.
 - sbom-signature-precheck: the sparse checkout (`github.com`); the cosign binary
   from its GitHub release (`github.com`, redirected to
-  `release-assets.githubusercontent.com`); Sigstore's trust root over TUF
+  `release-assets.githubusercontent.com`) and, since `sigstore/cosign-installer` v4,
+  the release public key it verifies the binary with
+  (`raw.githubusercontent.com`, `sigstore/cosign` at the pinned tag); Sigstore's trust root over TUF
   (`tuf-repo-cdn.sigstore.dev`). The artifact download uses GitHub Actions
   endpoints that harden-runner allows itself; no release API call, so no
   `api.github.com`.
@@ -313,7 +316,8 @@ allowed-endpoints: >
   (`api.github.com`, redirected to `release-assets.githubusercontent.com`); the
   cosign binary from its GitHub release (`github.com`, redirected to
   `release-assets.githubusercontent.com`), checked against the SHA-256 pinned in
-  `sigstore/cosign-installer`; and Sigstore's trust root over TUF
+  `sigstore/cosign-installer`; the release public key the installer fetches
+  (`raw.githubusercontent.com`, `sigstore/cosign` at the pinned tag); and Sigstore's trust root over TUF
   (`tuf-repo-cdn.sigstore.dev`). Verification itself is offline: each bundle
   carries its certificate and transparency-log inclusion proof, so neither
   `fulcio.sigstore.dev` nor `rekor.sigstore.dev` is needed. The `sbom` job's lgtm-ci

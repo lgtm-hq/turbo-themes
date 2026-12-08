@@ -209,10 +209,13 @@ describe(`${FILE}: read-back and signatures (issue #1342)`, () => {
     SBOM_MANIFEST: MANIFEST,
   };
 
-  test('the pre-upload signature check is read-only and allows exactly three hosts', () => {
+  // raw.githubusercontent.com: cosign-installer v4 fetches cosign's release
+  // public key from the cosign repository at the pinned tag.
+  test('the pre-upload signature check is read-only and allows exactly four hosts', () => {
     expect(pre.permissions).toEqual({ contents: 'read' });
     expect(hosts(pre)).toEqual([
       'github.com:443',
+      'raw.githubusercontent.com:443',
       'release-assets.githubusercontent.com:443',
       'tuf-repo-cdn.sigstore.dev:443',
     ]);
@@ -255,12 +258,13 @@ describe(`${FILE}: read-back and signatures (issue #1342)`, () => {
     expect(runSteps(readBack)[0].env?.SBOM_MANIFEST).toBe(MANIFEST);
   });
 
-  test('the signature job is read-only and allows exactly four hosts', () => {
+  test('the signature job is read-only and allows exactly five hosts', () => {
     expect(sig.needs).toEqual(['resolve-tag', 'sbom-artifact-check', 'sbom-release-verify']);
     expect(sig.permissions).toEqual({ contents: 'read' });
     expect(hosts(sig)).toEqual([
       'api.github.com:443',
       'github.com:443',
+      'raw.githubusercontent.com:443',
       'release-assets.githubusercontent.com:443',
       'tuf-repo-cdn.sigstore.dev:443',
     ]);
