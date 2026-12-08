@@ -196,7 +196,7 @@
     "lodash": "4.18.1",
     "lodash-es": "4.18.1",
     "minimatch": "11.0.10",
-    "path-to-regexp": "9.0.0",
+    "path-to-regexp": "9.0.1",
     "picomatch": "4.0.7",
     "postcss": "8.5.34",
     "puppeteer-core": "25.19.0",
@@ -1587,7 +1587,7 @@
 
     "path-scurry": ["path-scurry@3.0.0", "", { "dependencies": { "lru-cache": "^11.0.0", "minipass": "^7.1.2" } }, "sha512-1pTbQqH1wIwMi/eleQ5leFTTCkzFsPcgXNjwOA8YGGW/W4/kHT3dssE7Z6NH+zuqNLOzOB0uaD61yl7cAcVhgg=="],
 
-    "path-to-regexp": ["path-to-regexp@9.0.0", "", {}, "sha512-kfo5HIFCfEH24bcHSWEFIfrwiCsm/DXR+j1fc0696VIdWkICdAcKH2LxRClvz5HQcG4iCQpb4qBZ7pttGPG/dA=="],
+    "path-to-regexp": ["path-to-regexp@9.0.1", "", {}, "sha512-chr6hUVY0v3a2i2VfLvSNuMYXG31fKOc/eTay7y1JqemLvtnHhCY7l6VoF83Q6OZOHajiEOD+P68nn5myU0R7g=="],
 
     "path-unified": ["path-unified@0.2.0", "", {}, "sha512-MNKqvrKbbbb5p7XHXV6ZAsf/1f/yJQa13S/fcX0uua8ew58Tgc6jXV+16JyAbnR/clgCH+euKDxrF2STxMHdrg=="],
 
