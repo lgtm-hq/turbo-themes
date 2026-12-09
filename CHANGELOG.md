@@ -18,6 +18,12 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 ### Security
 
+## [0.44.124] - 2026-12-09
+
+### Fixed
+
+- **ci**: unblock release publish after the dependency catch-up (#1575) (91465ee)
+
 ## [0.44.123] - 2026-12-08
 
 ### Changed
