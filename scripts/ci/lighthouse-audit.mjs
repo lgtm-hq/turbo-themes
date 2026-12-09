@@ -65,12 +65,11 @@ async function runLighthouse(url, outputPath) {
       shell: true,
     });
 
-    let stdout = '';
     let stderr = '';
 
-    lighthouse.stdout?.on('data', (data) => {
-      stdout += data.toString();
-    });
+    // The report is written to outputPath, so stdout is never read. Discard it
+    // so the pipe is drained and cannot stall the child process.
+    lighthouse.stdout?.resume();
 
     lighthouse.stderr?.on('data', (data) => {
       stderr += data.toString();
