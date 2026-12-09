@@ -169,7 +169,7 @@ jobs:
 
       - name: Create signed commit on PR branch
         if: steps.plan.outputs.commit == 'true'
-        uses: lgtm-hq/lgtm-ci/.github/actions/create-signed-commit@f036fe81da14f3171288374521514051fe78ea67 # v0.119.1
+        uses: lgtm-hq/lgtm-ci/.github/actions/create-signed-commit@800c22f2e8d8f992a0084c64db651975242425b9 # v0.119.2
         with:
           token: ${{ steps.app-token.outputs.token }}
           branch: ${{ github.event.workflow_run.head_branch }}
