@@ -178,11 +178,17 @@ jobs:
         run: ./scripts/ci/verify-python-dist.sh release/dist "$VERSION" "$SUMS_SHA256"
 
       # uv is the only tool installed here: a pinned release checked against
-      # the checksum bundled in setup-uv, with no Actions cache.
+      # the SHA-256 of its linux x86_64 archive, with no Actions cache. The
+      # checksum is given here because setup-uv bundles checksums only up to
+      # the uv version it was released with, and require-checksums refuses
+      # anything else (the v0.44.123 release failed on that). Renovate bumps
+      # `version` and `checksum` together (customManagers in renovate.json),
+      # so keep the two lines adjacent.
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: '0.13.13'
+          checksum: 'f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9'
           require-checksums: true
           enable-cache: false
           # Both inputs keep setup-uv off the Astral mirror, which this job

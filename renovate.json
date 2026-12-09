@@ -58,6 +58,18 @@
       ],
       "datasourceTemplate": "docker",
       "depNameTemplate": "ghcr.io/lgtm-hq/py-lintro"
+    },
+    {
+      "description": "Track the uv version and the SHA-256 of its linux x86_64 archive that publish-python.yml passes to setup-uv (require-checksums). Renovate looks up the new digest from the same release asset, so version and checksum move together.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/publish-python\\.ya?ml$/"],
+      "matchStrings": [
+        "version:\\s*'(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)'\\s*\\n\\s*checksum:\\s*'(?<currentDigest>[a-f0-9]{64})'"
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "astral-sh/uv",
+      "packageNameTemplate": "astral-sh/uv",
+      "versioningTemplate": "semver"
     }
   ]
 }

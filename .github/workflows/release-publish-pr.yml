@@ -268,6 +268,7 @@ jobs:
           disable-sudo-and-containers: true
           allowed-endpoints: >
             github.com:443
+            raw.githubusercontent.com:443
             release-assets.githubusercontent.com:443
             tuf-repo-cdn.sigstore.dev:443
 
@@ -391,9 +392,11 @@ jobs:
   # check covers what the release actually serves. Read-only. If it fails,
   # the files stay attached: see TRIGGERS.md for what a maintainer does.
   # Beyond the read-back job's hosts it needs
-  # release-assets.githubusercontent.com (asset and cosign downloads) and
-  # tuf-repo-cdn.sigstore.dev (Sigstore's trust root); the sbom job's lgtm-ci
-  # preset already allows both. See EGRESS-POLICIES.md.
+  # release-assets.githubusercontent.com (asset and cosign downloads),
+  # raw.githubusercontent.com (cosign-installer v4 fetches the release public
+  # key from the cosign repository) and tuf-repo-cdn.sigstore.dev (Sigstore's
+  # trust root); the sbom job's lgtm-ci preset already allows the first and
+  # last. See EGRESS-POLICIES.md.
   sbom-signature-verify:
     name: 🔏 Verify SBOM Signatures
     needs: [resolve-tag, sbom-artifact-check, sbom-release-verify]
@@ -410,6 +413,7 @@ jobs:
           allowed-endpoints: >
             api.github.com:443
             github.com:443
+            raw.githubusercontent.com:443
             release-assets.githubusercontent.com:443
             tuf-repo-cdn.sigstore.dev:443
 
