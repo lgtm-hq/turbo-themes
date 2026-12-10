@@ -1,9 +1,4 @@
-# Owner-approved 2026-12-06; do not extend without another manual review.
-# Only the legacy LHCI -> chrome-launcher -> rimraf -> glob 7.2.3 path is
-# accepted. test/dependency-security.test.ts guards its cleanup call and keeps
-# modern glob at the fixed security floor. The weekly shared suppression check
-# removes this entry when stale and fails when its timebox expires.
-[[IgnoredVulns]]
-id = "GHSA-c6wh-w8c3-cv3g"
-ignoreUntil = 2027-01-01
-reason = "Owner-approved through 2027-01-01: latest @lhci/cli 0.16.1 retains chrome-launcher 0.13.4 -> rimraf 3.0.2 -> glob 7.2.3. The inspected launcher cleanup passes only its temporary-profile path and callback, with no ignore/root policy; the advisory's absolute-ignore path is not used there. Modern glob remains >=14.0.6 and scanning remains enabled. Remove after a supported parent fix or corrected advisory data; follow-up: https://github.com/lgtm-hq/turbo-themes/issues/778."
+# OSV-Scanner suppressions. Every entry needs an owner-approved reason and an
+# ignoreUntil expiry date; do not add one without a manual review.
+# GHSA-c6wh-w8c3-cv3g was removed once @lhci/cli 0.17.0 dropped the legacy
+# chrome-launcher -> rimraf -> glob 7.2.3 path (no supported suppressions today).
