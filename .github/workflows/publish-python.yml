@@ -187,8 +187,8 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.13'
-          checksum: 'f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9'
+          version: '0.13.14'
+          checksum: '7102a7a85acbd33cd847451ead0b1e955ce28029e17ddb6bcc2bbc35f8fa2595'
           require-checksums: true
           enable-cache: false
           # Both inputs keep setup-uv off the Astral mirror, which this job
