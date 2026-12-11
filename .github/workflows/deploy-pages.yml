@@ -30,7 +30,7 @@ jobs:
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository) ||
       github.event_name == 'workflow_dispatch'
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-deploy-site-with-reports.yml@800c22f2e8d8f992a0084c64db651975242425b9 # v0.119.2
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-deploy-site-with-reports.yml@3323bedd7965d9e7bf5f3867d6a5ceca45534129 # v0.120.0
     with:
       # No tooling-ref: unset tracks the workflow pin above (lgtm-ci v0.76
       # migration item 5); the old v0.69.4 override ran old scripts.
