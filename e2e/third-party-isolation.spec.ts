@@ -334,16 +334,29 @@ test.describe('Third-party isolation @smoke @a11y', () => {
     const context = OPTIONS_DECLARATIONS.newContext ?? { interface: 'BrowserContextOptions', contract: [] };
     // Replaces a method's inline options with another form; the original
     // inline type stays behind as a later declaration the parser must not read.
-    const recompose = (method: string, form: string): string =>
-      types.replace(`${method}(options?: {`, `${method}(options?: ${form}): Promise<void>;\n  later(options?: {`);
+    // The method is looked up inside its own interface, because another
+    // interface can declare a method of the same name first (Playwright 1.66
+    // gave BrowserContext an options type for its page method, ahead of
+    // the one on Browser).
+    const recompose = (declaration: { interface: string; method?: string }, form: string): string => {
+      const { interface: owner, method } = declaration;
+      const needle = `${method}(options?: {`;
+      const at = types.indexOf(needle, types.indexOf(`export interface ${owner} {`));
+      if (method === undefined || at === -1) throw new Error(`cannot recompose ${owner}.${method}`);
+      return (
+        types.slice(0, at) +
+        `${method}(options?: ${form}): Promise<void>;\n  later(options?: {` +
+        types.slice(at + needle.length)
+      );
+    };
 
-    expect(() => optionKeys(recompose('launchServer', "Pick<LaunchOptions, 'headless'>"), server)).toThrow(
+    expect(() => optionKeys(recompose(server, "Pick<LaunchOptions, 'headless'>"), server)).toThrow(
       /options type not understood: BrowserType.launchServer/
     );
-    expect(() => optionKeys(recompose('newPage', 'BrowserContextOptions & { madeUp?: boolean }'), page)).toThrow(
+    expect(() => optionKeys(recompose(page, 'BrowserContextOptions & { madeUp?: boolean }'), page)).toThrow(
       /options type not understood: Browser.newPage/
     );
-    expect(optionKeys(recompose('launchServer', 'LaunchOptions'), server)).toEqual(
+    expect(optionKeys(recompose(server, 'LaunchOptions'), server)).toEqual(
       optionKeys(types, OPTIONS_DECLARATIONS.launch ?? { interface: 'LaunchOptions', contract: [] })
     );
     const renamed = types.replace('export interface BrowserContextOptions {', 'export interface ContextOptions {');

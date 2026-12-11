@@ -70,6 +70,9 @@ export const SAFE_OPTIONS: ReadonlySet<string> = new Set([
   'timeout',
   'tracesDir',
   // Browser server: where it listens, not where the browser connects.
+  // `allowedHosts` filters the inbound `Host` header values (DNS-rebinding
+  // protection); it does not change where the browser sends traffic.
+  'allowedHosts',
   'host',
   'port',
   'wsPath',
@@ -88,6 +91,8 @@ export const SAFE_OPTIONS: ReadonlySet<string> = new Set([
   'isMobile',
   'javaScriptEnabled',
   'locale',
+  // Locators only match visible elements; no network effect.
+  'locateOnlyVisible',
   'offline',
   'permissions',
   'recordHar',
