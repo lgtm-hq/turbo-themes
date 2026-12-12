@@ -67,7 +67,7 @@ jobs:
       job-name: '🔐 Security Audit'
       # py-lintro 0.163.0 pinned to immutable digest for reproducibility
       # yamllint disable-line rule:line-length
-      lintro-image: ghcr.io/lgtm-hq/py-lintro:0.184.2@sha256:02ca559308ac64c1c57dda9ab19e0256650440b37e208730f5175db516861e80
+      lintro-image: ghcr.io/lgtm-hq/py-lintro:0.188.0@sha256:3845e9a1599c75b39890b1795dfeef93ca9f7df23d2d8eb16ce79342f7fe4302
       runner-image: ubuntu-26.04
       tooling-ref: '3323bedd7965d9e7bf5f3867d6a5ceca45534129' # v0.120.0
       egress-policy: block
