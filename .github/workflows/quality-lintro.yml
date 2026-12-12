@@ -24,7 +24,7 @@ jobs:
       job-name: '🛠️ Lintro Code Quality'
       # py-lintro 0.163.0 pinned to immutable digest for reproducibility
       # yamllint disable-line rule:line-length
-      lintro-image: ghcr.io/lgtm-hq/py-lintro:0.188.0@sha256:3845e9a1599c75b39890b1795dfeef93ca9f7df23d2d8eb16ce79342f7fe4302
+      lintro-image: ghcr.io/lgtm-hq/py-lintro:0.188.2@sha256:ba8596d842dc6f934026c8b94a43cbec11ee8ff5617845bec2364111d4c6eddf
       runner-image: ubuntu-26.04
       tooling-ref: '3323bedd7965d9e7bf5f3867d6a5ceca45534129' # v0.120.0
       egress-policy: block
