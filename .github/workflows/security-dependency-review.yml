@@ -24,11 +24,11 @@ jobs:
   # on pull_request and merge_group), so no caller-side if is needed.
   dependency-review:
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-dependency-review.yml@3323bedd7965d9e7bf5f3867d6a5ceca45534129 # v0.120.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-dependency-review.yml@68cbc1bae09911df48d3e67e060d2bbfdd44d8c9 # v0.121.1
     with:
       job-name: '🛡️ Dependency Review'
       fail-on-severity: high
-      tooling-ref: '3323bedd7965d9e7bf5f3867d6a5ceca45534129' # v0.120.0
+      tooling-ref: '68cbc1bae09911df48d3e67e060d2bbfdd44d8c9' # v0.121.1
       egress-policy: block
       # No egress-preset: replace mode with a non-empty list never reads it,
       # and the reusable accepts only github-tooling since lgtm-ci v0.111.0.
@@ -62,14 +62,14 @@ jobs:
   # Org ruleset (checks-turbo-themes): security-audit / 🔐 Security Audit
   security-audit:
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-security-audit.yml@3323bedd7965d9e7bf5f3867d6a5ceca45534129 # v0.120.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-security-audit.yml@68cbc1bae09911df48d3e67e060d2bbfdd44d8c9 # v0.121.1
     with:
       job-name: '🔐 Security Audit'
       # py-lintro 0.163.0 pinned to immutable digest for reproducibility
       # yamllint disable-line rule:line-length
       lintro-image: ghcr.io/lgtm-hq/py-lintro:0.188.0@sha256:3845e9a1599c75b39890b1795dfeef93ca9f7df23d2d8eb16ce79342f7fe4302
       runner-image: ubuntu-26.04
-      tooling-ref: '3323bedd7965d9e7bf5f3867d6a5ceca45534129' # v0.120.0
+      tooling-ref: '68cbc1bae09911df48d3e67e060d2bbfdd44d8c9' # v0.121.1
       egress-policy: block
       egress-preset: quality
     permissions:
@@ -83,10 +83,10 @@ jobs:
       && github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.fork == false
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-security-audit-comment.yml@3323bedd7965d9e7bf5f3867d6a5ceca45534129 # v0.120.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-security-audit-comment.yml@68cbc1bae09911df48d3e67e060d2bbfdd44d8c9 # v0.121.1
     with:
       runner-image: ubuntu-26.04
-      tooling-ref: '3323bedd7965d9e7bf5f3867d6a5ceca45534129' # v0.120.0
+      tooling-ref: '68cbc1bae09911df48d3e67e060d2bbfdd44d8c9' # v0.121.1
       egress-policy: block
       egress-preset: github-minimal
     permissions:
