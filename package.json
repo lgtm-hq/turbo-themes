@@ -216,7 +216,7 @@
     "@testing-library/react": "16.3.3",
     "@types/js-yaml": "4.0.9",
     "@types/node": "26.6.12",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@typescript/typescript6": "6.0.2",
     "@vitest/coverage-v8": "5.1.2",
@@ -228,14 +228,14 @@
     "cssnano": "10.1.1",
     "esbuild": "0.28.2",
     "happy-dom": "21.0.4",
-    "html-validate": "11.28.0",
+    "html-validate": "11.29.0",
     "http-server": "14.1.1",
     "husky": "9.1.7",
     "js-yaml": "5.6.0",
     "lightningcss": "1.33.0",
     "lint-staged": "17.7.0",
-    "oxfmt": "0.82.0",
-    "oxlint": "1.97.0",
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0",
     "postcss-scss": "4.0.9",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -245,7 +245,7 @@
     "stylelint-config-standard": "41.1.0",
     "stylelint-config-standard-scss": "18.0.0",
     "typescript": "7.0.2",
-    "vite": "8.4.2",
+    "vite": "8.4.4",
     "vite-plugin-dts": "5.1.2",
     "vitest": "5.1.2"
   },
@@ -263,9 +263,9 @@
     "smol-toml": "1.9.1",
     "path-to-regexp": "9.0.1",
     "@isaacs/brace-expansion": "5.0.1",
-    "minimatch": "11.0.12",
+    "minimatch": "11.0.13",
     "@bundled-es-modules/glob": {
-      "glob": "15.0.3"
+      "glob": "15.0.5"
     },
     "brace-expansion": "5.1.4",
     "tmp": "0.2.7",
@@ -279,7 +279,7 @@
     "js-yaml": "5.6.0",
     "fast-uri": "4.2.4",
     "sharp": "0.35.6",
-    "puppeteer-core": "26.1.0",
+    "puppeteer-core": "26.2.0",
     "css-what": "8.1.0",
     "vue-tsc": {
       "typescript": "npm:@typescript/typescript6@6.0.2"

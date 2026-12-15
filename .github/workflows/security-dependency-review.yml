@@ -24,33 +24,14 @@ jobs:
   # on pull_request and merge_group), so no caller-side if is needed.
   dependency-review:
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-dependency-review.yml@3323bedd7965d9e7bf5f3867d6a5ceca45534129 # v0.120.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-dependency-review.yml@5d9a24564b57557c47b030562d49eb300c2c9894 # v0.124.0
     with:
       job-name: '🛡️ Dependency Review'
       fail-on-severity: high
-      tooling-ref: '3323bedd7965d9e7bf5f3867d6a5ceca45534129' # v0.120.0
+      tooling-ref: '5d9a24564b57557c47b030562d49eb300c2c9894' # v0.124.0
       egress-policy: block
-      # No egress-preset: replace mode with a non-empty list never reads it,
-      # and the reusable accepts only github-tooling since lgtm-ci v0.111.0.
-      # Complete list, not append: the reusable feeds allowed-endpoints
-      # directly to the harden-runner pre hook at job start, where a partial
-      # list REPLACES the baked-in baseline (preset merging happens later in
-      # resolve-egress-allowlist and cannot widen the already-armed agent).
-      # Full list = scorecard preset + deps.dev metadata resolution.
-      allowed-endpoints-mode: replace
-      allowed-endpoints: >
-        github.com:443
-        api.github.com:443
-        codeload.github.com:443
-        objects.githubusercontent.com:443
-        raw.githubusercontent.com:443
-        pipelines.actions.githubusercontent.com:443
-        gcr.io:443
-        api.osv.dev:443
-        api.scorecard.dev:443
-        api.securityscorecards.dev:443
-        api.deps.dev:443
-        release-assets.githubusercontent.com:443
+      egress-preset: dependency-review
+      allowed-endpoints-mode: append
     permissions:
       # Read repository manifests and lockfiles.
       contents: read
@@ -62,14 +43,14 @@ jobs:
   # Org ruleset (checks-turbo-themes): security-audit / 🔐 Security Audit
   security-audit:
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-security-audit.yml@3323bedd7965d9e7bf5f3867d6a5ceca45534129 # v0.120.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-security-audit.yml@5d9a24564b57557c47b030562d49eb300c2c9894 # v0.124.0
     with:
       job-name: '🔐 Security Audit'
-      # py-lintro 0.163.0 pinned to immutable digest for reproducibility
+      # py-lintro 0.189.0 pinned to immutable digest for reproducibility
       # yamllint disable-line rule:line-length
       lintro-image: ghcr.io/lgtm-hq/py-lintro:0.189.0@sha256:1d27b330367ba6c8e4405726a0b852383fddcefad90b56b77ca57a760ec373f6
       runner-image: ubuntu-26.04
-      tooling-ref: '3323bedd7965d9e7bf5f3867d6a5ceca45534129' # v0.120.0
+      tooling-ref: '5d9a24564b57557c47b030562d49eb300c2c9894' # v0.124.0
       egress-policy: block
       egress-preset: quality
     permissions:
@@ -83,10 +64,10 @@ jobs:
       && github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.fork == false
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-security-audit-comment.yml@3323bedd7965d9e7bf5f3867d6a5ceca45534129 # v0.120.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-security-audit-comment.yml@5d9a24564b57557c47b030562d49eb300c2c9894 # v0.124.0
     with:
       runner-image: ubuntu-26.04
-      tooling-ref: '3323bedd7965d9e7bf5f3867d6a5ceca45534129' # v0.120.0
+      tooling-ref: '5d9a24564b57557c47b030562d49eb300c2c9894' # v0.124.0
       egress-policy: block
       egress-preset: github-minimal
     permissions:
