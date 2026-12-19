@@ -18,6 +18,41 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 ### Security
 
+## [0.44.125] - 2026-12-19
+
+### Changed
+
+- **deps**: update ruby:4.0-bookworm docker digest to 75b29a2 (#1607) (8537add)
+- **deps**: update dependency brace-expansion to 5.1.5 (patch) (#1608) (1c94d71)
+- **deps-dev**: update dependency vue-tsc to 3.4.2 (patch) (#1605) (bdd0147)
+- **deps**: catch up on all Renovate updates (#1602) (a331e04)
+- **deps**: catch up on all Renovate updates (#1600) (fe80bc4)
+- **deps**: lock file maintenance (#1598) (04a39be)
+- **deps**: update dependency lgtm-hq/lgtm-ci to v0.125.0 (minor) (#1577) (e71b5b1)
+- **deps**: update lintro to 0.190.0 (minor) (#1596) (48578e9)
+- **deps**: update dependency astral-sh/uv to 0.13.17 (patch) (#1595) (0ef998c)
+- **deps**: update dependency astral-sh/uv to 0.13.16 (patch) (#1594) (1a49f9a)
+- **deps**: catch up on all Renovate updates (#1592) (00c9fec)
+- **deps**: update peter-evans/create-pull-request action to v8.1.4 (patch) (#1589)
+  (5ed59f2)
+- **deps-dev**: update dependency postcss to 8.5.35 (patch) (#1588) (557966e)
+- **deps**: update softprops/action-gh-release action to v3.0.6 (patch) (#1572)
+  (7e8c04d)
+- **deps**: lock file maintenance (#1587) (f472d0e)
+- **deps**: update lintro to 0.189.0 (minor) (#1586) (fa4e9ba)
+- **deps**: update dependency astral-sh/uv to 0.13.15 (patch) (#1585) (126abd7)
+- **deps**: update lintro to 0.188.2 (patch) (#1584) (d3a11e9)
+- **deps**: update lintro to 0.188.0 (minor) (#1580) (5d77452)
+- **deps**: catch up on all Renovate updates (#1583) (87f7ede)
+- **deps**: update dependency astral-sh/uv to 0.13.14 (patch) (#1582) (25d1c12)
+- **deps**: catch up on all Renovate updates (#1581) (6af7efe)
+- **deps**: catch up on all Renovate updates (#1579) (59cb7ae)
+
+### Fixed
+
+- **deps**: update dependency astro to 7.5.2 (patch) (#1606) (9c3aeb5)
+- **deps**: update npm-astro (#1590) (f8605ef)
+
 ## [0.44.124] - 2026-12-09
 
 ### Fixed
