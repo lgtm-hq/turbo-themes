@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # CI-like environment to run local builds/tests
 
-FROM ruby:4.0-bookworm@sha256:75b29a2c73b75abe8452ae40e11d0510ee460e4a5ef57e00afd4df95e10864f0
+FROM ruby:4.0-bookworm@sha256:24aa2a6ced93ea15c4aa8ac5b3da69b1858a89fddc8449c4e7e3c229e373aeae
 
 # Install OS deps and Node.js LTS (22.x)
 RUN apt-get update \
