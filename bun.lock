@@ -176,7 +176,7 @@
   },
   "overrides": {
     "@bundled-es-modules/glob": {
-      "glob": "15.0.5",
+      "glob": "15.0.8",
     },
     "@isaacs/brace-expansion": "5.0.1",
     "ajv": "8.20.0",
@@ -1173,7 +1173,7 @@
 
     "github-slugger": ["github-slugger@2.0.0", "", {}, "sha512-IaOQ9puYtjrkq7Y0Ygl9KDZnrf/aiUJYUpVf89y8kyaxbRG7Y1SrX/jaumrv81vc61+kiMempujsM3Yw7w5qcw=="],
 
-    "glob": ["glob@15.0.5", "", { "dependencies": { "minimatch": "^11.0.13", "path-scurry": "^4.1.2" } }, "sha512-mjC33OaVpvGP6fgQfG4IC/NdDnC50EgW0mTvOqMdW43l8UW7tU5iSUEhR8YgZ3z8lEiCCJKVocWcTmQgpnLIzw=="],
+    "glob": ["glob@15.0.8", "", { "dependencies": { "minimatch": "^11.0.16", "path-scurry": "^4.1.2" } }, "sha512-7VD35dP9lPgD6E8QIlQcFxUv28cu04HE7EsLOzb4fvbJmdy3NazgLGMd+SGrZWjob0ZPYubRz95Am9M7bH/RDQ=="],
 
     "glob-parent": ["glob-parent@5.1.2", "", { "dependencies": { "is-glob": "^4.0.1" } }, "sha512-AOIgSQCepiJYwP3ARnGx+5VnTu2HBYdzbGP45eLw1vr3zB3vZLeyed1sC9hnbcOc9/SrMyM5RPQrkGz4aS9Zow=="],
 
