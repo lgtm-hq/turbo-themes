@@ -16,7 +16,7 @@
     "@lgtm-hq/turbo-themes": "0.44.124"
   },
   "devDependencies": {
-    "sass": "1.109.0",
+    "sass": "2.3.0",
     "vite": "8.4.5"
   }
 }
