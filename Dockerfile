@@ -82,7 +82,7 @@ SHELL ["/bin/sh", "-c"]
 #   COPY --from=oven/bun:<semver>[-<variant>]@sha256:<64 hex>
 # line whose <semver> matches package.json packageManager. Renovate bumps
 # both in the grouped "bun" PR. Do not add another oven/bun or /bun: reference.
-COPY --from=oven/bun:1.4.5-debian@sha256:3dddea58e1f8f2240eca906b023fedb944f9a8352515a35309fd0c879fe00aaa /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=oven/bun:1.5.0-debian@sha256:5093ee12bc622d7a9bff71ead39a6f248e68d4161646ed6a208daa9464464709 /usr/local/bin/bun /usr/local/bin/bun
 
 # Add the bunx alias and ensure Bundler version matches Gemfile.lock
 # (BUNDLED WITH 4.1.1)
