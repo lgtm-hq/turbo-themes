@@ -25,7 +25,7 @@
         "ayu": "9.1.0",
         "bulma": "1.0.4",
         "concurrently": "10.1.0",
-        "cssnano": "10.1.1",
+        "cssnano": "10.2.0",
         "esbuild": "0.28.2",
         "happy-dom": "21.0.4",
         "html-validate": "11.29.0",
@@ -998,7 +998,7 @@
 
     "css-what": ["css-what@8.1.0", "", {}, "sha512-P7VMq265N8+Qgb8o6dPpyGgq4oPa8kLaLKOadQva5Tk+JwPALXRh9TIqN3U4moxXJIUFrMFbgqg9D54FuWpGgQ=="],
 
-    "cssnano": ["cssnano@10.1.1", "", { "dependencies": { "@colordx/core": "^7.5.0", "@csstools/css-tokenizer": "^4.0.3", "browserslist": "^4.29.6", "caniuse-lite": "^1.0.30001832", "postcss-calc": "^11.3.0" }, "peerDependencies": { "postcss": "^8.5.34" } }, "sha512-zYenkTu+/EP6oYn48ysClhPMxBRBTgyUqUS7kVLdnFVFDNDJAg7FyYKoRfdqobK+j0TVe19juq61CgtUfO2uXw=="],
+    "cssnano": ["cssnano@10.2.0", "", { "dependencies": { "@colordx/core": "^7.6.0", "@csstools/css-tokenizer": "^4.0.3", "browserslist": "^4.29.6", "caniuse-lite": "^1.0.30001835", "postcss-calc": "^11.3.0" }, "peerDependencies": { "postcss": "^8.5.35" } }, "sha512-iQ8qnfSw30+Yc1hVCgLHw90YFozZD9AQ4DsoIBhcPP94senvwNeBaBv2XcXytnlymE3h3ndUDP+jSI5r1VSVTw=="],
 
     "csso": ["csso@5.0.5", "", { "dependencies": { "css-tree": "~2.2.0" } }, "sha512-0LrrStPOdJj+SPCCrGhzryycLjwcgUSHBtxNA8aIDxf0GLsRh1cKYhB00Gd1lDOS4yGH69+SNn13+TWbVHETFQ=="],
 

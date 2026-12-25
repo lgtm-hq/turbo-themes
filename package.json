@@ -225,7 +225,7 @@
     "ayu": "9.1.0",
     "bulma": "1.0.4",
     "concurrently": "10.1.0",
-    "cssnano": "10.1.1",
+    "cssnano": "10.2.0",
     "esbuild": "0.28.2",
     "happy-dom": "21.0.4",
     "html-validate": "11.29.0",
