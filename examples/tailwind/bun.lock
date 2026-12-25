@@ -13,7 +13,7 @@
     },
   },
   "overrides": {
-    "browserslist": "4.29.6",
+    "browserslist": "4.30.0",
     "esbuild": "0.28.2",
     "postcss": "8.5.35",
     "postcss-selector-parser": "7.2.1",
