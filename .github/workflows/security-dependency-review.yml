@@ -15,7 +15,8 @@ on:
 permissions: {}
 
 concurrency:
-  group: security-audit-${{ github.ref }}
+  # Preserve every main run; PR heads retain their existing shared group (#1350).
+  group: security-audit-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
