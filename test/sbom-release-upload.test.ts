@@ -175,7 +175,7 @@ describe(`${FILE}: SBOM upload (issue #1342)`, () => {
   test('the upload job blocks egress to the reusable preset and runs nothing of this repository', () => {
     expect(upload.steps).toBeUndefined();
     expect(upload.with?.['egress-policy']).toBe('block');
-    expect(upload.with?.['egress-preset']).toBe('github-tooling');
+    expect(upload.with?.['egress-preset']).toBe('sbom-upload');
     expect(Object.keys(upload.with ?? {}).sort()).toEqual([
       'artifact-id',
       'artifact-name',

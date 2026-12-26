@@ -329,7 +329,7 @@ jobs:
   # replace-existing-assets stays at its default, false (see TRIGGERS.md for
   # re-runs). It checks out no code of this repository, installs and builds
   # nothing and receives no secrets; egress is blocked to the reusable's
-  # github-tooling preset.
+  # sbom-upload preset, which includes the Sigstore host it verifies against.
   sbom-release-upload:
     name: 📎 Attach SBOM to Release
     needs: [resolve-tag, github-release, sbom, sbom-artifact-check, sbom-signature-precheck]
@@ -345,7 +345,7 @@ jobs:
       # uploader would otherwise default to github.ref_name.
       release-tag: ${{ needs.resolve-tag.outputs.tag }}
       egress-policy: block
-      egress-preset: github-tooling
+      egress-preset: sbom-upload
     permissions:
       # Exactly what the reusable's only job requests: `gh release upload`
       # writes a release asset, which the REST API gates on contents: write.
