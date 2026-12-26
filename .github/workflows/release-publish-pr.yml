@@ -130,7 +130,7 @@ jobs:
 
             ```bash
             cosign verify-blob --bundle sbom.spdx.json.bundle \
-              --certificate-identity 'https://github.com/lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@9f2b1698caade148e31967969a008b96983196cf' \
+              --certificate-identity 'https://github.com/lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@0264c52ec2482138b16cc3238d5f42d280cb3b65' \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \
               --certificate-github-workflow-repository ${{ github.repository }} \
               --certificate-github-workflow-ref ${{ github.ref }} \
@@ -304,7 +304,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           ARTIFACT_DIR: ${{ runner.temp }}/sbom-artifact
           SBOM_MANIFEST: ${{ needs.sbom-artifact-check.outputs.manifest }}
-          SIGNER_IDENTITY: https://github.com/lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@9f2b1698caade148e31967969a008b96983196cf
+          SIGNER_IDENTITY: https://github.com/lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@0264c52ec2482138b16cc3238d5f42d280cb3b65
           WORKFLOW_REF: ${{ github.ref }}
           WORKFLOW_SHA: ${{ github.sha }}
           WORKFLOW_TRIGGER: ${{ github.event_name }}
@@ -441,7 +441,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.resolve-tag.outputs.tag }}
           SBOM_MANIFEST: ${{ needs.sbom-artifact-check.outputs.manifest }}
-          SIGNER_IDENTITY: https://github.com/lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@9f2b1698caade148e31967969a008b96983196cf
+          SIGNER_IDENTITY: https://github.com/lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@0264c52ec2482138b16cc3238d5f42d280cb3b65
           WORKFLOW_REF: ${{ github.ref }}
           WORKFLOW_SHA: ${{ github.sha }}
           WORKFLOW_TRIGGER: ${{ github.event_name }}
