@@ -11,31 +11,6 @@
   ],
   "packageRules": [
     {
-      "description": "Group vite across root and all examples",
-      "matchPackageNames": ["vite", "@vitejs/**"],
-      "groupName": "npm-vite"
-    },
-    {
-      "description": "Group vitest and its plugins together",
-      "matchPackageNames": ["vitest", "@vitest/**"],
-      "groupName": "npm-vitest"
-    },
-    {
-      "description": "Group astro and its integrations together",
-      "matchPackageNames": ["astro", "@astrojs/**"],
-      "groupName": "npm-astro"
-    },
-    {
-      "description": "Group Jekyll and its plugins across root and examples",
-      "matchPackageNames": ["jekyll", "jekyll-*"],
-      "groupName": "ruby-jekyll"
-    },
-    {
-      "description": "Group Ruby test dependencies together",
-      "matchPackageNames": ["rspec", "rspec-*", "simplecov", "simplecov-*"],
-      "groupName": "ruby-test"
-    },
-    {
       "description": "Bump bun everywhere in one PR: package.json packageManager (CI pin) and the Dockerfile oven/bun image. Hold both for 3 days so the npm release and oven/bun image land together (npm already waits via npm:unpublishSafe).",
       "matchPackageNames": ["bun", "oven/bun"],
       "groupName": "bun",
