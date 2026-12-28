@@ -26,36 +26,10 @@ limitation, not something we can fix in our codebase.
 
 ---
 
-### Bootstrap 5 SCSS Deprecations
+### Bootstrap 5 (no suppression needed)
 
-**Files:**
-
-- `examples/bootstrap/vite.config.ts:22-28`
-- `examples/stackblitz/bootstrap/vite.config.js:10-16`
-
-**Suppression:**
-
-```javascript
-silenceDeprecations: [
-  'import', // @import rule deprecated in favor of @use/@forward
-  'global-builtin', // Global functions like darken(), lighten() deprecated
-  'color-functions', // Color manipulation functions deprecated
-  'legacy-js-api', // Legacy Sass JS API
-  'if-function', // if() function deprecated
-];
-```
-
-**Reason:** Bootstrap 5's internal SCSS files use legacy Sass patterns:
-
-- `@import` instead of `@use`/`@forward` module system
-- Global color functions (`darken()`, `lighten()`) instead of `color.adjust()`
-- Other legacy Sass features
-
-These warnings originate from Bootstrap's source code, not ours.
-
-**Removable:** When Bootstrap 6 releases with Sass module system support. Bootstrap 6
-development has not yet started as of January 2026. Track progress at
-[Bootstrap GitHub](https://github.com/twbs/bootstrap).
+The Bootstrap examples load Bootstrap's compiled CSS instead of its SCSS source, so
+Bootstrap's own Sass deprecation warnings never appear and nothing is suppressed.
 
 ---
 
@@ -110,17 +84,16 @@ These are intentional style choices, not warning suppressions.
 
 ## Summary
 
-| Category               | Count | Removable?                |
-| ---------------------- | ----- | ------------------------- |
-| Sass (Vite limitation) | 2     | When Vite updates         |
-| Sass (Bootstrap 5)     | 2     | When Bootstrap 6 releases |
-| ESLint (test globals)  | 5     | Yes, with config change   |
-| Biome (style choices)  | 11    | N/A - intentional         |
+| Category               | Count | Removable?              |
+| ---------------------- | ----- | ----------------------- |
+| Sass (Vite limitation) | 2     | When Vite updates       |
+| ESLint (test globals)  | 5     | Yes, with config change |
+| Biome (style choices)  | 11    | N/A - intentional       |
 
 **Total suppressions that hide real issues:** 0
 
 All current suppressions are either:
 
-1. Required due to external dependency limitations (Vite, Bootstrap)
+1. Required due to external dependency limitations (Vite)
 2. Addressable via configuration changes (ESLint)
 3. Intentional project style choices (Biome)

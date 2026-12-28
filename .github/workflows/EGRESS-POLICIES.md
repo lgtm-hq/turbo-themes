@@ -273,13 +273,14 @@ allowed-endpoints: >
   release-assets.githubusercontent.com:443 tuf-repo-cdn.sigstore.dev:443
 
 # release-publish-pr.yml → sbom-release-upload (lgtm-ci
-# reusable-sbom-release-upload.yml, egress-preset: github-tooling;
+# reusable-sbom-release-upload.yml, egress-preset: sbom-upload;
 # contents: write)
 allowed-endpoints: >
   github.com:443 api.github.com:443 codeload.github.com:443
   objects.githubusercontent.com:443 raw.githubusercontent.com:443
   release-assets.githubusercontent.com:443 uploads.github.com:443
   pipelines.actions.githubusercontent.com:443
+  tuf-repo-cdn.sigstore.dev:443
 
 # release-publish-pr.yml → sbom-release-verify (contents: read)
 allowed-endpoints: >
@@ -307,7 +308,8 @@ allowed-endpoints: >
   endpoints that harden-runner allows itself; no release API call, so no
   `api.github.com`.
 - sbom-release-upload: the lgtm-ci preset as published at the pinned SHA (tooling
-  checkout and `gh release upload` to `uploads.github.com`); the caller adds no host.
+  checkout, `gh release upload` to `uploads.github.com`, and Sigstore's trust root over
+  TUF from `tuf-repo-cdn.sigstore.dev` for cosign verification); the caller adds no host.
   The artifact download uses GitHub Actions endpoints that harden-runner allows
   itself.
 - sbom-release-verify: a sparse checkout of its script (`github.com`) and one release
