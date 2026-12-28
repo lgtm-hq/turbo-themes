@@ -1,7 +1,7 @@
 // Bootstrap + Turbo Themes Integration
-// Import Bootstrap with defaults, then override with CSS custom properties
+// Load Bootstrap's compiled CSS, then override its CSS custom properties
 
-@import 'bootstrap/scss/bootstrap';
+@use 'bootstrap/dist/css/bootstrap';
 
 // Override Bootstrap's CSS with Turbo Themes variables
 :root {

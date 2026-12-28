@@ -212,7 +212,11 @@ function setTheme(themeName) {
 
 If you're using Bootstrap's Sass source, note that Bootstrap Sass variables require
 static values at compile time. For dynamic theming, use CSS custom properties after
-compilation:
+compilation.
+
+Bootstrap 5.3's Sass source calls color functions that Dart Sass 2 removed, so this
+approach needs Sass 1.x (`sass@1`). With Sass 2, load the compiled CSS instead
+(`@use 'bootstrap/dist/css/bootstrap'`) and keep only step 3.
 
 ```scss
 // 1. First, define static fallback colors for Sass compilation
