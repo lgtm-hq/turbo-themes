@@ -6,6 +6,13 @@
 # Built sourcemaps: packed, minified build artifacts regenerated from source.
 extend-exclude = ["assets/js/*.map"]
 
+[default]
+extend-ignore-re = [
+  # Short commit hashes the release workflow writes into CHANGELOG.md, such as
+  # "(126abd7)". typos splits them at digits and reads "abd" as a word.
+  "\\([0-9a-f]{7,40}\\)",
+]
+
 [default.extend-identifiers]
 # Pygments "Name.Decorator" token suffix and the CSS selectors derived from it.
 nd = "nd"
