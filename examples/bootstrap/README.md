@@ -5,7 +5,7 @@ A Bootstrap 5 + TypeScript example demonstrating theme integration with Turbo Th
 ## Features
 
 - Bootstrap 5 with SCSS
-- Turbo Themes CSS variables mapped to Bootstrap SCSS variables
+- Turbo Themes CSS variables mapped to Bootstrap CSS variables
 - Automatic light/dark mode detection
 - Theme persistence in localStorage
 - FOUC (Flash of Unstyled Content) prevention
@@ -37,22 +37,25 @@ bootstrap/
 
 ### SCSS Integration
 
-The `main.scss` file maps Turbo Themes CSS variables to Bootstrap SCSS variables:
+The `main.scss` file loads Bootstrap's compiled CSS and maps Turbo Themes CSS variables
+to Bootstrap's CSS variables:
 
 ```scss
-// Map Turbo variables to Bootstrap
-$primary: var(--turbo-brand-primary);
-$success: var(--turbo-state-success);
-$danger: var(--turbo-state-danger);
+@use 'bootstrap/dist/css/bootstrap';
 
-$body-bg: var(--turbo-bg-base);
-$body-color: var(--turbo-text-primary);
+:root {
+  --bs-body-bg: var(--turbo-bg-base);
+  --bs-body-color: var(--turbo-text-primary);
+}
 
-$card-bg: var(--turbo-bg-surface);
-$card-border-color: var(--turbo-border-default);
-
-@import 'bootstrap/scss/bootstrap';
+.btn-primary {
+  --bs-btn-bg: var(--turbo-brand-primary);
+  --bs-btn-border-color: var(--turbo-brand-primary);
+}
 ```
+
+It does not compile Bootstrap's Sass source: Bootstrap 5.3 calls color functions that
+Dart Sass 2 removed.
 
 ### Light/Dark Mode
 

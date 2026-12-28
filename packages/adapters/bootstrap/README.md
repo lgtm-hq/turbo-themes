@@ -10,6 +10,9 @@ This adapter is included with `@lgtm-hq/turbo-themes`. No separate installation 
 
 ### Variables
 
+These imports compile Bootstrap's Sass source, which needs Sass 1.x: Bootstrap 5.3 calls
+color functions that Dart Sass 2 removed.
+
 Import the variables file to map Turbo Theme tokens to Bootstrap SCSS variables:
 
 ```scss

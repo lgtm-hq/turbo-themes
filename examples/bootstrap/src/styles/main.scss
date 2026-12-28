@@ -1,13 +1,11 @@
 // Bootstrap + Turbo Themes Integration
-// Note: Bootstrap SCSS color functions (mix, shade-color, etc.) require actual
-// color values, not CSS variables. We import Bootstrap with defaults, then
-// override specific properties using CSS custom properties.
-
-// Import Bootstrap with default colors (required for SCSS color functions)
-@import 'bootstrap/scss/bootstrap';
+// Load Bootstrap's compiled CSS. Nothing here customizes Bootstrap's Sass variables
+// (they cannot hold CSS variables, because Bootstrap computes colors from them at
+// compile time), so the theming below overrides its CSS custom properties instead.
+@use 'bootstrap/dist/css/bootstrap';
 
 // Override Bootstrap's CSS with Turbo Themes variables
-// These overrides apply after Bootstrap is compiled
+// These overrides apply after Bootstrap's own rules
 
 // Root/body overrides
 :root {
