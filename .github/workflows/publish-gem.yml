@@ -106,7 +106,7 @@ jobs:
           package-manager-cache: false
 
       - name: Setup Ruby
-        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        uses: ruby/setup-ruby@f884dc15baee04711bdc8ba045734660bee089a8 # v1.350.0
         with:
           ruby-version: '4.1.0'
           # This job builds the published gem, so no gems are restored from
@@ -199,7 +199,7 @@ jobs:
         run: ./scripts/ci/verify-artifact.sh
 
       - name: Setup Ruby
-        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        uses: ruby/setup-ruby@f884dc15baee04711bdc8ba045734660bee089a8 # v1.350.0
         with:
           ruby-version: '4.1.0'
 
