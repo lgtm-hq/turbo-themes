@@ -12,7 +12,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@lgtm-hq/turbo-themes": "0.44.124"
+    "@lgtm-hq/turbo-themes": "0.44.125"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "4.3.5",

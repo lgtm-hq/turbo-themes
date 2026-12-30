@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "bootstrap": "^5.3.0",
-    "@lgtm-hq/turbo-themes": "0.44.124"
+    "@lgtm-hq/turbo-themes": "0.44.125"
   },
   "devDependencies": {
     "sass": "2.3.0",
