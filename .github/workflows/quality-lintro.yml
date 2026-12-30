@@ -19,14 +19,14 @@ jobs:
   # Org ruleset (checks-turbo-themes): quality / 🛠️ Lintro Code Quality
   quality:
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-quality-lint.yml@78ec905389d93b8f0140e724b392b1362bf1f535 # v0.131.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-quality-lint.yml@cb1e72832766e57d03440b666c40aba5cb6d3111 # v0.132.0
     with:
       job-name: '🛠️ Lintro Code Quality'
       # py-lintro 0.189.0 pinned to immutable digest for reproducibility
       # yamllint disable-line rule:line-length
       lintro-image: ghcr.io/lgtm-hq/py-lintro:0.195.2@sha256:013193827d5882aadaf29b4622acef26bbe70ecdaec35bb165606e0115997f18
       runner-image: ubuntu-26.04
-      tooling-ref: '78ec905389d93b8f0140e724b392b1362bf1f535' # v0.131.0
+      tooling-ref: 'cb1e72832766e57d03440b666c40aba5cb6d3111' # v0.132.0
       egress-policy: block
       egress-preset: quality
     permissions:
@@ -41,11 +41,11 @@ jobs:
       && github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.fork == false
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-quality-summary.yml@78ec905389d93b8f0140e724b392b1362bf1f535 # v0.131.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-quality-summary.yml@cb1e72832766e57d03440b666c40aba5cb6d3111 # v0.132.0
     with:
       exit-code: ${{ needs.quality.outputs.exit-code }}
       runner-image: ubuntu-26.04
-      tooling-ref: '78ec905389d93b8f0140e724b392b1362bf1f535' # v0.131.0
+      tooling-ref: 'cb1e72832766e57d03440b666c40aba5cb6d3111' # v0.132.0
       egress-policy: block
       egress-preset: github-minimal
     permissions:

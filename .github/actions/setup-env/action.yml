@@ -68,7 +68,7 @@ runs:
 
     - name: Setup Ruby
       if: inputs.skip-ruby != 'true'
-      uses: ruby/setup-ruby@f884dc15baee04711bdc8ba045734660bee089a8 # v1.350.0
+      uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
       with:
         ruby-version: ${{ inputs.ruby-version }}
         # bundler-cache restores installed gems with a prefix restore key, so
