@@ -265,7 +265,7 @@
     "@isaacs/brace-expansion": "5.0.1",
     "minimatch": "11.0.29",
     "@bundled-es-modules/glob": {
-      "glob": "15.0.17"
+      "glob": "15.0.18"
     },
     "brace-expansion": "5.1.6",
     "tmp": "0.2.7",
