@@ -259,7 +259,7 @@
     "basic-ftp": "6.2.8",
     "uuid": "14.0.3",
     "follow-redirects": "1.16.3",
-    "astro": "7.5.4",
+    "astro": "7.5.5",
     "smol-toml": "1.9.1",
     "path-to-regexp": "9.0.1",
     "@isaacs/brace-expansion": "5.0.1",
