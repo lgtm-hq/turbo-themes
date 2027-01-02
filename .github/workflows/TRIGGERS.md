@@ -18,6 +18,11 @@ turbo-themes, their triggers, and purposes.
 | quality-semantic-pr-title       |             |             | ✅           |           |        |              |
 | quality-validate-action-pinning | ✅          |             | ✅           |           |        |              |
 | quality-all-checks-gate         |             |             | ✅           |           |        |              |
+| validate-lintro-version         |             |             | ✅ (pins)    |           | ✅     |              |
+| all-checks-gate-rerun           |             |             |              |           |        | ✅           |
+| auto-rerun-on-infra-failure     |             |             |              |           |        | ✅           |
+| file-breakdown                  |             |             | ✅           |           |        |              |
+| pending-approval-reporter       |             |             |              | Every 30m |        |              |
 | ai-review                       |             |             | ✅           |           |        |              |
 | deploy-pages                    |             |             |              |           | ✅     | ✅           |
 | release-version-pr              | ✅          |             |              |           | ✅     |              |
@@ -104,24 +109,42 @@ Limits (fixes are being raised in lgtm-ci; #1269 stays open):
   that report on main, are not included.
 - A check that never starts is invisible to it, so the ruleset's named
   required checks stay.
-- After a flaky check is retried green the gate stays red until the gate is
-  re-run (a PR edit or a manual re-run), because lgtm-ci's re-run companion is
-  not wired here.
-- There is no merge-queue rule today, and 22 workflows have no `merge_group`
-  trigger (eight of them run on pull requests: ai-review,
-  maintenance-renovate-theme-sync-generate, pr-auto-assign, pr-labeler,
-  quality-coverage-multi, quality-examples, quality-theme-sync and
-  reporting-lighthouse-ci). Turning the queue on
-  later would make the gate judge only part of the checks unless those gain
-  a `merge_group` trigger first.
+- Before enabling a merge queue, add `merge_group` to the remaining PR
+  checks. Otherwise the gate would judge only a subset of the checks.
+
+#### validate-lintro-version.yml
+
+On changes to `pyproject.toml`, `quality-lintro.yml` or the validator itself,
+and on manual dispatch, compare the pinned Python version of Lintro with the
+one installed in the quality job's Docker image. The lookup removes the image
+tag and keeps the immutable digest for the shared validator.
+
+#### all-checks-gate-rerun.yml
+
+When a PR workflow succeeds on its second or later attempt, the handler
+refreshes failed gates on that commit that predate a successful retry.
+Keep the list of workflow names in sync with `pull_request` and
+`pull_request_target` callers. Exclude the gate and the handler to avoid loops.
+
+#### auto-rerun-on-infra-failure.yml
+
+After CI, coverage, E2E, examples, theme sync, action pinning, lint, Lintro
+version sync or Lighthouse fails, the handler retries failed jobs once for
+known infrastructure errors. Release and deployment workflows are excluded.
+Both retry handlers use `workflow_run` and take effect on the default branch.
+
+#### file-breakdown.yml
+
+Opening, reopening or pushing to a same-repository PR updates a comment
+grouping the changed files by category. Forks skip the write job.
 
 #### ai-review.yml
 
 **Triggers:** Pull requests  
 **Purpose:** Org AI review via `lgtm-ci` `reusable-ai-review.yml` (`lintro-review[bot]`)
 
-The introducing PR does not run this workflow (GitHub evaluates `pull_request`
-YAML from the base ref). The AI Review check appears on later PRs.
+The caller cancels older reviews of the same PR, passes `LINTRO_AI_MODEL`
+and `LINTRO_AI_MAX_COST_USD`, and uses `ANTHROPIC_REVIEW_API_KEY` for Anthropic.
 
 ### Security
 
@@ -402,7 +425,14 @@ after 30 days, its limit for an environment approval. To publish that version:
 `reusable-release-failure-notifier.yml`, `release-failure:publish-python:<tag>`)
 waits for `publish` like for any needed job, so a publish waiting for approval is not
 reported; a rejection is, once the job fails, and so is an approval that expires after
-30 days. A waiting-time alert needs an lgtm-ci observer that does not exist yet.
+30 days.
+
+#### pending-approval-reporter.yml
+
+At minutes 17 and 47 each hour UTC, the reporter checks `publish-python.yml`
+for required reviews in `pypi`. After an hour of waiting it files a tracking
+issue under `publish-pypi`. A successful attempt closes the issue. Other outcomes
+leave it open for follow-up. The reporter cannot approve a deployment.
 
 #### publish-npm-test.yml
 
@@ -484,6 +514,7 @@ PR opened/updated
   ├── quality-e2e.yml
   ├── reporting-lighthouse-ci.yml
   ├── quality-semantic-pr-title.yml
+  ├── file-breakdown.yml (same-repo PRs only)
   └── ai-review.yml (same-repo PRs only; forks skip)
 ```
 
@@ -545,9 +576,8 @@ Workflows use concurrency groups to prevent multiple runs:
 - `pages-coverage` - Coverage deployment (no concurrency)
 - `publish-${{ github.ref }}` - Publish per tag
 - `semantic-release` - One semantic release at a time
-- `ai-review-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}`
-  — reusable AI Review per consuming-repo PR (`cancel-in-progress: true`;
-  same-repo PRs only)
+- `ai-review-caller-` groups by workflow ref, event and PR number so a new
+  commit cancels that PR's previous review.
 
 **cancel-in-progress:** Most workflows cancel in-progress runs when new commits arrive,
 except:
