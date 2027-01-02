@@ -18,6 +18,43 @@ The format is based on Keep a Changelog and this project adheres to SemVer.
 
 ### Security
 
+## [0.44.126] - 2027-01-02
+
+### Changed
+
+- **deps**: update peter-evans/create-pull-request action to v8.1.7 (patch) (#1677)
+  (e2ce341)
+- **deps**: update dependency glob to 15.0.20 (patch) (#1675) (37a97be)
+- **deps**: update peter-evans/create-pull-request action to v8.1.6 (patch) (#1674)
+  (3228e82)
+- **deps**: update dependency minimatch to 11.0.31 (patch) (#1673) (ffefb2a)
+- **deps**: update dependency glob to 15.0.19 (patch) (#1671) (ffab68b)
+- **deps**: update dependency minimatch to 11.0.30 (patch) (#1668) (2b04bb5)
+- **deps**: update dependency glob to 15.0.18 (patch) (#1667) (7b54101)
+- **deps**: update dependency minimatch to 11.0.29 (patch) (#1666) (93d4071)
+- bring the workflows in line with lgtm-ci 0.135.1 (#1665) (cdaeb79)
+- **deps**: update lintro to 0.195.5 (patch) (#1663) (e32d570)
+- let the collecting jobs read the run's artifacts (#1662) (35b4059)
+- **deps**: update lintro to 0.195.4 (patch) (#1660) (a68f163)
+- **deps**: update dependency glob to 15.0.17 (patch) (#1659) (9ca8aa8)
+- **deps**: update github-actions (#1643) (57ee00b)
+- **deps**: catch up on Renovate updates (#1657) (9e97be4)
+- **deps**: update lintro to 0.195.2 (patch) (#1658) (c37e272)
+- **deps**: update dependency minimatch to 11.0.28 (patch) (#1656) (61ec1f3)
+- **deps**: update dependency ajv to 8.21.0 (minor) (#1653) (337bd36)
+- **deps-dev**: update dependency vue-tsc to 3.4.5 (patch) (#1652) (abadacb)
+- **deps**: update dependency minimatch to 11.0.27 (patch) (#1650) (fb5ecd0)
+- **deps**: update lintro to 0.195.1 (patch) (#1651) (1751dbd)
+- **deps**: update dependency ruby (#1642) (ec13ead)
+- **deps**: update dependency glob to 15.0.15 (patch) (#1649) (78d9639)
+- **deps**: update dependency minimatch to 11.0.26 (patch) (#1648) (c47ef29)
+- **deps**: update dependency glob to 15.0.14 (patch) (#1647) (dbb6c1d)
+
+### Fixed
+
+- **deps**: update dependency astro to 7.5.5 (patch) (#1676) (d90c531)
+- **deps**: update dependency astro to 7.5.4 (patch) (#1669) (998bccb)
+
 ## [0.44.125] - 2026-12-28
 
 ### Changed
