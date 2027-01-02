@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: MIT
+---
+name: Quality Check - Lintro Version Sync
+
+'on':
+  pull_request:
+    paths:
+      - pyproject.toml
+      - .github/workflows/quality-lintro.yml
+      - .github/workflows/validate-lintro-version.yml
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  image:
+    name: Read the quality workflow's Lintro image
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      image: ${{ steps.pin.outputs.image }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          disable-sudo-and-containers: true
+          allowed-endpoints: github.com:443 api.github.com:443 codeload.github.com:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/workflows/quality-lintro.yml
+          sparse-checkout-cone-mode: false
+      - name: Strip the Renovate version tag for the digest-only validator
+        id: pin
+        shell: bash
+        run: |
+          image=$(yq -er '.jobs.quality.with."lintro-image"' .github/workflows/quality-lintro.yml)
+          pattern='^ghcr\.io/lgtm-hq/py-lintro:[0-9]+\.[0-9]+\.[0-9]+@(sha256:[0-9a-f]{64})$'
+          [[ "$image" =~ $pattern ]] || { echo "::error::Expected a pinned Lintro image"; exit 1; }
+          echo "image=ghcr.io/lgtm-hq/py-lintro@${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+
+  validate:
+    needs: image
+    # yamllint disable-line rule:line-length
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-validate-lintro-version.yml@b01d84807b4e2fd5ee3bf4306c06ae5e97c79caa # v0.138.1
+    permissions:
+      contents: read
+      packages: read
+    with:
+      lintro-image: ${{ needs.image.outputs.image }}
+      egress-policy: block
+      egress-preset: quality

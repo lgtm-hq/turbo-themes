@@ -22,6 +22,10 @@ Following py-lintro standards:
 - `quality-validate-action-pinning.yml` - SHA pinning compliance check
 - `quality-all-checks-gate.yml` - `gate / ✅ All Checks Passed`: passes only when every
   other check on the head passed (lgtm-ci reusable; see TRIGGERS.md)
+- `validate-lintro-version.yml` - Compare the CI image with the local Lintro pin
+- `all-checks-gate-rerun.yml` - Refresh failed gates after a successful retry
+- `auto-rerun-on-infra-failure.yml` - Retry failed validation jobs once on known
+  infrastructure errors
 
 ### Security
 
@@ -41,10 +45,12 @@ Following py-lintro standards:
 
 ### Reporting
 
+- `pending-approval-reporter.yml` - Report overdue PyPI approvals in an issue
 - `reporting-lighthouse-ci.yml` - Lighthouse performance analysis
 
 ### PR Automation
 
+- `file-breakdown.yml` - Show changed files by category on same-repository PRs
 - `pr-labeler.yml` - Automatic label assignment based on changed files
 - `pr-auto-assign.yml` - Automatic CODEOWNER assignment to new PRs
 
@@ -292,6 +298,7 @@ For questions about workflows:
 
 ---
 
-**Last Updated:** 2025-10-05  
+**Last Updated:** 2027-01-02
+
 **Maintained by:** @TurboCoder13  
-**Workflow Count:** 29
+**Workflow Count:** 36

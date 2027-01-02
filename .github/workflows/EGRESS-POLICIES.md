@@ -408,6 +408,17 @@ allowed-endpoints: >
 `github-results` preset (GitHub API, checkout hosts and the Actions results
 storage hosts) inside harden-runner; this repository adds no endpoint.
 
+### Retry and reporting workflows
+
+The gate refresh, file breakdown and pending PyPI approval jobs use the
+`github-minimal` preset. The infrastructure retry job uses `github-results`
+to read failed job logs. All four use block mode without extra endpoints.
+
+### Lintro version check
+
+`validate-lintro-version.yml` reads the image pin with checkout access to GitHub
+only. The shared validator uses the `quality` preset to pull the image from GHCR.
+
 ### Deploy Pages Workflows
 
 `deploy-pages.yml` is a thin caller of lgtm-ci

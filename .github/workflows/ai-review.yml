@@ -5,17 +5,8 @@ name: AI Review
 # Consumer of lgtm-ci reusable-ai-review.yml (lgtm-ci#893). Reviews PRs with
 # a pinned published lintro and posts as lintro-review[bot].
 #
-# Provider and transport resolve inside the reusable
-# (input → vars.LINTRO_AI_*). Model and max-cost are optional inputs on
-# the reusable (v0.74.6), so this caller forwards the repository variables.
-#
-# Per-PR concurrency and INCOMPLETE coverage-at-HEAD gating live in the
-# reusable. Do not repeat that concurrency group here: the same group
-# with cancel-in-progress would let the called workflow cancel the caller.
-#
-# CI caveat: pull_request workflows run from the BASE ref. The PR that
-# introduces this file will not execute it. Proof is the AI Review check
-# on a subsequent PR.
+# A new review supersedes the previous run on this PR so that concurrent
+# reviews cannot race when saving review state.
 
 on:
   pull_request:
@@ -23,13 +14,20 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: >-
+    ai-review-caller-${{ github.workflow_ref }}-${{ github.event_name }}-${{
+    github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}-${{
+    github.event_name == 'pull_request' && 'pr' || github.run_attempt }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   ai-review:
     # Same-repo PRs only: fork PRs have no secrets and the reusable
     # skips them anyway; the gate keeps the check from even starting.
     if: github.event.pull_request.head.repo.full_name == github.repository
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-ai-review.yml@c57d2b3e89483b3ea617036ee715c4c7e7a874af # v0.135.1
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-ai-review.yml@b01d84807b4e2fd5ee3bf4306c06ae5e97c79caa # v0.138.1
     permissions:
       # Checkout + PR diff. Posting uses the lintro-review App token
       # minted inside the reusable, not this job grant. actions: read
@@ -40,7 +38,7 @@ jobs:
     secrets:
       LINTRO_REVIEW_APP_ID: ${{ secrets.LINTRO_REVIEW_APP_ID }}
       LINTRO_REVIEW_APP_PRIVATE_KEY: ${{ secrets.LINTRO_REVIEW_APP_PRIVATE_KEY }}
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_REVIEW_API_KEY }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}

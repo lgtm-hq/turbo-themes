@@ -14,17 +14,19 @@ const WORKFLOWS = join(ROOT, '.github/workflows');
 const GATE_FILE = 'quality-all-checks-gate.yml';
 const REUSABLE = 'lgtm-hq/lgtm-ci/.github/workflows/reusable-all-checks-gate.yml';
 const REUSABLE_JOB_NAME = '✅ All Checks Passed';
-const REUSABLE_NAME_READ_AT = 'c57d2b3e89483b3ea617036ee715c4c7e7a874af'; // v0.135.1
+const REUSABLE_NAME_READ_AT = 'b01d84807b4e2fd5ee3bf4306c06ae5e97c79caa'; // v0.138.1
 const REQUIRED_CONTEXT = 'gate / ✅ All Checks Passed';
 
 type Job = {
+  concurrency?: unknown;
   uses?: string;
   with?: Record<string, unknown>;
   permissions?: Record<string, string>;
   'timeout-minutes'?: number;
 };
 type Workflow = {
-  on: Record<string, { types?: string[]; branches?: string[] } | null>;
+  name: string;
+  on: Record<string, { types?: string[]; branches?: string[]; workflows?: string[] } | null>;
   permissions?: unknown;
   concurrency?: unknown;
   jobs: Record<string, Job>;
@@ -62,8 +64,23 @@ describe(`${GATE_FILE} (issue #1269)`, () => {
       'cancel-in-progress': true,
     });
     // No other workflow may share the group and cancel (or be cancelled by) the gate.
-    const others = files.filter((f) => f !== GATE_FILE && raw[f].includes('all-checks-gate-'));
+    const others = files.filter((f) => {
+      if (f === GATE_FILE) return false;
+      const { concurrency, jobs } = parsed[f];
+      return JSON.stringify([concurrency, ...Object.values(jobs).map((j) => j.concurrency)]).includes('all-checks-gate-');
+    });
     expect(others).toEqual([]);
+  });
+
+  test('refreshes failed gates after retries of every other PR workflow', () => {
+    const handler = parsed['all-checks-gate-rerun.yml'];
+    const names = files
+      .filter((f) => f !== GATE_FILE && ('pull_request' in parsed[f].on || 'pull_request_target' in parsed[f].on))
+      .map((f) => parsed[f].name);
+    expect(handler.on.workflow_run?.workflows?.slice().sort()).toEqual(names.sort());
+    expect(handler.on.workflow_run?.types).toEqual(['completed']);
+    expect(handler.concurrency).toBeUndefined();
+    expect(handler.jobs.refresh.with?.['gate-workflow']).toBe(GATE_FILE);
   });
 
   test('uses the same lgtm-ci pin as every other lgtm-ci caller, with an exact version comment', () => {
