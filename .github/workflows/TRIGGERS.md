@@ -29,6 +29,32 @@ turbo-themes, their triggers, and purposes.
 | pr-labeler                      |             |             | ✅           |           |        |              |
 | pr-auto-assign                  |             |             | ✅ (opened, labeled) |           |        |              |
 
+## Validation concurrency
+
+Main-triggered quality, security and report workflows give each non-PR run its
+own concurrency group using `github.run_id` (#1350). Three quick main pushes,
+including repeated events for one SHA, therefore retain three validation records.
+Using only the SHA would still let repeated events cancel each other. Using the
+branch with `cancel-in-progress: false` is also insufficient: GitHub retains only
+one running and one pending run in a group, replacing an older pending run when a
+third arrives.
+
+Pull requests retain their per-PR ref group and existing cancellation setting, so
+obsolete heads remain bounded and separate PRs do not replace each other. Manual,
+scheduled and merge-group runs are independent of main pushes. Required checks,
+workflow triggers, artifact names and source selection stay the same.
+
+This retains work that was previously cancelled, so closely spaced main pushes
+consume more runner time. Each relevant SHA must finish its own validation; a
+later green release commit does not replace that evidence. Release and deployment
+serialization remain separate from validation. Pages artifact readiness and
+explicitly labelled fallback behavior are tracked in #974.
+
+The expression fixtures cover rapid pushes, queued runs, repeated SHAs and PR
+supersession. The end-to-end rollout proof is two reviewed main pushes followed
+by terminal run records for both source SHAs; keep #1350 open until that evidence
+and artifact attribution have been verified.
+
 ## Workflow Categories
 
 ### Quality & Testing
